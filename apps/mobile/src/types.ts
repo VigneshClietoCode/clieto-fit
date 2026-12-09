@@ -75,7 +75,8 @@ export type Section =
   | "fees"
   | "payments"
   | "offers"
-  | "equipment";
+  | "equipment"
+  | "profile";
 
 export type SectionConfig = {
   id: Section;

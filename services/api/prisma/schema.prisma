@@ -41,6 +41,7 @@ model User {
   phone        String?
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
+  memberProfile MemberProfile?
   gym          Gym?       @relation(fields: [gymId], references: [id], onDelete: SetNull)
   fee          FeeStructure? @relation(fields: [feeId], references: [id], onDelete: SetNull)
   sessions     Session[]
@@ -56,6 +57,59 @@ model User {
   ticketComments TicketComment[]
 
   @@index([gymId, role, status])
+}
+
+model MemberProfile {
+  id                         String   @id @default(cuid())
+  memberId                   String   @unique @default(cuid())
+  userId                     String   @unique
+  firstName                  String
+  lastName                   String?
+  dateOfBirth                DateTime? @db.Date
+  gender                     String?
+  profilePhotoKey            String?
+  bloodGroup                 String?
+  occupation                 String?
+  preferredLanguage          String?
+  addressLine1               String?
+  addressLine2               String?
+  city                       String?
+  state                      String?
+  pinCode                    String?
+  country                    String?
+  emergencyContactName       String?
+  emergencyRelationship      String?
+  emergencyContactNumber     String?
+  alternateContactNumber     String?
+  existingMedicalConditions String?  @db.Text
+  previousInjuries           String?  @db.Text
+  recentSurgeries            String?  @db.Text
+  heartRelatedConditions    String?  @db.Text
+  bloodPressureConditions   String?  @db.Text
+  diabetes                   String?  @db.Text
+  breathingDifficulties      String?  @db.Text
+  currentMedications         String?  @db.Text
+  allergies                  String?  @db.Text
+  physicalLimitations        String?  @db.Text
+  doctorClearanceStatus      String?
+  screeningStatus            String   @default("NOT_COMPLETED")
+  heightCm                   Float?
+  currentWeightKg            Float?
+  targetWeightKg             Float?
+  bodyFatPercentage          Float?
+  muscleMassKg               Float?
+  waistMeasurementCm         Float?
+  fitnessExperienceLevel     String?
+  currentActivityLevel       String?
+  previousGymExperience      String?
+  preferredWorkoutTime       String?
+  dietaryPreference          String?
+  fitnessGoals               String[] @default([])
+  onboardingStep             Int      @default(0)
+  onboardingCompletedAt      DateTime?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+  user                       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Session {

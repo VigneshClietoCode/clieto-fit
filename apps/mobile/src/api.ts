@@ -4,6 +4,11 @@ import type {
   RecordSummary,
   Section,
 } from "./types";
+import type {
+  MemberProfile,
+  MemberProfileOnboardingFields,
+  MemberProfileResponse,
+} from "@clieto-fit/shared/member-profile";
 
 export class ApiError extends Error {
   constructor(
@@ -41,6 +46,10 @@ function getApiBaseUrl(): string {
     throw new ApiError("The mobile app requires HTTPS for production API connections.");
   }
   return url.toString().replace(/\/+$/, "");
+}
+
+export function apiUrl(path: string): string {
+  return `${getApiBaseUrl()}${path}`;
 }
 
 async function request<T>(
@@ -108,6 +117,100 @@ export function getCurrentUser(token: string): Promise<{ user: Principal }> {
 
 export function getPortal(token: string): Promise<PortalResponse> {
   return request("/api/portal", { token });
+}
+
+export function getMemberProfile(token: string): Promise<MemberProfileResponse> {
+  return request("/api/member-profile", { token });
+}
+
+export function updateMemberProfile(
+  token: string,
+  profile: MemberProfile,
+  mobileNumber: string,
+): Promise<MemberProfileResponse> {
+  return request("/api/member-profile", {
+    token,
+    method: "PATCH",
+    body: { ...profile, mobileNumber },
+  });
+}
+
+export function submitMemberProfileOnboardingStep(
+  token: string,
+  stepIndex: number,
+  profile: MemberProfileOnboardingFields,
+  skip = false,
+): Promise<MemberProfileResponse> {
+  return request("/api/member-profile/onboarding", {
+    token,
+    method: "PATCH",
+    body: { stepIndex, profile, skip },
+  });
+}
+
+export async function uploadMemberProfilePhoto(
+  token: string,
+  uri: string,
+  filename: string,
+): Promise<{ profilePhotoUrl: string; warning?: string }> {
+  const assetResponse = await fetch(uri);
+  if (!assetResponse.ok) {
+    throw new ApiError("Could not read the selected profile photo.");
+  }
+  const photo = await assetResponse.blob();
+  const form = new FormData();
+  form.append("photo", photo, filename);
+
+  let response: Response;
+  try {
+    response = await fetch(apiUrl("/api/member-profile/photo"), {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+  } catch {
+    throw new ApiError("Could not reach the API. Check the server address and network connection.");
+  }
+
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch {
+    throw new ApiError("The API returned an unreadable response.", response.status);
+  }
+  if (!response.ok) {
+    const message =
+      typeof result === "object" &&
+      result !== null &&
+      "error" in result &&
+      typeof result.error === "string"
+        ? result.error
+        : "The profile photo could not be uploaded.";
+    throw new ApiError(message, response.status);
+  }
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("profilePhotoUrl" in result) ||
+    typeof result.profilePhotoUrl !== "string"
+  ) {
+    throw new ApiError("The API did not return a valid profile photo.");
+  }
+  return {
+    profilePhotoUrl: result.profilePhotoUrl,
+    ...("warning" in result && typeof result.warning === "string"
+      ? { warning: result.warning }
+      : {}),
+  };
+}
+
+export function deleteMemberProfilePhoto(
+  token: string,
+): Promise<{ ok: boolean; warning?: string }> {
+  return request("/api/member-profile/photo", {
+    token,
+    method: "DELETE",
+  });
 }
 
 export async function getRecords(

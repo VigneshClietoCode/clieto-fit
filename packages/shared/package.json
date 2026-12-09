@@ -6,6 +6,7 @@
   "exports": {
     "./auth-types": "./src/auth-types.ts",
     "./session-constants": "./src/session-constants.ts",
-    "./ticket-types": "./src/ticket-types.ts"
+    "./ticket-types": "./src/ticket-types.ts",
+    "./member-profile": "./src/member-profile.ts"
   }
 }

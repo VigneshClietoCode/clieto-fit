@@ -225,6 +225,37 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .settings-card > .muted { margin: 8px 0 18px; font-size: 11px; }
 .settings-form { max-width: 420px; }
 .field-hint { color: #929d94; font-size: 10px; line-height: 1.6; }
+.member-profile-layout, .member-profile-form { display: grid; gap: 15px; }
+.profile-section-card { min-width: 0; padding: 21px; }
+.profile-section-card h2 { margin: 6px 0 15px; font: 700 17px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
+.profile-section-card > .muted { max-width: 850px; margin: -5px 0 17px; }
+.profile-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.profile-field-wide { grid-column: 1 / -1; }
+.profile-fields-grid .field > span b { margin-left: 4px; color: #a36f53; font-size: 9px; font-weight: 700; }
+.profile-photo-field { display: grid; align-content: start; gap: 9px; }
+.field-label { color: #3e4b43; font-size: 12px; font-weight: 600; }
+.profile-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.profile-photo-controls img, .profile-photo-placeholder { width: 76px; height: 76px; border: 1px solid #e6ece6; border-radius: 50%; object-fit: cover; }
+.profile-photo-placeholder { display: grid; place-items: center; color: #728078; background: #f3f6f2; font-size: 10px; }
+.profile-save-button { justify-self: start; min-width: 155px; }
+.profile-required-notice { margin: 0; }
+.member-profile-wizard-dialog { width: min(100% - 32px, 760px); max-height: calc(100dvh - 32px); padding: 22px; }
+.member-profile-wizard-dialog > .platform-modal-heading { margin-bottom: 15px; }
+.profile-wizard-progress { height: 5px; overflow: hidden; margin: 0 0 17px; background: #e9eee9; border-radius: 999px; }
+.profile-wizard-progress span { height: 100%; display: block; background: var(--green); border-radius: inherit; transition: width .2s ease; }
+.member-profile-wizard-dialog .profile-section-card { margin-bottom: 15px; }
+.profile-wizard-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.profile-wizard-actions .button { min-width: 120px; }
+.member-profile-dialog { width: min(100% - 32px, 760px); }
+.member-profile-dialog > .platform-modal-heading { margin-bottom: 15px; }
+.member-profile-dialog .workspace-detail-grid { margin-top: 9px; }
+.member-profile-detail-section { margin: 18px 0 0; }
+.member-profile-detail-section h3 { margin: 0; color: #435147; font: 700 13px Manrope, "Segoe UI", sans-serif; }
+.member-profile-photo { display: block; margin: 0 0 15px; border: 1px solid #e6ece6; border-radius: 50%; object-fit: cover; }
+.fitness-goals-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.fitness-goal-option { min-height: 42px; display: flex; align-items: center; gap: 9px; padding: 9px 11px; color: #536157; background: #fafbf9; border: 1px solid #e9eee9; border-radius: 8px; font-size: 11px; cursor: pointer; }
+.fitness-goal-option input { width: 15px; height: 15px; accent-color: var(--green); }
+.password-section { margin-top: 1px; }
 .inline-feedback { color: #3e7954; font-size: 11px; }
 .logo-preview { width: 96px; height: 96px; display: grid; place-items: center; overflow: hidden; margin: 18px 0; color: #57906b; background: #edf5ee; border-radius: 15px; font: 700 35px Manrope, sans-serif; }
 .logo-preview img { width: 100%; height: 100%; object-fit: contain; }
@@ -234,8 +265,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .narrow-settings { max-width: 590px; }
 .form-divider { height: 1px; margin: 3px 0; background: #edf0ed; }
 .platform-layout { display: grid; gap: 16px; }
-.platform-forms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; align-items: start; }
-.platform-forms .settings-card { min-width: 0; }
+.platform-create-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.platform-table-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 20px 14px; }
+.platform-search-input { width: min(100%, 360px); min-width: 0; min-height: 36px; padding: 8px 11px; color: var(--ink); background: #fff; border: 1px solid #e0e6e1; border-radius: 8px; font: inherit; font-size: 11px; }
+.platform-search-input:focus { border-color: #69a17e; outline: none; box-shadow: 0 0 0 3px rgba(69, 132, 89, .1); }
+.platform-search-input::placeholder { color: #a7b0aa; }
+.platform-workspace-row { cursor: pointer; }
+.workspace-detail-trigger { width: 100%; display: grid; gap: 4px; padding: 0; color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; }
+.workspace-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.workspace-detail-item { min-width: 0; display: grid; align-content: start; gap: 7px; padding: 13px; background: #f8faf7; border: 1px solid #edf1ed; border-radius: 8px; }
+.workspace-detail-item > span:first-child { color: #87938a; font-size: 10px; font-weight: 600; }
+.workspace-detail-item > strong { overflow-wrap: anywhere; color: #36443b; font-size: 12px; }
+.workspace-detail-item > small { color: #929d95; font-size: 9px; }
+.platform-modal-card { width: min(100% - 32px, 520px); max-height: calc(100vh - 48px); overflow-y: auto; padding: 24px; margin: auto; background: #fff; border: 1px solid #e9eee9; border-radius: 12px; box-shadow: 0 24px 80px rgba(20, 35, 25, .2); }
+.platform-modal-card::backdrop { background: rgba(25, 38, 29, .48); backdrop-filter: blur(3px); }
+.platform-modal-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.platform-modal-heading h2 { margin: 6px 0 0; font: 700 19px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
+.platform-modal-heading .muted { margin: 8px 0 0; font-size: 11px; }
+.platform-modal-close { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; color: #78827d; background: #f7f9f6; border: 1px solid #e8ece8; border-radius: 8px; font-size: 21px; line-height: 1; cursor: pointer; }
+.platform-modal-close:disabled { opacity: .58; cursor: wait; }
+.platform-modal-card .alert { margin-bottom: 15px; }
 .activity-list { padding: 0 20px; }
 .activity-item { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid #eff1ef; }
 .activity-item:last-child { border-bottom: 0; }
@@ -379,7 +428,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .checkin-card > div:nth-child(2) { min-width: calc(100% - 58px); }
   .checkin-card form { width: 100%; margin-left: 57px; }
   .checkin-card .button { width: 100%; }
-  .settings-grid, .platform-forms { grid-template-columns: 1fr; }
+  .settings-grid { grid-template-columns: 1fr; }
+  .profile-section-card { padding: 15px; }
+  .profile-fields-grid, .fitness-goals-grid { grid-template-columns: 1fr; }
+  .profile-field-wide { grid-column: auto; }
+  .platform-table-tools { padding: 0 14px 12px; }
+  .platform-create-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .platform-create-actions .button { min-width: 0; padding: 0 10px; }
+  .platform-modal-card { max-height: calc(100vh - 32px); padding: 17px; margin: 16px auto; }
+  .workspace-detail-grid { grid-template-columns: 1fr; }
   .ticket-layout { grid-template-columns: 1fr; }
   .ticket-create-card { grid-column: auto; padding: 15px; }
   .ticket-create-form { grid-template-columns: 1fr; }
