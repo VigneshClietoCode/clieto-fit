@@ -41,7 +41,7 @@ import type {
 const TOKEN_KEY = "clieto-fit.session-token";
 
 const sectionsByRole: Record<Role, SectionConfig[]> = {
-  SUPER_ADMIN: [{ id: "overview", label: "Overview" }],
+  PLATFORM_ADMIN: [{ id: "overview", label: "Platform Overview" }],
   ADMIN: [
     { id: "overview", label: "Overview" },
     { id: "members", label: "Members", resource: "members" },
@@ -68,7 +68,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
 const roleOptions: { value: Role; label: string }[] = [
   { value: "USER", label: "Member" },
   { value: "ADMIN", label: "Gym admin" },
-  { value: "SUPER_ADMIN", label: "Super admin" },
+  { value: "PLATFORM_ADMIN", label: "Platform administrator" },
 ];
 
 const sectionTitles: Record<Section, string> = {
@@ -365,7 +365,7 @@ function Metrics({
 }) {
   let items: { label: string; value: string | number; hint?: string }[] = [];
 
-  if (role === "SUPER_ADMIN") {
+  if (role === "PLATFORM_ADMIN") {
     items = [
       { label: "Gyms", value: metrics.gyms ?? 0 },
       { label: "Active gyms", value: metrics.activeGyms ?? 0 },

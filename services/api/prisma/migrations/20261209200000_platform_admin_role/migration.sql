@@ -1,0 +1,3 @@
+UPDATE "User"
+SET "role" = 'PLATFORM_ADMIN'
+WHERE "role" = 'SUPER_ADMIN';

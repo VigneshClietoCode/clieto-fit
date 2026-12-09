@@ -17,9 +17,9 @@ function contentTypeFor(name: string | null): string | null {
 async function getGymBranding(_request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
     const { gymId } = await context.params;
-    if (principal.role !== "SUPER_ADMIN" && principal.gymId !== gymId) {
+    if (principal.role !== "PLATFORM_ADMIN" && principal.gymId !== gymId) {
       throw new ApiError("You cannot access another gym's branding.", 403);
     }
     const gym = await db.gym.findUnique({

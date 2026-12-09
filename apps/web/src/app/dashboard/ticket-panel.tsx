@@ -112,7 +112,7 @@ export default function TicketPanel({
   refreshKey: number;
   onActivity: () => void;
 }) {
-  const isSuperAdmin = role === "SUPER_ADMIN";
+  const isPlatformAdmin = role === "PLATFORM_ADMIN";
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const selectedIdRef = useRef("");
@@ -192,7 +192,7 @@ export default function TicketPanel({
       setPriority(ticket.priority);
       setResolutionNotes(ticket.resolutionNotes ?? "");
       onActivity();
-      setNotice(`${ticketNumber(ticket)} was submitted to the Super Admin team.`);
+      setNotice(`${ticketNumber(ticket)} was submitted to the Platform Administrator.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to submit this ticket.");
     } finally {
@@ -246,11 +246,11 @@ export default function TicketPanel({
       {error && <div className="alert alert-error" role="alert"><span>!</span>{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
       {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
       <div className="ticket-layout">
-      {!isSuperAdmin && (
+      {!isPlatformAdmin && (
         <section className="section-card ticket-create-card">
           <div className="panel-title-row">
             <div><span className="card-kicker">SUPPORT REQUEST</span><h2>Report an issue</h2></div>
-            <span className="record-count">Assigned to Super Admin</span>
+            <span className="record-count">Assigned to Platform Administrator</span>
           </div>
           <p className="ticket-intro">Describe the issue and follow its status and replies here.</p>
           <form className="ticket-create-form" onSubmit={(event) => void createTicket(event)}>
@@ -267,7 +267,7 @@ export default function TicketPanel({
 
       <section className="section-card ticket-list-card">
         <div className="panel-title-row">
-          <div><span className="card-kicker">{isSuperAdmin ? "PLATFORM SUPPORT" : "TICKET HISTORY"}</span><h2>{isSuperAdmin ? "Incident queue" : "Your tickets"}</h2></div>
+          <div><span className="card-kicker">{isPlatformAdmin ? "PLATFORM SUPPORT" : "TICKET HISTORY"}</span><h2>{isPlatformAdmin ? "Incident queue" : "Your tickets"}</h2></div>
           <span className="record-count">{tickets.length} {tickets.length === 1 ? "ticket" : "tickets"}</span>
         </div>
         <button className="ticket-refresh" onClick={() => {
@@ -276,7 +276,7 @@ export default function TicketPanel({
           void loadTickets().catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : "Unable to refresh tickets.")).finally(() => setLoading(false));
         }}>Refresh queue</button>
         {loading ? <div className="empty-state"><span className="spinner" />Loading tickets…</div> : tickets.length === 0 ? (
-          <div className="empty-state"><span className="empty-mark">◷</span><strong>No tickets yet</strong><p>{isSuperAdmin ? "New support requests will appear here." : "When you submit a request, it will appear here for tracking."}</p></div>
+          <div className="empty-state"><span className="empty-mark">◷</span><strong>No tickets yet</strong><p>{isPlatformAdmin ? "New support requests will appear here." : "When you submit a request, it will appear here for tracking."}</p></div>
         ) : (
           <div className="ticket-list">
             {tickets.map((ticket) => (
@@ -291,7 +291,7 @@ export default function TicketPanel({
                 <span className="ticket-list-top"><strong>{ticketNumber(ticket)}</strong><span className={`ticket-status status-${ticket.status.toLowerCase()}`}>{TICKET_STATUS_LABELS[ticket.status]}</span></span>
                 <strong className="ticket-subject">{ticket.subject}</strong>
                 <span className="ticket-list-meta">{TICKET_CATEGORY_LABELS[ticket.category] ?? label(ticket.category)} · <span className={`ticket-priority priority-${ticket.priority.toLowerCase()}`}>{label(ticket.priority)}</span></span>
-                <small>{isSuperAdmin ? `${ticket.reporter.name} · ${requesterRole(ticket.reporter.role)} · ${ticket.gym.name}` : `Updated ${formatDateTime(ticket.updatedAt)}`}</small>
+                <small>{isPlatformAdmin ? `${ticket.reporter.name} · ${requesterRole(ticket.reporter.role)} · ${ticket.gym.name}` : `Updated ${formatDateTime(ticket.updatedAt)}`}</small>
               </button>
             ))}
           </div>
@@ -311,14 +311,14 @@ export default function TicketPanel({
               <div><small>Priority</small><strong className={`ticket-priority priority-${selected.priority.toLowerCase()}`}>{label(selected.priority)}</strong></div>
               <div><small>Submitted</small><strong>{formatDateTime(selected.createdAt)}</strong></div>
               <div><small>Assigned to</small><strong>{selected.assignedTo.name}</strong></div>
-              {isSuperAdmin && <div><small>Created by</small><strong>{selected.reporter.name} · {requesterRole(selected.reporter.role)}</strong></div>}
-              {isSuperAdmin && <div><small>Gym</small><strong>{selected.gym.name}</strong></div>}
-              {isSuperAdmin && selected.contactPhone && <div><small>Contact number</small><strong><a href={`tel:${selected.contactPhone}`}>{selected.contactPhone}</a></strong></div>}
+              {isPlatformAdmin && <div><small>Created by</small><strong>{selected.reporter.name} · {requesterRole(selected.reporter.role)}</strong></div>}
+              {isPlatformAdmin && <div><small>Gym</small><strong>{selected.gym.name}</strong></div>}
+              {isPlatformAdmin && selected.contactPhone && <div><small>Contact number</small><strong><a href={`tel:${selected.contactPhone}`}>{selected.contactPhone}</a></strong></div>}
               {selected.subcategory && <div><small>Subcategory</small><strong>{selected.subcategory}</strong></div>}
             </div>
             <div className="ticket-description"><span className="card-kicker">DESCRIPTION</span><p>{selected.description}</p></div>
 
-            {isSuperAdmin && (
+            {isPlatformAdmin && (
               <form className="ticket-update-form" onSubmit={(event) => void updateTicket(event)}>
                 <span className="card-kicker">ASSIGNMENT & RESOLUTION</span>
                 <div className="ticket-controls">
@@ -340,7 +340,7 @@ export default function TicketPanel({
                 <div className="ticket-comments">
                   {selected.comments.slice().reverse().map((item) => (
                     <article className="ticket-comment" key={item.id}>
-                      <div><strong>{item.author.name}</strong><span>{item.author.role === "SUPER_ADMIN" ? "Super Admin" : item.author.role === "ADMIN" ? "Gym Admin" : "Member"}</span><time>{formatDateTime(item.createdAt)}</time></div>
+                      <div><strong>{item.author.name}</strong><span>{item.author.role === "PLATFORM_ADMIN" ? "Platform Administrator" : item.author.role === "ADMIN" ? "Gym Admin" : "Member"}</span><time>{formatDateTime(item.createdAt)}</time></div>
                       <p>{item.body}</p>
                     </article>
                   ))}
@@ -348,7 +348,7 @@ export default function TicketPanel({
               )}
               {selected.status !== "CLOSED" && (
                 <form className="ticket-comment-form" onSubmit={(event) => void addComment(event)}>
-                  <label className="field"><span>Add an update</span><textarea required maxLength={2000} rows={3} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Share a question or response. This message is visible to the requester and Super Admin team." /></label>
+                  <label className="field"><span>Add an update</span><textarea required maxLength={2000} rows={3} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Share a question or response. This message is visible to the requester and Platform Administrator." /></label>
                   <button className="button button-outline" disabled={busy}>{busy ? "Sending..." : "Add update"}</button>
                 </form>
               )}

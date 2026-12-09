@@ -48,6 +48,6 @@ export function ticketNotificationWhere(
 ) {
   return {
     updatedAt: { gt: since },
-    ...(principal.role === "SUPER_ADMIN" ? {} : { reporterId: principal.id }),
+    ...(principal.role === "PLATFORM_ADMIN" ? {} : { reporterId: principal.id }),
   };
 }

@@ -11,7 +11,7 @@ import { NextResponse } from "next/server";
 async function getTicketNotifications(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
 
     const sinceValue = new URL(request.url).searchParams.get("since");
     const since = sinceValue ? new Date(sinceValue) : null;

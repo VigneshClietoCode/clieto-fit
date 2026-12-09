@@ -7,7 +7,7 @@ async function getPortal() {
   try {
     const principal = await requirePrincipal();
 
-    if (principal.role === "SUPER_ADMIN") {
+    if (principal.role === "PLATFORM_ADMIN") {
       const [gyms, admins, members, activeGyms] = await Promise.all([
         db.gym.count(),
         db.user.count({ where: { role: "ADMIN" } }),

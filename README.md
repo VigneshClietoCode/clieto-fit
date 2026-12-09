@@ -1,6 +1,6 @@
 # Clieto Fit
 
-A responsive gym-training portal with a Next.js web app and a separately deployable REST API service, plus tenant-scoped Super Admin, Gym Admin/Trainer, and Member experiences. The API is the authority for authentication, permissions, and gym ownership; clients never access Prisma or the database directly.
+A responsive gym-training portal with a Next.js web app and a separately deployable REST API service, plus tenant-scoped Platform Administrator, Gym Admin/Trainer, and Member experiences. The API is the authority for authentication, permissions, and gym ownership; clients never access Prisma or the database directly.
 
 ## Local setup
 
@@ -11,7 +11,7 @@ The repository is an npm workspace: the web app is in `apps/web`, the Expo
 mobile app is in `apps/mobile`, the existing Next.js API is in `services/api`,
 and shared auth contracts are in `packages/shared`.
 
-1. Copy `.env.example` to `.env`. Set `SUPABASE_URL` to your Supabase PostgreSQL connection string, a random `SESSION_SECRET` of at least 32 characters, and a Super Admin email, name, and password (at least 12 characters). Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (a sender verified in Resend), and `APP_URL` for Gym Admin and member welcome emails. Keep `.env` private.
+1. Copy `.env.example` to `.env`. Set `SUPABASE_URL` to your Supabase PostgreSQL connection string, a random `SESSION_SECRET` of at least 32 characters, and `SEED_PLATFORM_ADMIN_EMAIL`, `SEED_PLATFORM_ADMIN_NAME`, and `SEED_PLATFORM_ADMIN_PASSWORD` (at least 12 characters). Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (a sender verified in Resend), and `APP_URL` for Gym Admin and member welcome emails. Keep `.env` private.
 2. From the project directory, run:
 
    ```powershell
@@ -29,7 +29,7 @@ and shared auth contracts are in `packages/shared`.
 
    The web app runs at `http://localhost:3000` and the API at `http://localhost:3001`. Start `npm run dev:api` in one terminal first, then `npm run dev:web` in a second terminal; the web app requires the API to be ready. Alternatively, `npm run dev` starts both services together.
 
-4. Visit `http://localhost:3000/login` and sign in to the **Super Admin** portal using the seed values from `.env`.
+4. Visit `http://localhost:3000/login` and sign in with the Platform Administrator seed account; it opens the **Platform Management Console** at `/platform-admin`.
 5. Create a gym in **Gyms & accounts**, then create its Admin account. Admins can add members, assign fees, and manage gym operations.
 
 `npm run db:deploy` applies the committed PostgreSQL migrations; `npm run db:seed` is safe to repeat and sets the account password to the current environment value. Use a Supabase direct or session-pooler connection for migrations; transaction-pooler connections are not suitable for Prisma Migrate. Logo uploads are stored privately under `storage/logos`, which is excluded from Git.
@@ -40,15 +40,15 @@ The separate Android and iOS Expo / React Native project is in [`apps/mobile`](.
 
 ## Portals and capabilities
 
-- **Super Admin:** create and suspend gyms and gym accounts, configure the allow-listed platform settings, review an audit trail for platform mutations, and manage support tickets from every gym.
+- **Platform Administrator:** use the Platform Management Console and Platform Overview to create and suspend gyms and gym accounts, configure allow-listed platform settings, review an audit trail for platform mutations, and manage support tickets from every gym. The role code is `PLATFORM_ADMIN`.
 - **Admin / Trainer:** manage members and fee assignments, training and diet plans, daily attendance, fee structures, manual payment records, offers, equipment, gym timezone, and a validated gym logo; submit and track their own support tickets.
 - **Member:** view only their assigned plans, own attendance and payment history, assigned fee, enabled/in-date gym offers, and gym equipment; check in once per local gym day; update their own name and password; submit and track their own support tickets.
 
-All data-bearing APIs enforce role, gym, and (for members) record ownership on the server. Login checks the selected portal against the stored role. Sessions use random opaque tokens stored as HMAC digests; web sessions use HTTP-only cookies and mobile sessions use bearer tokens. Cookie-authenticated mutations check the configured web origin. Passwords are bcrypt-hashed. Admin and Super Admin account creation requires a 12-character minimum password; the Super Admin bootstrap values are supplied only through environment variables.
+All data-bearing APIs enforce role, gym, and (for members) record ownership on the server. Sessions use random opaque tokens stored as HMAC digests; web sessions use HTTP-only cookies and mobile sessions use bearer tokens. Cookie-authenticated mutations check the configured web origin. Passwords are bcrypt-hashed. Admin and Platform Administrator account creation requires a 12-character minimum password; the Platform Administrator bootstrap values are supplied only through environment variables.
 
 Gym and member accounts can save an optional contact number when created, and members can manage it in their profile. A saved number is automatically attached to support tickets; if it is missing, the ticket form requires a number and saves it to the account.
 
-Support tickets receive a reference number and are assigned to an active Super Admin. Requesters choose from Account & access, Billing & payments, Attendance, Training & diet, Equipment & facilities, App/technical, and Other categories; an optional subcategory; and Low/Medium/High priority. The ticket uses the contact number saved on the account; if none is saved, the requester must provide one when submitting, and it is saved to their account for future tickets. The number is included on the ticket for Super Admin follow-up. Requesters can describe the issue and follow its public updates. Super Admins can reprioritize tickets, move them through New, In Progress, On Hold, Resolved, and Closed, and record resolution notes. Ticket menu badges show the number of tickets updated since that user last opened the menu, and clear when the user opens it. Only the requester and Super Admins can view a ticket and its conversation.
+Support tickets receive a reference number and are assigned to an active Platform Administrator. Requesters choose from Account & access, Billing & payments, Attendance, Training & diet, Equipment & facilities, App/technical, and Other categories; an optional subcategory; and Low/Medium/High priority. The ticket uses the contact number saved on the account; if none is saved, the requester must provide one when submitting, and it is saved to their account for future tickets. The number is included for Platform Administrator follow-up. Requesters can describe the issue and follow its public updates. Platform Administrators can reprioritize tickets, move them through New, In Progress, On Hold, Resolved, and Closed, and record resolution notes. Ticket menu badges show the number of tickets updated since that user last opened the menu, and clear when the user opens it. Only the requester and Platform Administrators can view a ticket and its conversation.
 
 ## Explicit initial policies
 
@@ -74,8 +74,8 @@ For production Gym Admin and member emails, set `RESEND_API_KEY` as an API Worke
 - `GET /api/portal`
 - `GET /api/records/{members|training|diets|attendance|fees|payments|offers|equipment}`
 - `POST /api/records/{resource}`, `PATCH|DELETE /api/records/{resource}/{id}`
-- `GET|POST|PATCH /api/platform` (Super Admin only)
-- `GET|POST /api/tickets`, `GET /api/tickets/notifications`, `PATCH /api/tickets/{id}` (Gym Admins and members can create and comment on their own tickets; Super Admins can manage all tickets)
+- `GET|POST|PATCH /api/platform` (Platform Administrator only)
+- `GET|POST /api/tickets`, `GET /api/tickets/notifications`, `PATCH /api/tickets/{id}` (Gym Admins and members can create and comment on their own tickets; Platform Administrators can manage all tickets)
 - `GET|PATCH /api/gym` (Admin only)
 - `PUT|DELETE /api/branding`, `GET /api/branding/{gymId}`
 - `PATCH /api/account` (the signed-in account only)
@@ -86,7 +86,7 @@ For Cloudflare requests, every database-backed API route uses a request-scoped P
 
 ## Supabase PostgreSQL
 
-Prisma connects to Supabase PostgreSQL using `SUPABASE_URL` from the root `.env`. Run `npm run db:deploy` to create the tables in a new, empty Supabase database, then run `npm run db:seed` to create the Super Admin. Configure `API_INTERNAL_URL` on the web app at build time, and configure `SESSION_SECRET` and `SUPABASE_URL` on the API. For custom web and API subdomains on the same domain, set `SESSION_COOKIE_DOMAIN` to their shared parent domain. Changing the provider does not transfer data from an existing SQLite database; move any data you need with a deliberate export/import and reconciliation plan. Keep Supabase credentials on the server and use a least-privilege database role.
+Prisma connects to Supabase PostgreSQL using `SUPABASE_URL` from the root `.env`. Run `npm run db:deploy` to create the tables in a new, empty Supabase database, then run `npm run db:seed` to create the Platform Administrator. The role migration also updates existing `SUPER_ADMIN` accounts to `PLATFORM_ADMIN`; deploy it before running the updated application. Configure `API_INTERNAL_URL` on the web app at build time, and configure `SESSION_SECRET` and `SUPABASE_URL` on the API. For custom web and API subdomains on the same domain, set `SESSION_COOKIE_DOMAIN` to their shared parent domain. Changing the provider does not transfer data from an existing SQLite database; move any data you need with a deliberate export/import and reconciliation plan. Keep Supabase credentials on the server and use a least-privilege database role.
 
 ## Verification
 
@@ -100,4 +100,4 @@ npm run api:build
 npm audit
 ```
 
-The focused automated tests cover gym-timezone day/month boundaries and the full-payment rule. They are not a substitute for end-to-end testing against a production deployment. The login rate limiter is process-local and intended for this local-first baseline; use a shared rate-limit store for multi-instance deployment. Production also requires HTTPS, managed secrets, durable private logo storage, backups, monitoring, Super Admin MFA, and a deployment-specific review of proxy/origin configuration and access policy.
+The focused automated tests cover gym-timezone day/month boundaries and the full-payment rule. They are not a substitute for end-to-end testing against a production deployment. The login rate limiter is process-local and intended for this local-first baseline; use a shared rate-limit store for multi-instance deployment. Production also requires HTTPS, managed secrets, durable private logo storage, backups, monitoring, Platform Administrator MFA, and a deployment-specific review of proxy/origin configuration and access policy.

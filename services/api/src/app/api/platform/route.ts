@@ -41,7 +41,7 @@ const settingSchema = z.discriminatedUnion("key", [
 async function getPlatform() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const [gyms, accounts, settings, audits] = await Promise.all([
       db.gym.findMany({
         select: {
@@ -93,7 +93,7 @@ async function getPlatform() {
 async function createPlatformResource(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const body = await readJson(request);
     if (typeof body !== "object" || body === null || !("action" in body)) {
       throw new ApiError("A platform action is required.", 400);
@@ -233,7 +233,7 @@ const patchSchema = z.discriminatedUnion("target", [
 async function updatePlatform(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const input = patchSchema.parse(await readJson(request));
     if (input.target === "gym") {
       if (input.timezone) {
@@ -300,7 +300,7 @@ const deleteSchema = z.discriminatedUnion("target", [
 async function deletePlatformResource(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const input = deleteSchema.parse(await readJson(request));
 
     if (input.target === "gym") {

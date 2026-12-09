@@ -113,8 +113,8 @@ class ApiRequestError extends Error {
 }
 
 const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }>> = {
-  SUPER_ADMIN: [
-    { id: "overview", label: "Overview", icon: "⌂" },
+  PLATFORM_ADMIN: [
+    { id: "overview", label: "Platform Overview", icon: "⌂" },
     { id: "platform", label: "Gyms & accounts", icon: "▦" },
     { id: "system-settings", label: "System settings", icon: "⚙" },
     { id: "activity", label: "Audit activity", icon: "◷" },
@@ -166,7 +166,7 @@ const titles: Record<Module, string> = {
 };
 
 const roleLabels: Record<Role, string> = {
-  SUPER_ADMIN: "Platform administrator",
+  PLATFORM_ADMIN: "Platform Administrator",
   ADMIN: "Gym administrator",
   USER: "Member",
 };
@@ -220,7 +220,7 @@ function moduleForResource(module: Module): string | null {
     : null;
 }
 
-export default function DashboardClient() {
+export default function DashboardClient({ platformAdminRoute = false }: { platformAdminRoute?: boolean }) {
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
   const [error, setError] = useState("");
@@ -230,7 +230,12 @@ export default function DashboardClient() {
     async function checkSession() {
       try {
         const data = await apiRequest<PortalData>("/api/portal");
-        if (active) setInitialPortal(data);
+        if (!active) return;
+        if ((data.user.role === "PLATFORM_ADMIN") !== platformAdminRoute) {
+          router.replace(data.user.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard");
+          return;
+        }
+        setInitialPortal(data);
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
@@ -248,7 +253,7 @@ export default function DashboardClient() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [platformAdminRoute, router]);
 
   if (!initialPortal) {
     return (
@@ -288,7 +293,7 @@ function DashboardWorkspace({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(principal.role === "SUPER_ADMIN");
+  const [loading, setLoading] = useState(principal.role === "PLATFORM_ADMIN");
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
   const ticketNotificationCursor = useRef<string | null>(null);
@@ -332,7 +337,7 @@ function DashboardWorkspace({
     try {
       await loadPortal();
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (principal.role === "SUPER_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
+      if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
         await loadPlatform();
       }
       await loadRecords(active);
@@ -347,7 +352,7 @@ function DashboardWorkspace({
     let activeEffect = true;
     async function initialLoad() {
       try {
-        if (principal.role === "SUPER_ADMIN") await loadPlatform();
+        if (principal.role === "PLATFORM_ADMIN") await loadPlatform();
       } catch (requestError) {
         if (activeEffect) setError(requestError instanceof Error ? requestError.message : "Unable to load your portal.");
       } finally {
@@ -427,7 +432,7 @@ function DashboardWorkspace({
       void loadRecords(module).catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load records.");
       });
-    } else if (principal.role === "SUPER_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
+    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
       void loadPlatform().catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load platform data.");
       });
@@ -530,15 +535,15 @@ function DashboardWorkspace({
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand sidebar-brand" href="/dashboard">
+        <a className="brand sidebar-brand" href={principal.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard"}>
           <span className="brand-mark">C</span>
           <span>clieto<span className="brand-accent">fit</span></span>
         </a>
-        <div className="workspace-label">WORKSPACE</div>
+        <div className="workspace-label">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM MANAGEMENT CONSOLE" : "WORKSPACE"}</div>
         <div className="workspace-switcher">
           <span className="workspace-avatar">{(portal?.gym?.name ?? "C").slice(0, 1).toUpperCase()}</span>
           <span className="workspace-copy">
-            <strong>{principal.role === "SUPER_ADMIN" ? "Platform" : portal?.gym?.name ?? principal.gymName ?? "Your gym"}</strong>
+            <strong>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? principal.gymName ?? "Your gym"}</strong>
             <small>{roleLabels[principal.role]}</small>
           </span>
           <span className="switcher-caret">⌄</span>
@@ -585,7 +590,7 @@ function DashboardWorkspace({
 
       <main className="main-area">
         <header className="topbar">
-          <div className="breadcrumb"><span>{principal.role === "SUPER_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
+          <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
             <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())}</span>
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
@@ -620,8 +625,8 @@ function DashboardWorkspace({
         <section className="page-content">
           <div className="page-heading">
             <div>
-              <span className="eyebrow">{principal.role === "SUPER_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : "MEMBER SPACE"}</span>
-              <h1>{active === "overview" ? `Good ${greeting()}, ${firstName(principal.name)}.` : title}</h1>
+              <span className="eyebrow">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : "MEMBER SPACE"}</span>
+              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting()}, ${firstName(principal.name)}.` : title}</h1>
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
             {active === "overview" && principal.role === "ADMIN" && (
@@ -695,13 +700,13 @@ function DashboardWorkspace({
               }}
             />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "platform" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "platform" && platform && (
             <PlatformPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "system-settings" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "system-settings" && platform && (
             <SystemSettings data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "activity" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
           )}
           {active === "tickets" && (
@@ -738,7 +743,7 @@ function Overview({
 }) {
   const metrics = portal?.metrics;
   if (!metrics) return <div className="empty-state">Dashboard information is unavailable.</div>;
-  if (principal.role === "SUPER_ADMIN") {
+  if (principal.role === "PLATFORM_ADMIN") {
     return (
       <>
         <div className="welcome-banner platform-banner">
@@ -1320,18 +1325,18 @@ function ProfilePanel({ principal, onNotice, onError, onUpdated }: { principal: 
       onError(error instanceof Error ? error.message : "Unable to update your account.");
     } finally { setBusy(false); }
   }
-  return <section className="section-card settings-card narrow-settings"><span className="card-kicker">YOUR PROFILE</span><h2>Keep your account current</h2><p className="muted">{principal.email} · {principal.gymName ?? "Clieto Fit"}</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Your name</span><input required minLength={2} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>Contact number</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+1 555 123 4567" /><small className="field-hint">Used by the Super Admin team if you submit a support ticket.</small></label><div className="form-divider" /><span className="card-kicker">CHANGE PASSWORD</span><label className="field"><span>Current password</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required={Boolean(newPassword)} /></label><label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 12 characters" /></label><button className="button button-primary" disabled={busy}>{busy ? "Saving..." : "Save account"}</button></form></section>;
+  return <section className="section-card settings-card narrow-settings"><span className="card-kicker">YOUR PROFILE</span><h2>Keep your account current</h2><p className="muted">{principal.email} · {principal.gymName ?? "Clieto Fit"}</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Your name</span><input required minLength={2} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>Contact number</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+1 555 123 4567" /><small className="field-hint">Used by the Platform Administrator if you submit a support ticket.</small></label><div className="form-divider" /><span className="card-kicker">CHANGE PASSWORD</span><label className="field"><span>Current password</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required={Boolean(newPassword)} /></label><label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 12 characters" /></label><button className="button button-primary" disabled={busy}>{busy ? "Saving..." : "Save account"}</button></form></section>;
 }
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
-  if (module === "overview") return role === "SUPER_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
   if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
-  if (module === "tickets") return role === "SUPER_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Super Admin team.";
+  if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
   return "Everything you need, with access scoped to the right people.";
 }
