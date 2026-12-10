@@ -82,6 +82,19 @@ For production Gym Admin and member emails, set `RESEND_API_KEY` as an API Worke
 - `PUT|DELETE /api/branding`, `GET /api/branding/{gymId}`
 - `PATCH /api/account` (the signed-in account only)
 
+## Subscription and billing module
+
+The billing module has two independent domains:
+
+- Platform-to-gym plans and subscriptions: `/api/platform/subscriptions` and `/api/platform/subscriptions/{planId}`
+- Gym Admin subscription status and entitlements: `GET /api/gym/subscription`
+- Gym-to-client membership plans and subscriptions: `/api/gym/membership-plans`, `/api/gym/client-subscriptions`, and `/api/gym/payments`
+- Member discovery and checkout: `/api/member/subscriptions`
+- Server verification and webhooks: `/api/payments/confirm` and `/api/payments/{billingLevel}/webhook/{provider}`
+- Lifecycle automation: `POST /api/subscriptions/lifecycle` with `x-subscription-automation-secret`
+
+Configure separate platform and gym gateway credentials using `PLATFORM_PAYMENT_*` and `GYM_PAYMENT_*` variables in `services/api/.env`. Never activate a subscription in response to a browser success callback. The backend verifies with `*_PAYMENT_VERIFY_URL`, validates webhook signatures, stores gateway events, and processes them idempotently.
+
 Every mutating route validates its input, checks the configured web origin for cookie-authenticated requests, and uses the authenticated principal's role and gym rather than trusting client-supplied ownership. Logo uploads accept PNG/JPEG/WebP content up to 2 MB, derive the extension from file bytes, and are served through an authenticated, tenant-checked endpoint. Configure persistent `LOGO_STORAGE_DIR` storage for deployed API instances.
 
 For Cloudflare requests, every database-backed API route uses a request-scoped Prisma client and closes it before returning. Do not move the Worker database client to a module-level singleton; the web app remains database-free and communicates with the API over HTTP.

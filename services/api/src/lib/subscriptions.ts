@@ -1,0 +1,81 @@
+import { ApiError } from "@/lib/api";
+import { db } from "@/lib/db";
+
+export type SubscriptionLevel = "PLATFORM_GYM" | "GYM_CLIENT";
+
+export const SUBSCRIPTION_STATUSES = [
+  "TRIAL",
+  "PENDING",
+  "ACTIVE",
+  "PAST_DUE",
+  "GRACE_PERIOD",
+  "EXPIRED",
+  "CANCELLED",
+  "SUSPENDED",
+] as const;
+
+export function addDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
+}
+
+export function clientSubscriptionStatusForAssignment(
+  hasOfflinePayment: boolean,
+  trialDays: number,
+): "ACTIVE" | "TRIAL" | "PENDING" {
+  if (hasOfflinePayment) return "ACTIVE";
+  return trialDays > 0 ? "TRIAL" : "PENDING";
+}
+
+export async function requireGymActivePlatformSubscription(gymId: string): Promise<void> {
+  const subscription = await db.gymSubscription.findFirst({
+    where: {
+      gymId,
+      status: { in: ["TRIAL", "ACTIVE", "GRACE_PERIOD"] },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (!subscription) {
+    throw new ApiError("An active gym platform subscription is required.", 402);
+  }
+  if (
+    (subscription.status === "TRIAL" && subscription.trialEndsAt && subscription.trialEndsAt < new Date()) ||
+    (subscription.status === "ACTIVE" && subscription.currentPeriodEnd && subscription.currentPeriodEnd < new Date()) ||
+    (subscription.status === "GRACE_PERIOD" && subscription.graceEndsAt && subscription.graceEndsAt < new Date())
+  ) {
+    throw new ApiError("The gym platform subscription is expired.", 402);
+  }
+}
+
+export async function requirePlatformFeature(
+  gymId: string,
+  featureCode: string,
+): Promise<{ enabled: boolean; limitValue: number | null }> {
+  const subscription = await db.gymSubscription.findFirst({
+    where: { gymId, status: { in: ["TRIAL", "ACTIVE", "GRACE_PERIOD"] } },
+    include: {
+      plan: {
+        include: { entitlements: true },
+      },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (!subscription) {
+    throw new ApiError("An active gym platform subscription is required.", 402);
+  }
+  const entitlement = subscription.plan.entitlements.find(
+    (item) => item.featureCode === featureCode,
+  );
+  if (!entitlement?.enabled) {
+    throw new ApiError("This feature is not included in the gym's subscription plan.", 403);
+  }
+  return { enabled: true, limitValue: entitlement.limitValue };
+}
+
+export function generateInvoiceNumber(): string {
+  const date = new Date();
+  const stamp = `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}`;
+  const random = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `CF-${stamp}-${random}`;
+}

@@ -81,14 +81,33 @@ async function request<T>(
   }
 
   if (!response.ok) {
+    const responseBody =
+      typeof result === "object" && result !== null ? result : null;
     const message =
-      typeof result === "object" &&
-      result !== null &&
-      "error" in result &&
-      typeof result.error === "string"
-        ? result.error
+      responseBody && "error" in responseBody && typeof responseBody.error === "string"
+        ? responseBody.error
         : "The request could not be completed.";
-    throw new ApiError(message, response.status);
+    const details =
+      responseBody && "details" in responseBody && Array.isArray(responseBody.details)
+        ? responseBody.details
+            .flatMap((detail) => {
+              if (
+                typeof detail !== "object" ||
+                detail === null ||
+                !("message" in detail) ||
+                typeof detail.message !== "string"
+              ) {
+                return [];
+              }
+              const path =
+                "path" in detail && typeof detail.path === "string"
+                  ? `${detail.path}: `
+                  : "";
+              return [`${path}${detail.message}`];
+            })
+            .join("; ")
+        : "";
+    throw new ApiError(details ? `${message} ${details}` : message, response.status);
   }
   return result as T;
 }

@@ -148,6 +148,29 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/gym/subscription": {
+      get: {
+        tags: ["Gym"],
+        summary: "Get the current gym's platform subscription",
+        description:
+          "Available to Gym Administrators. Returns only the authenticated gym's assigned plan, status, entitlements, and recent subscription history.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Current gym platform subscription, or null when no plan is assigned.", {
+            type: "object",
+            required: ["subscription"],
+            properties: {
+              subscription: {
+                oneOf: [{ type: "object" }, { type: "null" }],
+              },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/branding": {
       put: {
         tags: ["Branding"],
