@@ -38,6 +38,10 @@ and shared auth contracts are in `packages/shared`.
 
 The separate Android and iOS Expo / React Native project is in [`apps/mobile`](./apps/mobile/README.md). Configure `EXPO_PUBLIC_API_URL` in `apps/mobile/.env` for the device or simulator, then run `npm run dev:mobile` from the repository root to start Expo on the LAN and generate an Expo Go QR code. The app uses the existing API and stores mobile bearer sessions with Expo SecureStore.
 
+## Installable web app
+
+The web portal exposes a Web App Manifest and install icons and registers a network-only service worker. From `/login`, choose **Install app** when your browser offers it. On iPhone/iPad, use Safari's **Share → Add to Home Screen**. Authenticated pages and API responses are deliberately not cached; an internet connection is still required.
+
 ## Portals and capabilities
 
 - **Platform Administrator:** use the Platform Management Console and Platform Overview to create and suspend gyms and gym accounts, create additional `PLATFORM_ADMIN` accounts without assigning them to a gym, configure allow-listed platform settings, review an audit trail for platform mutations, and manage support tickets from every gym. Platform Administrator temporary passwords must be shared securely out of band; the last active Platform Administrator cannot be suspended or deleted.
