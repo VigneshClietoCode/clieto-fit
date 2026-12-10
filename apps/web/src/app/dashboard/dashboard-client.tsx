@@ -2007,7 +2007,12 @@ function PlatformPanel({
         "POST",
         action === "create-gym"
           ? { action, ...gymDraft }
-          : { action, ...accountDraft, phone: accountDraft.phone.trim() || null },
+          : {
+              action,
+              ...accountDraft,
+              ...(accountDraft.role === "PLATFORM_ADMIN" ? { gymId: undefined } : {}),
+              phone: accountDraft.phone.trim() || null,
+            },
       );
       if (action === "create-account" && accountDraft.role === "ADMIN" && result.emailSent === false) {
         onError("Account created, but Resend could not deliver the login email. The Gym Admin has not received their credentials.");
@@ -2015,9 +2020,11 @@ function PlatformPanel({
         onNotice(
           action === "create-gym"
             ? "Workspace created."
-            : accountDraft.role === "ADMIN"
-              ? "Account created and login email sent."
-              : "Account created.",
+            : accountDraft.role === "PLATFORM_ADMIN"
+              ? "Platform Administrator account created. Share the temporary password securely."
+              : accountDraft.role === "ADMIN"
+                ? "Account created and login email sent."
+                : "Account created.",
         );
       }
       if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: "UTC" });
@@ -2036,7 +2043,7 @@ function PlatformPanel({
     <div className="platform-layout">
       <div className="platform-create-actions">
         <button className="button button-primary" type="button" onClick={() => { setFormError(""); setActiveModal("workspace"); }}>＋ New workspace</button>
-        <button className="button button-outline" type="button" onClick={() => { setFormError(""); setActiveModal("account"); }} disabled={data.gyms.every((gym) => gym.status !== "ACTIVE")}>＋ New account</button>
+        <button className="button button-outline" type="button" onClick={() => { setFormError(""); setActiveModal("account"); }}>＋ New account</button>
       </div>
       {activeModal && (
         <dialog
@@ -2058,7 +2065,7 @@ function PlatformPanel({
               <div>
                 <span className="card-kicker">{activeModal === "workspace" ? "NEW WORKSPACE" : "NEW ACCOUNT"}</span>
                 <h2 id="platform-modal-title">{activeModal === "workspace" ? "Bring a gym on board" : "Give a team member access"}</h2>
-                <p className="muted">{activeModal === "workspace" ? "Each workspace is isolated from other gyms." : "Gym Admins receive their login email, temporary password, and sign-in URL automatically."}</p>
+                <p className="muted">{activeModal === "workspace" ? "Each workspace is isolated from other gyms." : "Gym Admins receive their login email. Platform Administrators use the temporary password you set; share it securely."}</p>
               </div>
               <button className="platform-modal-close" type="button" onClick={closeModal} disabled={busy} aria-label="Close popup">×</button>
             </header>
@@ -2076,9 +2083,9 @@ function PlatformPanel({
                 <label className="field"><span>Email</span><input required type="email" value={accountDraft.email} onChange={(event) => setAccountDraft({ ...accountDraft, email: event.target.value })} /></label>
                 <label className="field"><span>Contact number (optional)</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={accountDraft.phone} onChange={(event) => setAccountDraft({ ...accountDraft, phone: event.target.value })} placeholder="+1 555 123 4567" /></label>
                 <label className="field"><span>Temporary password</span><input required type="password" minLength={12} autoComplete="new-password" value={accountDraft.password} onChange={(event) => setAccountDraft({ ...accountDraft, password: event.target.value })} /></label>
-                <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value })}><option value="ADMIN">Gym administrator</option><option value="USER">Member</option></select></label>
-                <label className="field"><span>Workspace</span><select required value={accountDraft.gymId} onChange={(event) => setAccountDraft({ ...accountDraft, gymId: event.target.value })}><option value="">Choose a gym</option>{data.gyms.filter((gym) => gym.status === "ACTIVE").map((gym) => <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>
-                <button className="button button-primary" disabled={busy || data.gyms.every((gym) => gym.status !== "ACTIVE")}>{busy ? "Creating..." : "Create account"}</button>
+                <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value, gymId: event.target.value === "PLATFORM_ADMIN" ? "" : accountDraft.gymId })}><option value="PLATFORM_ADMIN">Platform Administrator</option><option value="ADMIN">Gym administrator</option><option value="USER">Member</option></select></label>
+                {accountDraft.role !== "PLATFORM_ADMIN" && <label className="field"><span>Workspace</span><select required value={accountDraft.gymId} onChange={(event) => setAccountDraft({ ...accountDraft, gymId: event.target.value })}><option value="">Choose a gym</option>{data.gyms.filter((gym) => gym.status === "ACTIVE").map((gym) => <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>}
+                <button className="button button-primary" disabled={busy || (accountDraft.role !== "PLATFORM_ADMIN" && data.gyms.every((gym) => gym.status !== "ACTIVE"))}>{busy ? "Creating..." : "Create account"}</button>
               </form>
             )}
         </dialog>
