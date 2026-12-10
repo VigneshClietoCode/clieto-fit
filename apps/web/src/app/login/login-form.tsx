@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { readApiJson } from "@/lib/api-response";
@@ -9,6 +10,11 @@ import { apiUrl } from "@/lib/api-url";
 // Minimal type for the Google GSI credential response
 interface GoogleCredentialResponse {
   credential: string;
+}
+
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
 declare global {
@@ -46,9 +52,43 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [installMessage, setInstallMessage] = useState("");
+  const [appInstalled, setAppInstalled] = useState(false);
   const googleButtonRef = useRef<HTMLDivElement>(null);
 
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
+
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches ||
+      ("standalone" in navigator && navigator.standalone === true);
+    const standaloneTimer = window.setTimeout(() => setAppInstalled(standalone), 0);
+
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((registrationError: unknown) => {
+        console.error("Clieto Fit service worker registration failed.", registrationError);
+      });
+    }
+
+    function captureInstallPrompt(event: Event) {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    }
+
+    function markInstalled() {
+      setAppInstalled(true);
+      setInstallPrompt(null);
+      setInstallMessage("Clieto Fit is installed on this device.");
+    }
+
+    window.addEventListener("beforeinstallprompt", captureInstallPrompt);
+    window.addEventListener("appinstalled", markInstalled);
+    return () => {
+      window.clearTimeout(standaloneTimer);
+      window.removeEventListener("beforeinstallprompt", captureInstallPrompt);
+      window.removeEventListener("appinstalled", markInstalled);
+    };
+  }, []);
 
   // Called by GSI after the user picks a Google account
   const handleGoogleCredential = useCallback(
@@ -135,6 +175,32 @@ export default function LoginForm() {
     }
   }
 
+  async function installApp() {
+    if (!installPrompt) {
+      const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      setInstallMessage(
+        isAppleMobile
+          ? "In Safari, tap Share, then choose Add to Home Screen."
+          : "Open your browser menu and choose Install app or Add to Home screen.",
+      );
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      setInstallPrompt(null);
+      setInstallMessage(
+        choice.outcome === "accepted"
+          ? "Clieto Fit is being installed."
+          : "You can install Clieto Fit later from your browser menu.",
+      );
+    } catch (installError) {
+      console.error("Clieto Fit installation prompt failed.", installError);
+      setInstallMessage("Installation could not start. Try your browser menu's Install app option.");
+    }
+  }
+
   return (
     <main className="login-shell">
       <section className="login-aside" aria-label="Clieto Fit">
@@ -215,6 +281,26 @@ export default function LoginForm() {
             </button>
           </form>
           <p className="login-help">Need access? Ask your gym administrator to set up your account.</p>
+          <section className="pwa-install" aria-label="Install Clieto Fit">
+            <div className="pwa-install-copy">
+              <Image src="/icons/icon-192.png" width={42} height={42} alt="" />
+              <div>
+                <strong>Use Clieto Fit like an app</strong>
+                <span>Install it on this device for quick access.</span>
+              </div>
+            </div>
+            {appInstalled ? (
+              <span className="pwa-installed" role="status">Installed</span>
+            ) : (
+              <button className="button button-outline pwa-install-button" type="button" onClick={() => void installApp()}>
+                <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none">
+                  <path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3.5 13.5v2a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Install app
+              </button>
+            )}
+            {installMessage && <p className="pwa-install-message" role="status">{installMessage}</p>}
+          </section>
           <div className="login-security"><span aria-hidden="true">◈</span> Secure sign-in · Your gym data stays private</div>
         </div>
       </section>
