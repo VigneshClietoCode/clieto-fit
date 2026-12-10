@@ -57,7 +57,7 @@ async function login(request: Request) {
       !user ||
       !passwordMatches ||
       user.status !== "ACTIVE" ||
-      (user.role !== "SUPER_ADMIN" && user.gym?.status !== "ACTIVE")
+      (user.role !== "PLATFORM_ADMIN" && user.gym?.status !== "ACTIVE")
     ) {
       throw new ApiError("Invalid username or password.", 401);
     }
@@ -81,7 +81,7 @@ async function login(request: Request) {
         email: user.email,
         role: user.role,
       },
-      redirectTo: "/dashboard",
+      redirectTo: user.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard",
     });
   } catch (error) {
     return handleApiError(error);

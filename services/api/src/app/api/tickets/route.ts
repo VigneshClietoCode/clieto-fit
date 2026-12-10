@@ -37,9 +37,9 @@ const createTicketSchema = z.object({
 async function getTickets() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
     const tickets = await db.ticket.findMany({
-      where: principal.role === "SUPER_ADMIN" ? {} : { reporterId: principal.id },
+      where: principal.role === "PLATFORM_ADMIN" ? {} : { reporterId: principal.id },
       include: ticketInclude,
       orderBy: [{ updatedAt: "desc" }, { ticketNumber: "desc" }],
       take: 200,
@@ -60,12 +60,12 @@ async function createTicket(request: Request) {
     if (!gymId) throw new ApiError("Gym access is required.", 403);
     const input = createTicketSchema.parse(await readJson(request));
     const assignee = await db.user.findFirst({
-      where: { role: "SUPER_ADMIN", status: "ACTIVE" },
+      where: { role: "PLATFORM_ADMIN", status: "ACTIVE" },
       select: { id: true },
       orderBy: { createdAt: "asc" },
     });
     if (!assignee) {
-      throw new ApiError("No active Super Admin is available to receive tickets.", 503);
+      throw new ApiError("No active Platform Administrator is available to receive tickets.", 503);
     }
 
     const ticket = await db.$transaction(async (transaction) => {
@@ -76,7 +76,7 @@ async function createTicket(request: Request) {
       if (!reporter) throw new ApiError("Your account could not be found.", 404);
       const contactPhone = reporter.phone ?? input.contactPhone;
       if (!contactPhone) {
-        throw new ApiError("Enter a contact number so the Super Admin team can follow up.", 400);
+        throw new ApiError("Enter a contact number so the Platform Administrator can follow up.", 400);
       }
       if (!reporter.phone) {
         await transaction.user.update({

@@ -4,6 +4,16 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
+import {
+  DOCTOR_CLEARANCE_STATUSES,
+  FITNESS_GOALS,
+  MEMBER_PROFILE_ONBOARDING_SECTIONS,
+  PROFILE_SCREENING_STATUSES,
+  type FitnessGoal,
+  type MemberProfileOnboardingFields,
+  type MemberProfile,
+  type MemberProfileResponse,
+} from "@clieto-fit/shared/member-profile";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
@@ -23,7 +33,14 @@ type Module =
   | "system-settings"
   | "activity"
   | "tickets"
-  | "profile";
+  | "profile"
+  | "platform-subscriptions"
+  | "membership-plans"
+  | "client-subscriptions"
+  | "gym-payments"
+  | "gym-platform-plan"
+  | "available-memberships"
+  | "my-subscription";
 type GymInfo = { id: string; name: string; slug: string; timezone: string; logoUrl: string | null };
 type Metrics = {
   gyms?: number;
@@ -113,9 +130,10 @@ class ApiRequestError extends Error {
 }
 
 const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }>> = {
-  SUPER_ADMIN: [
-    { id: "overview", label: "Overview", icon: "⌂" },
+  PLATFORM_ADMIN: [
+    { id: "overview", label: "Platform Overview", icon: "⌂" },
     { id: "platform", label: "Gyms & accounts", icon: "▦" },
+    { id: "platform-subscriptions", label: "Subscriptions & billing", icon: "▤" },
     { id: "system-settings", label: "System settings", icon: "⚙" },
     { id: "activity", label: "Audit activity", icon: "◷" },
     { id: "tickets", label: "Incident tickets", icon: "▣" },
@@ -123,6 +141,10 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
   ADMIN: [
     { id: "overview", label: "Overview", icon: "⌂" },
     { id: "members", label: "Members", icon: "◎" },
+    { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
+    { id: "membership-plans", label: "Membership plans", icon: "▦" },
+    { id: "client-subscriptions", label: "Client subscriptions", icon: "▤" },
+    { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "attendance", label: "Attendance", icon: "◷" },
@@ -135,6 +157,8 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
   ],
   USER: [
     { id: "overview", label: "Overview", icon: "⌂" },
+    { id: "available-memberships", label: "Available memberships", icon: "▦" },
+    { id: "my-subscription", label: "My subscription", icon: "▤" },
     { id: "training", label: "My training", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "attendance", label: "My attendance", icon: "◷" },
@@ -163,10 +187,17 @@ const titles: Record<Module, string> = {
   activity: "Audit activity",
   tickets: "Incident tickets",
   profile: "My account",
+  "platform-subscriptions": "Subscription plans & gym billing",
+  "membership-plans": "Gym membership plans",
+  "client-subscriptions": "Client subscriptions",
+  "gym-payments": "Payments & receipts",
+  "gym-platform-plan": "Gym platform subscription",
+  "available-memberships": "Available memberships",
+  "my-subscription": "My subscription",
 };
 
 const roleLabels: Record<Role, string> = {
-  SUPER_ADMIN: "Platform administrator",
+  PLATFORM_ADMIN: "Platform Administrator",
   ADMIN: "Gym administrator",
   USER: "Member",
 };
@@ -183,10 +214,20 @@ async function apiRequest<T>(
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const result = await readApiJson<T & { error?: string }>(response);
+  const result = await readApiJson<
+    T & {
+      error?: string;
+      details?: Array<{ path: string; message: string }>;
+    }
+  >(response);
   if (!response.ok) {
+    const details = result.details
+      ?.map(({ path, message }) => `${path ? `${path}: ` : ""}${message}`)
+      .join("; ");
     throw new ApiRequestError(
-      result.error ?? "The request could not be completed.",
+      [result.error ?? "The request could not be completed.", details]
+        .filter(Boolean)
+        .join(" "),
       response.status,
     );
   }
@@ -196,6 +237,11 @@ async function apiRequest<T>(
 function money(cents?: number | null): string {
   if (typeof cents !== "number") return "—";
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(cents / 100);
+}
+
+function moneyInr(amountMinor?: number | null): string {
+  if (typeof amountMinor !== "number") return "—";
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(amountMinor / 100);
 }
 
 function formatDate(value?: string | null): string {
@@ -220,9 +266,555 @@ function moduleForResource(module: Module): string | null {
     : null;
 }
 
-export default function DashboardClient() {
+function SubscriptionPanel({
+  module,
+  role,
+  onNotice,
+  onError,
+}: {
+  module: Module;
+  role: Role;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [planDraft, setPlanDraft] = useState({
+    name: "",
+    description: "",
+    billingCycle: "MONTHLY",
+    durationDays: "30",
+    amount: "",
+    trialDays: "0",
+    gracePeriodDays: "7",
+    clientLimit: "",
+  });
+  const [selectedFeatures, setSelectedFeatures] = useState<string[]>(["gym.membership_plans"]);
+  const [assignment, setAssignment] = useState({ gymId: "", planId: "" });
+  const [membershipPlanDraft, setMembershipPlanDraft] = useState({
+    name: "",
+    description: "",
+    billingCycle: "MONTHLY",
+    durationDays: "30",
+    amount: "",
+    trialDays: "0",
+    gracePeriodDays: "0",
+    services: "",
+    renewalPolicy: "MANUAL",
+    cancellationPolicy: "AT_PERIOD_END",
+  });
+  const [clientAssignment, setClientAssignment] = useState({
+    memberId: "",
+    planId: "",
+    recordOfflinePayment: false,
+    paymentMethod: "UPI",
+    reference: "",
+  });
+
+  const endpoint = module === "platform-subscriptions"
+    ? "/api/platform/subscriptions"
+    : module === "membership-plans"
+      ? "/api/gym/membership-plans"
+      : module === "client-subscriptions"
+        ? "/api/gym/client-subscriptions"
+        : module === "gym-payments"
+          ? "/api/gym/payments"
+          : module === "gym-platform-plan"
+            ? "/api/gym/subscription"
+          : module === "available-memberships"
+            ? "/api/member/subscriptions?discovery=true"
+            : "/api/member/subscriptions";
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      const result = await apiRequest<Record<string, unknown>>(endpoint);
+      if (module === "client-subscriptions") {
+        const [planResult, memberResult] = await Promise.all([
+          apiRequest<{ plans: Array<Record<string, unknown>> }>("/api/gym/membership-plans"),
+          apiRequest<{ records: Array<Record<string, unknown>> }>("/api/records/members"),
+        ]);
+        setData({ ...result, plans: planResult.plans, members: memberResult.records });
+      } else {
+        setData(result);
+      }
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 402) {
+        onError("A platform subscription is required before this gym can manage membership billing.");
+      } else {
+        onError(error instanceof Error ? error.message : "Unable to load subscriptions.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [endpoint, module, onError]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  async function checkout(planId: string) {
+    setBusy(true);
+    onError("");
+    try {
+      const result = await apiRequest<{ checkout: { amountMinor: number; currency: string } }>(
+        "/api/member/subscriptions",
+        "POST",
+        { planId },
+      );
+      onNotice(`Checkout prepared: ${moneyInr(result.checkout.amountMinor)} ${result.checkout.currency}. Complete gateway verification to activate.`);
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to prepare checkout.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(subscriptionId: string) {
+    if (!cancelReason.trim()) {
+      onError("A cancellation reason is required.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest(`/api/member/subscriptions/${subscriptionId}`, "POST", { reason: cancelReason });
+      onNotice("Cancellation request submitted.");
+      setCancelReason("");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to submit cancellation.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createPlatformPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/platform/subscriptions", "POST", {
+        name: planDraft.name,
+        description: planDraft.description,
+        billingCycle: planDraft.billingCycle,
+        durationDays: Number(planDraft.durationDays),
+        amountMinor: Math.round(Number(planDraft.amount) * 100),
+        currency: "INR",
+        trialDays: Number(planDraft.trialDays),
+        gracePeriodDays: Number(planDraft.gracePeriodDays),
+        clientLimit: planDraft.clientLimit ? Number(planDraft.clientLimit) : null,
+        active: true,
+        entitlements: selectedFeatures.map((featureCode) => ({
+          featureCode,
+          enabled: true,
+          ...(featureCode === "gym.member_limit" && planDraft.clientLimit
+            ? { limitValue: Number(planDraft.clientLimit) }
+            : {}),
+        })),
+      });
+      setPlanDraft({
+        name: "",
+        description: "",
+        billingCycle: "MONTHLY",
+        durationDays: "30",
+        amount: "",
+        trialDays: "0",
+        gracePeriodDays: "7",
+        clientLimit: "",
+      });
+      onNotice("Active platform subscription plan created.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to create subscription plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignPlatformPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!assignment.gymId || !assignment.planId) {
+      onError("Choose both a gym and an active plan.");
+      return;
+    }
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/platform/subscriptions", "POST", {
+        action: "assign",
+        gymId: assignment.gymId,
+        planId: assignment.planId,
+      });
+      onNotice("Plan assigned. If it has no trial, activate the pending subscription from the subscriptions table.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to assign subscription plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updatePlatformSubscription(action: string, subscriptionId: string) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/platform/subscriptions", "POST", { action, subscriptionId });
+      onNotice(action === "reactivate" ? "Gym subscription activated." : "Gym subscription updated.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to update gym subscription.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createMembershipPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/gym/membership-plans", "POST", {
+        name: membershipPlanDraft.name,
+        description: membershipPlanDraft.description,
+        billingCycle: membershipPlanDraft.billingCycle,
+        durationDays: Number(membershipPlanDraft.durationDays),
+        amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
+        currency: "INR",
+        trialDays: Number(membershipPlanDraft.trialDays),
+        gracePeriodDays: Number(membershipPlanDraft.gracePeriodDays),
+        includedServices: membershipPlanDraft.services
+          .split(/\r?\n|,/)
+          .map((service) => service.trim())
+          .filter(Boolean),
+        renewalPolicy: membershipPlanDraft.renewalPolicy,
+        cancellationPolicy: membershipPlanDraft.cancellationPolicy,
+        active: true,
+      });
+      setMembershipPlanDraft({
+        name: "",
+        description: "",
+        billingCycle: "MONTHLY",
+        durationDays: "30",
+        amount: "",
+        trialDays: "0",
+        gracePeriodDays: "0",
+        services: "",
+        renewalPolicy: "MANUAL",
+        cancellationPolicy: "AT_PERIOD_END",
+      });
+      onNotice("Membership plan created and made available to your clients.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to create membership plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignClientMembership(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const plans = Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : [];
+    const plan = plans.find((item) => item.id === clientAssignment.planId);
+    if (!clientAssignment.memberId || !plan) {
+      onError("Choose a client and an active membership plan.");
+      return;
+    }
+    if (clientAssignment.recordOfflinePayment && !clientAssignment.reference.trim()) {
+      onError("Enter the offline payment transaction reference.");
+      return;
+    }
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/gym/client-subscriptions", "POST", {
+        memberId: clientAssignment.memberId,
+        planId: clientAssignment.planId,
+        autoRenew: false,
+        ...(clientAssignment.recordOfflinePayment
+          ? {
+              offlinePayment: {
+                amountMinor: Number(plan.promotionalAmountMinor ?? plan.amountMinor),
+                paymentMethod: clientAssignment.paymentMethod,
+                reference: clientAssignment.reference.trim(),
+              },
+            }
+          : {}),
+      });
+      setClientAssignment({
+        memberId: "",
+        planId: "",
+        recordOfflinePayment: false,
+        paymentMethod: "UPI",
+        reference: "",
+      });
+      onNotice(clientAssignment.recordOfflinePayment
+        ? "Membership assigned and offline payment recorded."
+        : "Membership assigned. It remains Pending until payment is confirmed.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to assign membership.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const recordKey = module === "platform-subscriptions"
+    ? "plans"
+    : module === "membership-plans"
+      ? "plans"
+      : module === "client-subscriptions"
+        ? "subscriptions"
+        : module === "gym-payments"
+          ? "payments"
+          : module === "available-memberships"
+            ? "plans"
+            : null;
+  const records = recordKey && Array.isArray(data?.[recordKey])
+    ? data[recordKey] as Array<Record<string, unknown>>
+    : module === "my-subscription" && data
+      ? [
+          ...((Array.isArray(data.subscriptions) ? data.subscriptions : []) as Array<Record<string, unknown>>),
+          ...((Array.isArray(data.payments) ? data.payments : []) as Array<Record<string, unknown>>),
+        ]
+      : [];
+  const gymSubscription = data?.subscription && typeof data.subscription === "object"
+    ? data.subscription as Record<string, unknown>
+    : null;
+  const gymPlan = gymSubscription?.plan && typeof gymSubscription.plan === "object"
+    ? gymSubscription.plan as Record<string, unknown>
+    : null;
+  const gymEntitlements = Array.isArray(gymPlan?.entitlements)
+    ? gymPlan.entitlements as Array<Record<string, unknown>>
+    : [];
+  const gymHistory = Array.isArray(gymSubscription?.histories)
+    ? gymSubscription.histories as Array<Record<string, unknown>>
+    : [];
+
+  return (
+    <div className="resource-layout">
+      {module === "gym-platform-plan" && role === "ADMIN" && (
+        <>
+          <section className="section-card editor-card">
+            <div className="panel-title-row">
+              <div><span className="card-kicker">PLATFORM BILLING</span><h2>{gymPlan ? String(gymPlan.name) : "No platform plan assigned"}</h2></div>
+              {gymSubscription && <span className={`status-pill ${["ACTIVE", "TRIAL", "GRACE_PERIOD"].includes(String(gymSubscription.status)) ? "status-good" : "status-muted"}`}><i />{humanize(String(gymSubscription.status))}</span>}
+            </div>
+            {!gymSubscription ? (
+              <div className="empty-state"><strong>Your gym does not have a platform subscription yet.</strong><p>Contact the ClietoFit Platform Administrator to assign a plan.</p></div>
+            ) : (
+              <>
+                <p>{String(gymPlan?.description ?? "Your gym workspace subscription.")}</p>
+                <div className="stat-grid">
+                  <StatCard label="Plan price" value={moneyInr(Number(gymSubscription.amountMinor ?? 0))} note={String(gymSubscription.currency ?? "INR")} icon="＄" tone="green" />
+                  <StatCard label="Billing cycle" value={humanize(String(gymSubscription.billingCycle ?? "—"))} note={`${String(gymPlan?.durationDays ?? "—")} days`} icon="◷" tone="blue" />
+                  <StatCard label="Current period ends" value={formatDate(typeof gymSubscription.currentPeriodEnd === "string" ? gymSubscription.currentPeriodEnd : null)} note={gymSubscription.trialEndsAt ? `Trial ends ${formatDate(String(gymSubscription.trialEndsAt))}` : "Subscription period"} icon="▤" tone="orange" />
+                  <StatCard label="Client limit" value={gymPlan?.clientLimit ? String(gymPlan.clientLimit) : "No limit"} note="Configured by platform plan" icon="◎" tone="green" />
+                </div>
+                {gymSubscription.status === "PENDING" && <div className="policy-callout"><span>i</span><p>Your plan is assigned but not activated. Contact the Platform Administrator to activate it. Membership plan management remains unavailable until activation.</p></div>}
+                {gymSubscription.status === "SUSPENDED" && <div className="policy-callout"><span>i</span><p>This subscription is suspended. Contact the Platform Administrator to reactivate it.</p></div>}
+                {gymSubscription.status === "EXPIRED" && <div className="policy-callout"><span>i</span><p>This subscription has expired. Contact the Platform Administrator to renew or assign a plan.</p></div>}
+                <div className="settings-card">
+                  <span className="card-kicker">INCLUDED FEATURES</span>
+                  {gymEntitlements.length === 0
+                    ? <p className="field-hint">No feature entitlements are configured for this plan.</p>
+                    : <ul>{gymEntitlements.map((entitlement) => {
+                      const feature = entitlement.feature as Record<string, unknown> | undefined;
+                      return <li key={String(entitlement.featureCode)}>{String(feature?.name ?? entitlement.featureCode)}{entitlement.limitValue ? ` · limit ${String(entitlement.limitValue)}` : ""}</li>;
+                    })}</ul>}
+                </div>
+              </>
+            )}
+          </section>
+          {gymHistory.length > 0 && (
+            <section className="section-card records-card">
+              <div className="panel-title-row"><div><span className="card-kicker">SUBSCRIPTION HISTORY</span><h2>Recent changes</h2></div></div>
+              <div className="table-scroll"><table className="data-table">
+                <thead><tr><th>Event</th><th>Status</th><th>Date</th><th>Details</th></tr></thead>
+                <tbody>{gymHistory.map((event) => <tr key={String(event.id)}>
+                  <td>{humanize(String(event.eventType))}</td>
+                  <td>{event.fromStatus ? `${humanize(String(event.fromStatus))} → ` : ""}{humanize(String(event.toStatus))}</td>
+                  <td>{formatDate(String(event.createdAt))}</td>
+                  <td>{String(event.reason ?? "—")}</td>
+                </tr>)}</tbody>
+              </table></div>
+            </section>
+          )}
+        </>
+      )}
+      {module === "platform-subscriptions" && role === "PLATFORM_ADMIN" && (
+        <>
+          <section className="section-card editor-card">
+            <div className="panel-title-row"><div><span className="card-kicker">PLAN MANAGEMENT</span><h2>Create a platform plan</h2></div></div>
+            <form className="editor-form" onSubmit={(event) => void createPlatformPlan(event)}>
+              <label className="field"><span>Plan name</span><input value={planDraft.name} onChange={(event) => setPlanDraft({ ...planDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
+              <label className="field"><span>Billing cycle</span><select value={planDraft.billingCycle} onChange={(event) => setPlanDraft({ ...planDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
+              <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={planDraft.durationDays} onChange={(event) => setPlanDraft({ ...planDraft, durationDays: event.target.value })} required /></label>
+              <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={planDraft.amount} onChange={(event) => setPlanDraft({ ...planDraft, amount: event.target.value })} required /></label>
+              <label className="field"><span>Trial days</span><input type="number" min="0" max="365" value={planDraft.trialDays} onChange={(event) => setPlanDraft({ ...planDraft, trialDays: event.target.value })} required /></label>
+              <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={planDraft.gracePeriodDays} onChange={(event) => setPlanDraft({ ...planDraft, gracePeriodDays: event.target.value })} required /></label>
+              <label className="field"><span>Maximum gym clients (optional)</span><input type="number" min="1" value={planDraft.clientLimit} onChange={(event) => setPlanDraft({ ...planDraft, clientLimit: event.target.value })} /></label>
+              <label className="field field-span"><span>Description</span><textarea value={planDraft.description} onChange={(event) => setPlanDraft({ ...planDraft, description: event.target.value })} maxLength={4000} /></label>
+              <fieldset className="field-span" style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend className="field-hint">Included features</legend>
+                <div className="form-stack">
+                  {[
+                    ["gym.membership_plans", "Gym membership plans"],
+                    ["gym.member_limit", "Configured client limit"],
+                    ["gym.advanced_reports", "Advanced reports"],
+                  ].map(([code, label]) => (
+                    <label className="check-field" key={code}>
+                      <input type="checkbox" checked={selectedFeatures.includes(code)} onChange={(event) => setSelectedFeatures((current) => event.target.checked ? [...current, code] : current.filter((value) => value !== code))} />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
+            </form>
+          </section>
+
+          <section className="section-card editor-card">
+            <div className="panel-title-row"><div><span className="card-kicker">GYM BILLING</span><h2>Assign a plan to a gym</h2></div></div>
+            <form className="editor-form" onSubmit={(event) => void assignPlatformPlan(event)}>
+              <label className="field"><span>Gym workspace</span><select value={assignment.gymId} onChange={(event) => setAssignment({ ...assignment, gymId: event.target.value })} required><option value="">Select a gym</option>{(Array.isArray(data?.gyms) ? data.gyms as Array<Record<string, unknown>> : []).map((gym) => <option key={String(gym.id)} value={String(gym.id)}>{String(gym.name)}{gym.status !== "ACTIVE" ? " (suspended)" : ""}</option>)}</select></label>
+              <label className="field"><span>Active plan</span><select value={assignment.planId} onChange={(event) => setAssignment({ ...assignment, planId: event.target.value })} required><option value="">Select a plan</option>{(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))} / {String(plan.billingCycle).toLowerCase().replace("_", " ")}</option>)}</select></label>
+              <button className="button button-primary" disabled={busy}>{busy ? "Assigning…" : "Assign plan"}</button>
+            </form>
+            <p className="field-hint">Plans with a trial start in Trial status. Plans without a trial are assigned as Pending; activate them in the subscription list below.</p>
+          </section>
+
+          <section className="section-card records-card">
+            <div className="panel-title-row"><div><span className="card-kicker">GYM SUBSCRIPTIONS</span><h2>Assigned subscriptions</h2></div></div>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>Gym</th><th>Plan</th><th>Status</th><th>Price</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {(Array.isArray(data?.subscriptions) ? data.subscriptions as Array<Record<string, unknown>> : []).map((subscription) => {
+                    const gym = subscription.gym as Record<string, unknown> | undefined;
+                    const plan = subscription.plan as Record<string, unknown> | undefined;
+                    const status = String(subscription.status ?? "UNKNOWN");
+                    return <tr key={String(subscription.id)}>
+                      <td><strong className="cell-title">{String(gym?.name ?? "Gym")}</strong></td>
+                      <td>{String(plan?.name ?? "Plan")}</td>
+                      <td><span className={`status-pill ${["ACTIVE", "TRIAL"].includes(status) ? "status-good" : "status-muted"}`}><i />{humanize(status)}</span></td>
+                      <td className="amount-cell">{moneyInr(Number(subscription.amountMinor ?? 0))}</td>
+                      <td className="row-actions">
+                        {status !== "ACTIVE" && status !== "TRIAL" && <button className="action-button" disabled={busy} onClick={() => void updatePlatformSubscription("reactivate", String(subscription.id))}>{status === "PENDING" ? "Activate" : "Reactivate"}</button>}
+                        {status === "ACTIVE" && <button className="action-button action-warn" disabled={busy} onClick={() => void updatePlatformSubscription("suspend", String(subscription.id))}>Suspend</button>}
+                      </td>
+                    </tr>;
+                  })}
+                  {(!Array.isArray(data?.subscriptions) || data.subscriptions.length === 0) && <tr><td colSpan={5}>No gym subscriptions assigned yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+      {module === "membership-plans" && role === "ADMIN" && (
+        <section className="section-card editor-card">
+          <div className="panel-title-row"><div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Create a membership plan</h2></div></div>
+          <form className="editor-form" onSubmit={(event) => void createMembershipPlan(event)}>
+            <label className="field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
+            <label className="field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
+            <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
+            <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
+            <label className="field"><span>Trial days</span><input type="number" min="0" max="365" value={membershipPlanDraft.trialDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, trialDays: event.target.value })} required /></label>
+            <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={membershipPlanDraft.gracePeriodDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, gracePeriodDays: event.target.value })} required /></label>
+            <label className="field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
+            <label className="field"><span>Cancellation policy</span><select value={membershipPlanDraft.cancellationPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, cancellationPolicy: event.target.value })}><option value="AT_PERIOD_END">At period end</option><option value="IMMEDIATE">Immediate</option></select></label>
+            <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
+            <label className="field field-span"><span>Included services or benefits (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Personal training, group classes, locker access" /></label>
+            <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
+          </form>
+        </section>
+      )}
+      {module === "client-subscriptions" && role === "ADMIN" && (
+        <section className="section-card editor-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CLIENT MEMBERSHIPS</span><h2>Assign a plan to a client</h2></div></div>
+          <form className="editor-form" onSubmit={(event) => void assignClientMembership(event)}>
+            <label className="field"><span>Client</span><select value={clientAssignment.memberId} onChange={(event) => setClientAssignment({ ...clientAssignment, memberId: event.target.value })} required>
+              <option value="">Select a client</option>
+              {(Array.isArray(data?.members) ? data.members as Array<Record<string, unknown>> : []).filter((member) => member.status === "ACTIVE").map((member) => <option key={String(member.id)} value={String(member.id)}>{String(member.name)} · {String(member.email)}</option>)}
+            </select></label>
+            <label className="field"><span>Membership plan</span><select value={clientAssignment.planId} onChange={(event) => setClientAssignment({ ...clientAssignment, planId: event.target.value })} required>
+              <option value="">Select an active plan</option>
+              {(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))}</option>)}
+            </select></label>
+            <label className="check-field field-span"><input type="checkbox" checked={clientAssignment.recordOfflinePayment} onChange={(event) => setClientAssignment({ ...clientAssignment, recordOfflinePayment: event.target.checked })} /><span>Record an offline payment now (activates this membership)</span></label>
+            {clientAssignment.recordOfflinePayment && (
+              <>
+                <label className="field"><span>Payment method</span><select value={clientAssignment.paymentMethod} onChange={(event) => setClientAssignment({ ...clientAssignment, paymentMethod: event.target.value })}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="CARD">Card</option><option value="NET_BANKING">Net banking</option><option value="WALLET">Wallet</option><option value="BANK_TRANSFER">Bank transfer</option></select></label>
+                <label className="field"><span>Transaction reference</span><input value={clientAssignment.reference} onChange={(event) => setClientAssignment({ ...clientAssignment, reference: event.target.value })} maxLength={200} required /></label>
+              </>
+            )}
+            <button className="button button-primary" disabled={busy}>{busy ? "Assigning…" : "Assign membership"}</button>
+          </form>
+          <p className="field-hint">Without an offline payment, assignment is Pending until payment is confirmed. Eligible plans with a trial start in Trial status.</p>
+        </section>
+      )}
+      {module === "my-subscription" && (
+        <section className="section-card editor-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CANCELLATION REQUEST</span><h2>Request a membership change</h2></div></div>
+          <form className="editor-form" onSubmit={(event) => {
+            event.preventDefault();
+            const subscription = (Array.isArray(data?.subscriptions) ? data.subscriptions : []).find(
+              (item) => typeof item === "object" && item !== null,
+            ) as Record<string, unknown> | undefined;
+            if (subscription?.id) void cancel(String(subscription.id));
+          }}>
+            <label className="field"><span>Reason</span><textarea value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={2000} required /></label>
+            <button className="button button-outline" disabled={busy}>Submit request</button>
+          </form>
+        </section>
+      )}
+      {module !== "gym-platform-plan" && <section className="section-card records-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">SUBSCRIPTION DATA</span><h2>{busy ? "Loading…" : `${records.length} ${records.length === 1 ? "record" : "records"}`}</h2></div>
+          <button className="text-button" type="button" disabled={busy} onClick={() => void reload()}>Refresh</button>
+        </div>
+        {records.length === 0 ? (
+          <div className="empty-state"><span className="empty-mark">▤</span><strong>No subscription records yet</strong><p>Records will appear after plans or subscriptions are created.</p></div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Status</th><th>Amount</th><th>Period</th>{module === "available-memberships" && <th>Actions</th>}</tr></thead>
+              <tbody>
+                {records.map((row, index) => {
+                  const plan = row.plan as Record<string, unknown> | undefined;
+                  const member = row.member as Record<string, unknown> | undefined;
+                  const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
+                  const status = String(row.status ?? row.active === false ? "INACTIVE" : "ACTIVE");
+                  const amountMinor = Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
+                  const period = row.endAt ? formatDate(String(row.endAt)) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
+                  return (
+                    <tr key={String(row.id ?? index)}>
+                      <td><strong className="cell-title">{name}</strong></td>
+                      <td><span className={`status-pill ${["ACTIVE", "TRIAL", "PAID"].includes(status) ? "status-good" : "status-muted"}`}><i />{humanize(status)}</span></td>
+                      <td className="amount-cell">{amountMinor > 0 ? moneyInr(amountMinor) : "—"}</td>
+                      <td>{period}</td>
+                      {module === "available-memberships" && (
+                        <td><button className="action-button" disabled={busy} onClick={() => void checkout(String(row.id))}>Choose plan</button></td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>}
+    </div>
+  );
+}
+
+export default function DashboardClient({ platformAdminRoute = false }: { platformAdminRoute?: boolean }) {
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
+  const [initialMemberProfile, setInitialMemberProfile] = useState<MemberProfileResponse | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -230,7 +822,17 @@ export default function DashboardClient() {
     async function checkSession() {
       try {
         const data = await apiRequest<PortalData>("/api/portal");
-        if (active) setInitialPortal(data);
+        if (!active) return;
+        if ((data.user.role === "PLATFORM_ADMIN") !== platformAdminRoute) {
+          router.replace(data.user.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard");
+          return;
+        }
+        const memberProfile = data.user.role === "USER"
+          ? await apiRequest<MemberProfileResponse>("/api/member-profile")
+          : null;
+        if (!active) return;
+        setInitialPortal(data);
+        setInitialMemberProfile(memberProfile);
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
@@ -248,7 +850,7 @@ export default function DashboardClient() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [platformAdminRoute, router]);
 
   if (!initialPortal) {
     return (
@@ -264,6 +866,7 @@ export default function DashboardClient() {
       key={initialPortal.user.id}
       principal={initialPortal.user}
       initialPortal={initialPortal}
+      initialMemberProfile={initialMemberProfile}
     />
   );
 }
@@ -271,12 +874,20 @@ export default function DashboardClient() {
 function DashboardWorkspace({
   principal,
   initialPortal,
+  initialMemberProfile,
 }: {
   principal: Principal;
   initialPortal: PortalData;
+  initialMemberProfile: MemberProfileResponse | null;
 }) {
   const router = useRouter();
-  const [active, setActive] = useState<Module>("overview");
+  const [active, setActive] = useState<Module>(
+    principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview",
+  );
+  const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
+  const [onboardingComplete, setOnboardingComplete] = useState(
+    principal.role !== "USER" || initialMemberProfile?.onboardingComplete === true,
+  );
   const [portal, setPortal] = useState<PortalData | null>(initialPortal);
   const [records, setRecords] = useState<Row[]>([]);
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
@@ -285,10 +896,11 @@ function DashboardWorkspace({
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Row | null>(null);
+  const [memberProfileView, setMemberProfileView] = useState<MemberProfileResponse | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(principal.role === "SUPER_ADMIN");
+  const [loading, setLoading] = useState(principal.role === "PLATFORM_ADMIN");
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
   const ticketNotificationCursor = useRef<string | null>(null);
@@ -311,6 +923,17 @@ function DashboardWorkspace({
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
   }, []);
 
+  async function viewMemberProfile(userId: string) {
+    setError("");
+    try {
+      setMemberProfileView(
+        await apiRequest<MemberProfileResponse>(`/api/member-profile/${encodeURIComponent(userId)}`),
+      );
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to load this member profile.");
+    }
+  }
+
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
@@ -332,7 +955,7 @@ function DashboardWorkspace({
     try {
       await loadPortal();
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (principal.role === "SUPER_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
+      if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
         await loadPlatform();
       }
       await loadRecords(active);
@@ -347,7 +970,7 @@ function DashboardWorkspace({
     let activeEffect = true;
     async function initialLoad() {
       try {
-        if (principal.role === "SUPER_ADMIN") await loadPlatform();
+        if (principal.role === "PLATFORM_ADMIN") await loadPlatform();
       } catch (requestError) {
         if (activeEffect) setError(requestError instanceof Error ? requestError.message : "Unable to load your portal.");
       } finally {
@@ -410,9 +1033,12 @@ function DashboardWorkspace({
   }, [ticketNotificationStorageKey]);
 
   const activeFees = useMemo(() => feeOptions.filter((fee) => fee.active), [feeOptions]);
-  const nav = navigation[principal.role];
+  const nav = principal.role === "USER" && !onboardingComplete
+    ? navigation.USER.filter((item) => item.id === "profile")
+    : navigation[principal.role];
 
   function navigate(module: Module) {
+    if (principal.role === "USER" && !onboardingComplete && module !== "profile") return;
     if (module === "tickets") markTicketNotificationsSeen();
     setActive(module);
     setNotice("");
@@ -427,7 +1053,7 @@ function DashboardWorkspace({
       void loadRecords(module).catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load records.");
       });
-    } else if (principal.role === "SUPER_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
+    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
       void loadPlatform().catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load platform data.");
       });
@@ -530,15 +1156,15 @@ function DashboardWorkspace({
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand sidebar-brand" href="/dashboard">
+        <a className="brand sidebar-brand" href={principal.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard"}>
           <span className="brand-mark">C</span>
           <span>clieto<span className="brand-accent">fit</span></span>
         </a>
-        <div className="workspace-label">WORKSPACE</div>
+        <div className="workspace-label">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM MANAGEMENT CONSOLE" : "WORKSPACE"}</div>
         <div className="workspace-switcher">
           <span className="workspace-avatar">{(portal?.gym?.name ?? "C").slice(0, 1).toUpperCase()}</span>
           <span className="workspace-copy">
-            <strong>{principal.role === "SUPER_ADMIN" ? "Platform" : portal?.gym?.name ?? principal.gymName ?? "Your gym"}</strong>
+            <strong>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? principal.gymName ?? "Your gym"}</strong>
             <small>{roleLabels[principal.role]}</small>
           </span>
           <span className="switcher-caret">⌄</span>
@@ -585,7 +1211,7 @@ function DashboardWorkspace({
 
       <main className="main-area">
         <header className="topbar">
-          <div className="breadcrumb"><span>{principal.role === "SUPER_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
+          <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
             <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())}</span>
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
@@ -620,8 +1246,8 @@ function DashboardWorkspace({
         <section className="page-content">
           <div className="page-heading">
             <div>
-              <span className="eyebrow">{principal.role === "SUPER_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : "MEMBER SPACE"}</span>
-              <h1>{active === "overview" ? `Good ${greeting()}, ${firstName(principal.name)}.` : title}</h1>
+              <span className="eyebrow">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : "MEMBER SPACE"}</span>
+              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting()}, ${firstName(principal.name)}.` : title}</h1>
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
             {active === "overview" && principal.role === "ADMIN" && (
@@ -655,6 +1281,7 @@ function DashboardWorkspace({
               onCancelEdit={() => { setEditing(null); setDraft({}); }}
               onUpdate={updateRecord}
               onDelete={deleteRecord}
+              onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
             />
           )}
           {active === "gym-settings" && principal.role === "ADMIN" && (
@@ -695,13 +1322,13 @@ function DashboardWorkspace({
               }}
             />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "platform" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "platform" && platform && (
             <PlatformPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "system-settings" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "system-settings" && platform && (
             <SystemSettings data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
-          {principal.role === "SUPER_ADMIN" && active === "activity" && platform && (
+          {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
           )}
           {active === "tickets" && (
@@ -712,9 +1339,28 @@ function DashboardWorkspace({
               onActivity={markTicketNotificationsSeen}
             />
           )}
-          {principal.role === "USER" && active === "profile" && (
+          {[
+            "platform-subscriptions",
+            "membership-plans",
+            "client-subscriptions",
+            "gym-payments",
+            "gym-platform-plan",
+            "available-memberships",
+            "my-subscription",
+          ].includes(active) && (
+            <SubscriptionPanel module={active} role={principal.role} onNotice={setNotice} onError={setError} />
+          )}
+          {principal.role === "USER" && active === "profile" && memberProfile && (
             <ProfilePanel
               principal={portal?.user ?? principal}
+              initialProfile={memberProfile}
+              onboardingStep={memberProfile.onboardingStep}
+              onboardingComplete={memberProfile.onboardingComplete}
+              onProfileSaved={(updated) => {
+                setMemberProfile(updated);
+                setOnboardingComplete(updated.onboardingComplete);
+                if (updated.onboardingComplete) setActive("overview");
+              }}
               onNotice={setNotice}
               onError={setError}
               onUpdated={loadPortal}
@@ -722,6 +1368,12 @@ function DashboardWorkspace({
           )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
+        {memberProfileView && (
+          <MemberProfileDialog
+            profile={memberProfileView}
+            onClose={() => setMemberProfileView(null)}
+          />
+        )}
       </main>
     </div>
   );
@@ -738,7 +1390,7 @@ function Overview({
 }) {
   const metrics = portal?.metrics;
   if (!metrics) return <div className="empty-state">Dashboard information is unavailable.</div>;
-  if (principal.role === "SUPER_ADMIN") {
+  if (principal.role === "PLATFORM_ADMIN") {
     return (
       <>
         <div className="welcome-banner platform-banner">
@@ -849,6 +1501,7 @@ function ResourcePanel({
   onCancelEdit,
   onUpdate,
   onDelete,
+  onViewMemberProfile,
 }: {
   module: Module;
   role: Role;
@@ -864,6 +1517,7 @@ function ResourcePanel({
   onCancelEdit: () => void;
   onUpdate: (resource: string, id: string, payload: unknown) => void;
   onDelete: (resource: string, id: string) => void;
+  onViewMemberProfile: (row: Row) => void;
 }) {
   const resource = moduleForResource(module);
   if (!resource) return null;
@@ -915,6 +1569,7 @@ function ResourcePanel({
                     {admin && <td className="row-actions">
                       {module !== "attendance" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
                       {module === "members" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
+                      {module === "members" && <button className="action-button" onClick={() => onViewMemberProfile(row)}>View profile</button>}
                       {module === "fees" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { active: !row.active })}>{row.active ? "Deactivate" : "Activate"}</button>}
                       {module === "offers" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { enabled: !row.enabled })}>{row.enabled ? "Disable" : "Enable"}</button>}
                       {module === "payments" && row.status !== "PAID" && row.amountCents !== undefined && row.expectedCents !== undefined && row.amountCents >= row.expectedCents && <button className="action-button" onClick={() => onUpdate(resource, row.id, { status: "PAID" })}>Mark paid</button>}
@@ -928,6 +1583,138 @@ function ResourcePanel({
         )}
       </section>
     </div>
+  );
+}
+
+function MemberProfileDialog({
+  profile,
+  onClose,
+}: {
+  profile: MemberProfileResponse;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const personName = [profile.profile.firstName, profile.profile.lastName].filter(Boolean).join(" ");
+  const display = (value: string | number | null | undefined) =>
+    value === null || value === undefined || value === "" ? "Not provided" : String(value);
+  const detailGroups = [
+    {
+      title: "Personal information",
+      items: [
+        ["Member ID", profile.profile.memberId],
+        ["Date of birth", profile.profile.dateOfBirth],
+        ["Gender", profile.profile.gender],
+        ["Email", profile.email],
+        ["Mobile number", profile.mobileNumber],
+        ["Blood group", profile.profile.bloodGroup],
+        ["Occupation", profile.profile.occupation],
+        ["Preferred language", profile.profile.preferredLanguage],
+      ],
+    },
+    {
+      title: "Address",
+      items: [
+        ["Address line 1", profile.profile.addressLine1],
+        ["Address line 2", profile.profile.addressLine2],
+        ["City", profile.profile.city],
+        ["State", profile.profile.state],
+        ["PIN code", profile.profile.pinCode],
+        ["Country", profile.profile.country],
+      ],
+    },
+    {
+      title: "Emergency contact",
+      items: [
+        ["Name", profile.profile.emergencyContactName],
+        ["Relationship", profile.profile.emergencyRelationship],
+        ["Contact number", profile.profile.emergencyContactNumber],
+        ["Alternate number", profile.profile.alternateContactNumber],
+      ],
+    },
+    {
+      title: "Health and medical information",
+      items: [
+        ["Existing medical conditions", profile.profile.existingMedicalConditions],
+        ["Previous injuries", profile.profile.previousInjuries],
+        ["Recent surgeries", profile.profile.recentSurgeries],
+        ["Heart-related conditions", profile.profile.heartRelatedConditions],
+        ["Blood pressure conditions", profile.profile.bloodPressureConditions],
+        ["Diabetes", profile.profile.diabetes],
+        ["Asthma or breathing difficulties", profile.profile.breathingDifficulties],
+        ["Current medications", profile.profile.currentMedications],
+        ["Allergies", profile.profile.allergies],
+        ["Physical limitations", profile.profile.physicalLimitations],
+        ["Doctor’s clearance", profile.profile.doctorClearanceStatus],
+        ["PAR-Q+ screening status", profile.profile.screeningStatus],
+      ],
+    },
+    {
+      title: "Fitness profile",
+      items: [
+        ["Height (cm)", profile.profile.heightCm],
+        ["Current weight (kg)", profile.profile.currentWeightKg],
+        ["Target weight (kg)", profile.profile.targetWeightKg],
+        ["BMI", profile.profile.bmi],
+        ["Body fat percentage", profile.profile.bodyFatPercentage],
+        ["Muscle mass (kg)", profile.profile.muscleMassKg],
+        ["Waist measurement (cm)", profile.profile.waistMeasurementCm],
+        ["Experience level", profile.profile.fitnessExperienceLevel],
+        ["Activity level", profile.profile.currentActivityLevel],
+        ["Previous gym experience", profile.profile.previousGymExperience],
+        ["Preferred workout time", profile.profile.preferredWorkoutTime],
+        ["Dietary preference", profile.profile.dietaryPreference],
+        ["Fitness goals", profile.profile.fitnessGoals.map((goal) => fitnessGoalLabels[goal]).join(", ")],
+      ],
+    },
+  ];
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="platform-modal-card member-profile-dialog"
+      aria-labelledby="member-profile-dialog-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onCancel={onClose}
+    >
+      <header className="platform-modal-heading">
+        <div>
+          <span className="card-kicker">MEMBER PROFILE · PRIVATE</span>
+          <h2 id="member-profile-dialog-title">{personName || "Member"}</h2>
+          <p className="muted">Access to health information is recorded for privacy auditing.</p>
+        </div>
+        <button className="platform-modal-close" type="button" onClick={onClose} aria-label="Close member profile">×</button>
+      </header>
+      {profile.profile.profilePhotoUrl && (
+        <Image
+          src={apiUrl(profile.profile.profilePhotoUrl)}
+          alt={`${personName || "Member"} profile photo`}
+          width={88}
+          height={88}
+          unoptimized
+          className="member-profile-photo"
+        />
+      )}
+      {detailGroups.map((group) => (
+        <section className="member-profile-detail-section" key={group.title}>
+          <h3>{group.title}</h3>
+          <div className="workspace-detail-grid">
+            {group.items.map(([label, value]) => (
+              <article className="workspace-detail-item" key={label}>
+                <span>{label}</span>
+                <strong>{display(value)}</strong>
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+    </dialog>
   );
 }
 
@@ -1161,6 +1948,11 @@ function GymSettings({
   );
 }
 
+function matchesSearch(query: string, ...values: Array<string | null | undefined>): boolean {
+  const normalizedQuery = query.trim().toLowerCase();
+  return !normalizedQuery || values.some((value) => value?.toLowerCase().includes(normalizedQuery));
+}
+
 function PlatformPanel({
   data,
   onReload,
@@ -1174,18 +1966,53 @@ function PlatformPanel({
 }) {
   const [gymDraft, setGymDraft] = useState({ name: "", slug: "", timezone: "UTC" });
   const [accountDraft, setAccountDraft] = useState({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
+  const [activeModal, setActiveModal] = useState<"workspace" | "account" | null>(null);
+  const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
+  const modalRef = useRef<HTMLDialogElement>(null);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<PlatformData["gyms"][number] | null>(null);
+  const workspaceDetailsRef = useRef<HTMLDialogElement>(null);
+  const [workspaceSearch, setWorkspaceSearch] = useState("");
+  const [accountSearch, setAccountSearch] = useState("");
+  const filteredGyms = data.gyms.filter((gym) =>
+    matchesSearch(workspaceSearch, gym.name, gym.slug, gym.timezone, gym.status),
+  );
+  const filteredAccounts = data.accounts.filter((account) =>
+    matchesSearch(accountSearch, account.name, account.email, account.role, account.status, account.gym?.name),
+  );
+
+  useEffect(() => {
+    const dialog = modalRef.current;
+    if (activeModal && dialog && !dialog.open) dialog.showModal();
+  }, [activeModal]);
+
+  useEffect(() => {
+    const dialog = workspaceDetailsRef.current;
+    if (selectedWorkspace && dialog && !dialog.open) dialog.showModal();
+  }, [selectedWorkspace]);
+
+  function closeModal() {
+    if (busy) return;
+    setActiveModal(null);
+    setFormError("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>, action: "create-gym" | "create-account") {
     event.preventDefault();
     setBusy(true);
-    onError("");
+    setFormError("");
     try {
       const result = await apiRequest<{ emailSent?: boolean }>(
         "/api/platform",
         "POST",
         action === "create-gym"
           ? { action, ...gymDraft }
-          : { action, ...accountDraft, phone: accountDraft.phone.trim() || null },
+          : {
+              action,
+              ...accountDraft,
+              ...(accountDraft.role === "PLATFORM_ADMIN" ? { gymId: undefined } : {}),
+              phone: accountDraft.phone.trim() || null,
+            },
       );
       if (action === "create-account" && accountDraft.role === "ADMIN" && result.emailSent === false) {
         onError("Account created, but Resend could not deliver the login email. The Gym Admin has not received their credentials.");
@@ -1193,50 +2020,200 @@ function PlatformPanel({
         onNotice(
           action === "create-gym"
             ? "Workspace created."
-            : accountDraft.role === "ADMIN"
-              ? "Account created and login email sent."
-              : "Account created.",
+            : accountDraft.role === "PLATFORM_ADMIN"
+              ? "Platform Administrator account created. Share the temporary password securely."
+              : accountDraft.role === "ADMIN"
+                ? "Account created and login email sent."
+                : "Account created.",
         );
       }
       if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: "UTC" });
       else setAccountDraft({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
-      await onReload();
+      setActiveModal(null);
+      try {
+        await onReload();
+      } catch (error) {
+        onError(error instanceof Error ? `Created successfully, but the platform list could not be refreshed: ${error.message}` : "Created successfully, but the platform list could not be refreshed.");
+      }
     } catch (error) {
-      onError(error instanceof Error ? error.message : "Could not create this record.");
+      setFormError(error instanceof Error ? error.message : "Could not create this record.");
     } finally { setBusy(false); }
   }
   return (
     <div className="platform-layout">
-      <div className="platform-forms">
-        <section className="section-card settings-card">
-          <span className="card-kicker">NEW WORKSPACE</span><h2>Bring a gym on board</h2><p className="muted">Each workspace is isolated from other gyms.</p>
-          <form className="form-stack" onSubmit={(event) => void submit(event, "create-gym")}>
-            <label className="field"><span>Gym name</span><input required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => setGymDraft({ ...gymDraft, name: event.target.value })} placeholder="Northside Strength" /></label>
-            <label className="field"><span>Workspace slug</span><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} onChange={(event) => setGymDraft({ ...gymDraft, slug: event.target.value.toLowerCase() })} placeholder="northside-strength" /></label>
-            <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="America/Los_Angeles" /></label>
-            <button className="button button-primary" disabled={busy}>Create workspace</button>
-          </form>
-        </section>
-        <section className="section-card settings-card">
-          <span className="card-kicker">NEW ACCOUNT</span><h2>Give a team member access</h2><p className="muted">Gym Admins receive their login email, temporary password, and sign-in URL automatically.</p>
-          <form className="form-stack" onSubmit={(event) => void submit(event, "create-account")}>
-            <label className="field"><span>Full name</span><input required minLength={2} maxLength={100} value={accountDraft.name} onChange={(event) => setAccountDraft({ ...accountDraft, name: event.target.value })} /></label>
-            <label className="field"><span>Email</span><input required type="email" value={accountDraft.email} onChange={(event) => setAccountDraft({ ...accountDraft, email: event.target.value })} /></label>
-            <label className="field"><span>Contact number (optional)</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={accountDraft.phone} onChange={(event) => setAccountDraft({ ...accountDraft, phone: event.target.value })} placeholder="+1 555 123 4567" /></label>
-            <label className="field"><span>Temporary password</span><input required type="password" minLength={12} autoComplete="new-password" value={accountDraft.password} onChange={(event) => setAccountDraft({ ...accountDraft, password: event.target.value })} /></label>
-            <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value })}><option value="ADMIN">Gym administrator</option><option value="USER">Member</option></select></label>
-            <label className="field"><span>Workspace</span><select required value={accountDraft.gymId} onChange={(event) => setAccountDraft({ ...accountDraft, gymId: event.target.value })}><option value="">Choose a gym</option>{data.gyms.filter((gym) => gym.status === "ACTIVE").map((gym) => <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>
-            <button className="button button-primary" disabled={busy || data.gyms.length === 0}>Create account</button>
-          </form>
-        </section>
+      <div className="platform-create-actions">
+        <button className="button button-primary" type="button" onClick={() => { setFormError(""); setActiveModal("workspace"); }}>＋ New workspace</button>
+        <button className="button button-outline" type="button" onClick={() => { setFormError(""); setActiveModal("account"); }}>＋ New account</button>
       </div>
+      {activeModal && (
+        <dialog
+          ref={modalRef}
+          className="platform-modal-card"
+          aria-labelledby="platform-modal-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeModal();
+          }}
+          onCancel={(event) => {
+            if (busy) event.preventDefault();
+            else {
+              setActiveModal(null);
+              setFormError("");
+            }
+          }}
+        >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">{activeModal === "workspace" ? "NEW WORKSPACE" : "NEW ACCOUNT"}</span>
+                <h2 id="platform-modal-title">{activeModal === "workspace" ? "Bring a gym on board" : "Give a team member access"}</h2>
+                <p className="muted">{activeModal === "workspace" ? "Each workspace is isolated from other gyms." : "Gym Admins receive their login email. Platform Administrators use the temporary password you set; share it securely."}</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeModal} disabled={busy} aria-label="Close popup">×</button>
+            </header>
+            {formError && <div className="alert alert-error" role="alert">{formError}</div>}
+            {activeModal === "workspace" ? (
+              <form className="form-stack" onSubmit={(event) => void submit(event, "create-gym")}>
+                <label className="field"><span>Gym name</span><input autoFocus required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => setGymDraft({ ...gymDraft, name: event.target.value })} placeholder="Northside Strength" /></label>
+                <label className="field"><span>Workspace slug</span><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} onChange={(event) => setGymDraft({ ...gymDraft, slug: event.target.value.toLowerCase() })} placeholder="northside-strength" /></label>
+                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="America/Los_Angeles" /></label>
+                <button className="button button-primary" disabled={busy}>{busy ? "Creating..." : "Create workspace"}</button>
+              </form>
+            ) : (
+              <form className="form-stack" onSubmit={(event) => void submit(event, "create-account")}>
+                <label className="field"><span>Full name</span><input autoFocus required minLength={2} maxLength={100} value={accountDraft.name} onChange={(event) => setAccountDraft({ ...accountDraft, name: event.target.value })} /></label>
+                <label className="field"><span>Email</span><input required type="email" value={accountDraft.email} onChange={(event) => setAccountDraft({ ...accountDraft, email: event.target.value })} /></label>
+                <label className="field"><span>Contact number (optional)</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={accountDraft.phone} onChange={(event) => setAccountDraft({ ...accountDraft, phone: event.target.value })} placeholder="+1 555 123 4567" /></label>
+                <label className="field"><span>Temporary password</span><input required type="password" minLength={12} autoComplete="new-password" value={accountDraft.password} onChange={(event) => setAccountDraft({ ...accountDraft, password: event.target.value })} /></label>
+                <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value, gymId: event.target.value === "PLATFORM_ADMIN" ? "" : accountDraft.gymId })}><option value="PLATFORM_ADMIN">Platform Administrator</option><option value="ADMIN">Gym administrator</option><option value="USER">Member</option></select></label>
+                {accountDraft.role !== "PLATFORM_ADMIN" && <label className="field"><span>Workspace</span><select required value={accountDraft.gymId} onChange={(event) => setAccountDraft({ ...accountDraft, gymId: event.target.value })}><option value="">Choose a gym</option>{data.gyms.filter((gym) => gym.status === "ACTIVE").map((gym) => <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>}
+                <button className="button button-primary" disabled={busy || (accountDraft.role !== "PLATFORM_ADMIN" && data.gyms.every((gym) => gym.status !== "ACTIVE"))}>{busy ? "Creating..." : "Create account"}</button>
+              </form>
+            )}
+        </dialog>
+      )}
+      {selectedWorkspace && (
+        <dialog
+          ref={workspaceDetailsRef}
+          className="platform-modal-card"
+          aria-labelledby="workspace-details-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setSelectedWorkspace(null);
+          }}
+          onCancel={() => setSelectedWorkspace(null)}
+        >
+          <header className="platform-modal-heading">
+            <div>
+              <span className="card-kicker">WORKSPACE DETAILS</span>
+              <h2 id="workspace-details-title">{selectedWorkspace.name}</h2>
+            </div>
+            <button className="platform-modal-close" type="button" onClick={() => setSelectedWorkspace(null)} aria-label="Close workspace details">×</button>
+          </header>
+          <div className="workspace-detail-grid">
+            <article className="workspace-detail-item">
+              <span>User count</span>
+              <strong>{selectedWorkspace._count.users} {selectedWorkspace._count.users === 1 ? "user" : "users"}</strong>
+            </article>
+            <article className="workspace-detail-item">
+              <span>Workspace location</span>
+              <strong>{selectedWorkspace.timezone}</strong>
+              <small>Timezone</small>
+            </article>
+            <article className="workspace-detail-item">
+              <span>Workspace slug</span>
+              <strong>{selectedWorkspace.slug}</strong>
+            </article>
+            <article className="workspace-detail-item">
+              <span>Status</span>
+              <strong><span className={`status-pill ${selectedWorkspace.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(selectedWorkspace.status)}</span></strong>
+            </article>
+            <article className="workspace-detail-item">
+              <span>Created</span>
+              <strong>{formatDate(selectedWorkspace.createdAt)}</strong>
+            </article>
+          </div>
+        </dialog>
+      )}
       <section className="section-card records-card">
         <div className="panel-title-row"><div><span className="card-kicker">PLATFORM WORKSPACES</span><h2>{data.gyms.length} {data.gyms.length === 1 ? "gym" : "gyms"}</h2></div></div>
-        {data.gyms.length === 0 ? <div className="empty-state"><strong>No workspaces yet</strong><p>Create a gym to get started.</p></div> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Gym</th><th>Timezone</th><th>Accounts</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.gyms.map((gym) => <tr key={gym.id}><td><strong className="cell-title">{gym.name}</strong><small className="cell-subtitle">{gym.slug}</small></td><td>{gym.timezone}</td><td>{gym._count.users}</td><td><span className={`status-pill ${gym.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(gym.status)}</span></td><td><button className="action-button" onClick={() => void patchPlatform({ target: "gym", id: gym.id, status: gym.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError)}>{gym.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button><button className="action-button action-danger" onClick={() => void deletePlatformResource("gym", gym.id, gym.name, onReload, onNotice, onError)}>Delete</button></td></tr>)}</tbody></table></div>}
+        <div className="platform-table-tools">
+          <input
+            className="platform-search-input"
+            type="search"
+            aria-label="Search platform workspaces"
+            placeholder="Search by gym, slug, timezone, or status"
+            value={workspaceSearch}
+            onChange={(event) => setWorkspaceSearch(event.target.value)}
+          />
+          <span className="record-count">{filteredGyms.length} shown</span>
+        </div>
+        {data.gyms.length === 0 ? (
+          <div className="empty-state"><strong>No workspaces yet</strong><p>Create a gym to get started.</p></div>
+        ) : filteredGyms.length === 0 ? (
+          <div className="empty-state"><strong>No workspaces found</strong><p>Try a different search.</p></div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Gym</th><th>Timezone</th><th>Accounts</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {filteredGyms.map((gym) => (
+                  <tr key={gym.id} className="platform-workspace-row" onClick={() => setSelectedWorkspace(gym)}>
+                    <td>
+                      <button className="workspace-detail-trigger" type="button" onClick={() => setSelectedWorkspace(gym)} aria-haspopup="dialog" aria-label={`View details for ${gym.name}`}>
+                        <strong className="cell-title">{gym.name}</strong><small className="cell-subtitle">{gym.slug}</small>
+                      </button>
+                    </td>
+                    <td>{gym.timezone}</td>
+                    <td>{gym._count.users}</td>
+                    <td><span className={`status-pill ${gym.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(gym.status)}</span></td>
+                    <td>
+                      <button className="action-button" onClick={(event) => { event.stopPropagation(); void patchPlatform({ target: "gym", id: gym.id, status: gym.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError); }}>{gym.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>
+                      <button className="action-button action-danger" onClick={(event) => { event.stopPropagation(); void deletePlatformResource("gym", gym.id, gym.name, onReload, onNotice, onError); }}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       <section className="section-card records-card">
         <div className="panel-title-row"><div><span className="card-kicker">PLATFORM ACCOUNTS</span><h2>{data.accounts.length} accounts</h2></div></div>
-        <div className="table-scroll"><table className="data-table"><thead><tr><th>Account</th><th>Role</th><th>Workspace</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.accounts.map((account) => <tr key={account.id}><td><strong className="cell-title">{account.name}</strong><small className="cell-subtitle">{account.email}</small></td><td>{humanize(account.role)}</td><td>{account.gym?.name ?? "—"}</td><td><span className={`status-pill ${account.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(account.status)}</span></td><td><button className="action-button" onClick={() => void patchPlatform({ target: "account", id: account.id, status: account.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError)}>{account.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button><button className="action-button action-danger" onClick={() => void deletePlatformResource("account", account.id, account.name, onReload, onNotice, onError)}>Delete</button></td></tr>)}</tbody></table></div>
+        <div className="platform-table-tools">
+          <input
+            className="platform-search-input"
+            type="search"
+            aria-label="Search platform accounts"
+            placeholder="Search by name, email, role, workspace, or status"
+            value={accountSearch}
+            onChange={(event) => setAccountSearch(event.target.value)}
+          />
+          <span className="record-count">{filteredAccounts.length} shown</span>
+        </div>
+        {filteredAccounts.length === 0 ? (
+          <div className="empty-state">
+            <strong>{data.accounts.length === 0 ? "No accounts yet" : "No accounts found"}</strong>
+            <p>{data.accounts.length === 0 ? "Accounts will appear here when created." : "Try a different search."}</p>
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Account</th><th>Role</th><th>Workspace</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {filteredAccounts.map((account) => (
+                  <tr key={account.id}>
+                    <td><strong className="cell-title">{account.name}</strong><small className="cell-subtitle">{account.email}</small></td>
+                    <td>{humanize(account.role)}</td>
+                    <td>{account.gym?.name ?? "—"}</td>
+                    <td><span className={`status-pill ${account.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(account.status)}</span></td>
+                    <td>
+                      <button className="action-button" onClick={() => void patchPlatform({ target: "account", id: account.id, status: account.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError)}>{account.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>
+                      <button className="action-button action-danger" onClick={() => void deletePlatformResource("account", account.id, account.name, onReload, onNotice, onError)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -1296,42 +2273,530 @@ function ActivityPanel({ audits }: { audits: PlatformData["audits"] }) {
   return <section className="section-card records-card"><div className="panel-title-row"><div><span className="card-kicker">SUPER ADMIN ACTIONS</span><h2>Recent platform activity</h2></div><span className="record-count">Latest {audits.length}</span></div>{audits.length === 0 ? <div className="empty-state"><strong>No activity recorded</strong><p>Platform changes will be listed here.</p></div> : <div className="activity-list">{audits.map((audit) => <article className="activity-item" key={audit.id}><span className="activity-icon">◷</span><div><strong>{humanize(audit.action)}</strong><p>{audit.actor?.name ?? "A platform administrator"} · {audit.entityType} · {audit.entityId.slice(0, 10)}</p></div><time>{formatDate(audit.createdAt)}</time></article>)}</div>}<p className="field-hint activity-note">Audit entries record action type and record ID only, not member health or payment details.</p></section>;
 }
 
-function ProfilePanel({ principal, onNotice, onError, onUpdated }: { principal: Principal; onNotice: (message: string) => void; onError: (message: string) => void; onUpdated: () => Promise<void> }) {
-  const [name, setName] = useState(principal.name);
-  const [phone, setPhone] = useState(principal.phone ?? "");
+type MemberProfileTextField =
+  | "lastName"
+  | "bloodGroup"
+  | "occupation"
+  | "preferredLanguage"
+  | "addressLine1"
+  | "addressLine2"
+  | "city"
+  | "state"
+  | "pinCode"
+  | "country"
+  | "emergencyContactName"
+  | "emergencyRelationship"
+  | "emergencyContactNumber"
+  | "alternateContactNumber"
+  | "existingMedicalConditions"
+  | "previousInjuries"
+  | "recentSurgeries"
+  | "heartRelatedConditions"
+  | "bloodPressureConditions"
+  | "diabetes"
+  | "breathingDifficulties"
+  | "currentMedications"
+  | "allergies"
+  | "physicalLimitations"
+  | "fitnessExperienceLevel"
+  | "currentActivityLevel"
+  | "previousGymExperience"
+  | "preferredWorkoutTime"
+  | "dietaryPreference";
+
+type MemberProfileTextFieldSpec = {
+  key: MemberProfileTextField;
+  label: string;
+  multiline?: boolean;
+};
+
+const memberProfileTextFields = {
+  personal: [
+    { key: "lastName", label: "Last name" },
+    { key: "bloodGroup", label: "Blood group" },
+    { key: "occupation", label: "Occupation" },
+    { key: "preferredLanguage", label: "Preferred language" },
+  ],
+  address: [
+    { key: "addressLine1", label: "Address line 1" },
+    { key: "addressLine2", label: "Address line 2" },
+    { key: "city", label: "City" },
+    { key: "state", label: "State" },
+    { key: "pinCode", label: "PIN code" },
+    { key: "country", label: "Country" },
+  ],
+  emergency: [
+    { key: "emergencyContactName", label: "Emergency contact name (recommended)" },
+    { key: "emergencyRelationship", label: "Relationship (recommended)" },
+    { key: "emergencyContactNumber", label: "Emergency contact number (recommended)" },
+    { key: "alternateContactNumber", label: "Alternate contact number" },
+  ],
+  health: [
+    { key: "existingMedicalConditions", label: "Existing medical conditions (recommended)", multiline: true },
+    { key: "previousInjuries", label: "Previous injuries (recommended)", multiline: true },
+    { key: "recentSurgeries", label: "Recent surgeries (if relevant)", multiline: true },
+    { key: "heartRelatedConditions", label: "Heart-related conditions (recommended)", multiline: true },
+    { key: "bloodPressureConditions", label: "Blood pressure conditions (recommended)", multiline: true },
+    { key: "diabetes", label: "Diabetes (recommended)", multiline: true },
+    { key: "breathingDifficulties", label: "Asthma or breathing difficulties (recommended)", multiline: true },
+    { key: "currentMedications", label: "Current medications (if relevant)", multiline: true },
+    { key: "allergies", label: "Allergies", multiline: true },
+    { key: "physicalLimitations", label: "Physical limitations (recommended)", multiline: true },
+  ],
+  fitness: [
+    { key: "fitnessExperienceLevel", label: "Fitness experience level" },
+    { key: "currentActivityLevel", label: "Current activity level" },
+    { key: "previousGymExperience", label: "Previous gym experience", multiline: true },
+    { key: "preferredWorkoutTime", label: "Preferred workout time" },
+    { key: "dietaryPreference", label: "Dietary preference" },
+  ],
+} satisfies Record<string, MemberProfileTextFieldSpec[]>;
+
+const memberProfileNumberFields = [
+  { key: "heightCm", label: "Height (cm)", max: 300 },
+  { key: "currentWeightKg", label: "Current weight (kg)", max: 1000 },
+  { key: "targetWeightKg", label: "Target weight (kg)", max: 1000 },
+  { key: "bodyFatPercentage", label: "Body fat percentage", max: 100 },
+  { key: "muscleMassKg", label: "Muscle mass (kg)", max: 1000 },
+  { key: "waistMeasurementCm", label: "Waist measurement (cm)", max: 500 },
+] as const;
+
+const fitnessGoalLabels: Record<FitnessGoal, string> = {
+  WEIGHT_LOSS: "Weight loss",
+  WEIGHT_GAIN: "Weight gain",
+  MUSCLE_BUILDING: "Muscle building",
+  STRENGTH_IMPROVEMENT: "Strength improvement",
+  GENERAL_FITNESS: "General fitness",
+  BODY_TONING: "Body toning",
+  FLEXIBILITY_MOBILITY: "Flexibility and mobility",
+  ENDURANCE_IMPROVEMENT: "Endurance improvement",
+  SPORTS_PERFORMANCE: "Sports performance",
+  STRESS_MANAGEMENT: "Stress management",
+};
+
+const memberGenderOptions = [
+  "FEMALE",
+  "MALE",
+  "NON_BINARY",
+  "OTHER",
+  "PREFER_NOT_TO_SAY",
+] as const;
+
+function onboardingFieldsForStep(
+  step: number,
+  profile: MemberProfile,
+  mobileNumber: string,
+): MemberProfileOnboardingFields {
+  if (step === 0) {
+    return {
+      firstName: profile.firstName,
+      lastName: profile.lastName,
+      dateOfBirth: profile.dateOfBirth,
+      gender: profile.gender,
+      mobileNumber,
+      bloodGroup: profile.bloodGroup,
+      occupation: profile.occupation,
+      preferredLanguage: profile.preferredLanguage,
+    };
+  }
+  if (step === 1) {
+    return {
+      addressLine1: profile.addressLine1,
+      addressLine2: profile.addressLine2,
+      city: profile.city,
+      state: profile.state,
+      pinCode: profile.pinCode,
+      country: profile.country,
+    };
+  }
+  if (step === 2) {
+    return {
+      emergencyContactName: profile.emergencyContactName,
+      emergencyRelationship: profile.emergencyRelationship,
+      emergencyContactNumber: profile.emergencyContactNumber,
+      alternateContactNumber: profile.alternateContactNumber,
+    };
+  }
+  if (step === 3) {
+    return {
+      existingMedicalConditions: profile.existingMedicalConditions,
+      previousInjuries: profile.previousInjuries,
+      recentSurgeries: profile.recentSurgeries,
+      heartRelatedConditions: profile.heartRelatedConditions,
+      bloodPressureConditions: profile.bloodPressureConditions,
+      diabetes: profile.diabetes,
+      breathingDifficulties: profile.breathingDifficulties,
+      currentMedications: profile.currentMedications,
+      allergies: profile.allergies,
+      physicalLimitations: profile.physicalLimitations,
+      doctorClearanceStatus: profile.doctorClearanceStatus,
+      screeningStatus: profile.screeningStatus,
+    };
+  }
+  if (step === 4) {
+    return {
+      heightCm: profile.heightCm,
+      currentWeightKg: profile.currentWeightKg,
+      targetWeightKg: profile.targetWeightKg,
+      bodyFatPercentage: profile.bodyFatPercentage,
+      muscleMassKg: profile.muscleMassKg,
+      waistMeasurementCm: profile.waistMeasurementCm,
+      fitnessExperienceLevel: profile.fitnessExperienceLevel,
+      currentActivityLevel: profile.currentActivityLevel,
+      previousGymExperience: profile.previousGymExperience,
+      preferredWorkoutTime: profile.preferredWorkoutTime,
+      dietaryPreference: profile.dietaryPreference,
+    };
+  }
+  return { fitnessGoals: profile.fitnessGoals };
+}
+
+function ProfilePanel({
+  principal,
+  initialProfile,
+  onboardingStep,
+  onboardingComplete,
+  onProfileSaved,
+  onNotice,
+  onError,
+  onUpdated,
+}: {
+  principal: Principal;
+  initialProfile: MemberProfileResponse;
+  onboardingStep: number;
+  onboardingComplete: boolean;
+  onProfileSaved: (profile: MemberProfileResponse) => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [profile, setProfile] = useState(initialProfile.profile);
+  const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  async function save(event: FormEvent<HTMLFormElement>) {
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [wizardError, setWizardError] = useState("");
+  const onboardingDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = onboardingDialogRef.current;
+    if (!onboardingComplete && dialog && !dialog.open) dialog.showModal();
+  }, [onboardingComplete]);
+
+  function updateTextField<K extends MemberProfileTextField>(key: K, value: MemberProfile[K]) {
+    setProfile((current) => ({ ...current, [key]: value }));
+  }
+
+  function renderTextFields(fields: readonly MemberProfileTextFieldSpec[]) {
+    return fields.map((field) => (
+      <label className={`field${field.multiline ? " profile-field-wide" : ""}`} key={field.key}>
+        <span>{field.label}</span>
+        {field.multiline ? (
+          <textarea
+            maxLength={4000}
+            rows={3}
+            value={profile[field.key] ?? ""}
+            onChange={(event) => updateTextField(field.key, event.target.value || null)}
+          />
+        ) : (
+          <input
+            type={field.key === "emergencyContactNumber" || field.key === "alternateContactNumber" ? "tel" : "text"}
+            value={profile[field.key] ?? ""}
+            onChange={(event) => updateTextField(field.key, event.target.value || null)}
+          />
+        )}
+      </label>
+    ));
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     onError("");
     try {
-      await apiRequest("/api/account", "PATCH", {
-        name,
-        phone: phone.trim() || null,
-        ...(newPassword ? { currentPassword, newPassword } : {}),
+      const saved = await apiRequest<MemberProfileResponse>("/api/member-profile", "PATCH", {
+        ...profile,
+        mobileNumber,
       });
-      await onUpdated();
+      setProfile(saved.profile);
+      setMobileNumber(saved.mobileNumber ?? "");
+      onProfileSaved(saved);
+      onNotice(saved.profileComplete ? "Your profile is updated." : "Profile saved. Complete the required fields to continue.");
+      try {
+        await onUpdated();
+      } catch (error) {
+        onError(
+          error instanceof Error
+            ? `Profile saved, but the portal information could not be refreshed: ${error.message}`
+            : "Profile saved, but the portal information could not be refreshed.",
+        );
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to update your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitOnboardingStep(skip: boolean, event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setBusy(true);
+    setWizardError("");
+    onError("");
+    try {
+      const saved = await apiRequest<MemberProfileResponse>(
+        "/api/member-profile/onboarding",
+        "PATCH",
+        {
+          stepIndex: onboardingStep,
+          skip,
+          profile: skip
+            ? {}
+            : onboardingFieldsForStep(onboardingStep, profile, mobileNumber),
+        },
+      );
+      setProfile(saved.profile);
+      setMobileNumber(saved.mobileNumber ?? "");
+      onProfileSaved(saved);
+      onNotice(
+        saved.onboardingComplete
+          ? "Profile complete. Welcome to your member portal."
+          : `${MEMBER_PROFILE_ONBOARDING_SECTIONS[saved.onboardingStep - 1]} saved.`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to save this profile section.";
+      setWizardError(message);
+      onError(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/account", "PATCH", { currentPassword, newPassword });
       setCurrentPassword("");
       setNewPassword("");
-      onNotice("Your account is updated.");
+      onNotice("Your password is updated.");
     } catch (error) {
-      onError(error instanceof Error ? error.message : "Unable to update your account.");
-    } finally { setBusy(false); }
+      onError(error instanceof Error ? error.message : "Unable to update your password.");
+    } finally {
+      setBusy(false);
+    }
   }
-  return <section className="section-card settings-card narrow-settings"><span className="card-kicker">YOUR PROFILE</span><h2>Keep your account current</h2><p className="muted">{principal.email} · {principal.gymName ?? "Clieto Fit"}</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Your name</span><input required minLength={2} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>Contact number</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+1 555 123 4567" /><small className="field-hint">Used by the Super Admin team if you submit a support ticket.</small></label><div className="form-divider" /><span className="card-kicker">CHANGE PASSWORD</span><label className="field"><span>Current password</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required={Boolean(newPassword)} /></label><label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 12 characters" /></label><button className="button button-primary" disabled={busy}>{busy ? "Saving..." : "Save account"}</button></form></section>;
+
+  async function uploadPhoto(event: FormEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    onError("");
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "PUT",
+        credentials: "include",
+        body: form,
+      });
+      const result = await readApiJson<{ error?: string; profilePhotoUrl?: string; warning?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
+      const updatedProfile = { ...profile, profilePhotoUrl: result.profilePhotoUrl ?? profile.profilePhotoUrl };
+      setProfile(updatedProfile);
+      onProfileSaved({ ...initialProfile, profile: updatedProfile });
+      onNotice(result.warning ?? "Profile photo updated.");
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to upload your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+      input.value = "";
+    }
+  }
+
+  async function removePhoto() {
+    setPhotoBusy(true);
+    onError("");
+    try {
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result = await readApiJson<{ error?: string; warning?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to remove your profile photo.");
+      const updatedProfile = { ...profile, profilePhotoUrl: null };
+      setProfile(updatedProfile);
+      onProfileSaved({ ...initialProfile, profile: updatedProfile });
+      onNotice(result.warning ?? "Profile photo removed.");
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to remove your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  const bmi = profile.heightCm && profile.currentWeightKg
+    ? Number((profile.currentWeightKg / ((profile.heightCm / 100) ** 2)).toFixed(1))
+    : null;
+
+  const sectionContent = [
+    <section className="section-card settings-card profile-section-card" key="personal">
+      <span className="card-kicker">PERSONAL INFORMATION</span>
+      <h2>Your profile</h2>
+      <div className="profile-fields-grid">
+        <label className="field"><span>Member ID</span><input value={profile.memberId} readOnly /></label>
+        <label className="field"><span>Email address</span><input type="email" value={initialProfile.email} readOnly /></label>
+        <label className="field"><span>First name <b>Required</b></span><input required minLength={1} maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
+        {renderTextFields(memberProfileTextFields.personal.slice(0, 1))}
+        <label className="field"><span>Date of birth <b>Required</b></span><input required type="date" value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
+        <label className="field"><span>Gender</span><select value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: memberGenderOptions.find((gender) => gender === event.target.value) ?? null })}><option value="">Select if you wish</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+        <label className="field"><span>Mobile number <b>Required</b></span><input required type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} placeholder="+1 555 123 4567" /></label>
+        {renderTextFields(memberProfileTextFields.personal.slice(1))}
+        <div className="profile-photo-field">
+          <span className="field-label">Profile photo</span>
+          <div className="profile-photo-controls">
+            {profile.profilePhotoUrl ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized /> : <div className="profile-photo-placeholder">Photo</div>}
+            <label className="button button-outline upload-label">{photoBusy ? "Uploading..." : "Choose photo"}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={photoBusy} /></label>
+            {profile.profilePhotoUrl && <button className="button button-quiet" type="button" onClick={() => void removePhoto()} disabled={photoBusy}>Remove</button>}
+          </div>
+          <small className="field-hint">PNG, JPEG, or WebP up to 2 MB.</small>
+        </div>
+      </div>
+    </section>,
+    <section className="section-card settings-card profile-section-card" key="address">
+      <span className="card-kicker">ADDRESS INFORMATION</span>
+      <h2>Where to find you</h2>
+      <div className="profile-fields-grid">{renderTextFields(memberProfileTextFields.address)}</div>
+    </section>,
+    <section className="section-card settings-card profile-section-card" key="emergency">
+      <span className="card-kicker">EMERGENCY CONTACT</span>
+      <h2>Someone we can reach</h2>
+      <div className="profile-fields-grid">{renderTextFields(memberProfileTextFields.emergency)}</div>
+    </section>,
+    <section className="section-card settings-card profile-section-card" key="health">
+      <span className="card-kicker">HEALTH & MEDICAL</span>
+      <h2>Share only what you’re comfortable sharing</h2>
+      <p className="muted">These details are sensitive and are visible only to you and Gym Admins at your gym. They are optional. Complete the official PAR-Q+ questionnaire with your gym or health professional; this portal stores completion and follow-up status only.</p>
+      <div className="profile-fields-grid">
+        {renderTextFields(memberProfileTextFields.health)}
+        <label className="field"><span>Doctor’s clearance (if required)</span><select value={profile.doctorClearanceStatus ?? ""} onChange={(event) => setProfile({ ...profile, doctorClearanceStatus: event.target.value ? DOCTOR_CLEARANCE_STATUSES.find((status) => status === event.target.value) ?? null : null })}><option value="">Not provided</option><option value="NOT_REQUIRED">Not required</option><option value="PENDING">Pending</option><option value="CLEARED">Cleared</option></select></label>
+        <label className="field"><span>Health screening questionnaire (PAR-Q+) (recommended)</span><select value={profile.screeningStatus} onChange={(event) => setProfile({ ...profile, screeningStatus: PROFILE_SCREENING_STATUSES.find((status) => status === event.target.value) ?? "NOT_COMPLETED" })}><option value="NOT_COMPLETED">Not completed</option><option value="COMPLETED_NO_FOLLOW_UP">Completed, no follow-up indicated</option><option value="FOLLOW_UP_RECOMMENDED">Completed, follow-up recommended</option></select></label>
+      </div>
+    </section>,
+    <section className="section-card settings-card profile-section-card" key="fitness">
+      <span className="card-kicker">FITNESS PROFILE</span>
+      <h2>Your starting point</h2>
+      <div className="profile-fields-grid">
+        {memberProfileNumberFields.map(({ key, label, max }) => (
+          <label className="field" key={key}>
+            <span>{label}</span>
+            <input type="number" min="0" max={max} step="any" value={profile[key] ?? ""} onChange={(event) => setProfile({ ...profile, [key]: event.target.value ? Number(event.target.value) : null })} />
+          </label>
+        ))}
+        <label className="field"><span>BMI (calculated)</span><input value={bmi ?? "Enter height and current weight"} readOnly /></label>
+        {renderTextFields(memberProfileTextFields.fitness)}
+      </div>
+    </section>,
+    <section className="section-card settings-card profile-section-card" key="goals">
+      <span className="card-kicker">FITNESS GOALS</span>
+      <h2>What would you like to work toward?</h2>
+      <div className="fitness-goals-grid">
+        {FITNESS_GOALS.map((goal) => (
+          <label className="fitness-goal-option" key={goal}>
+            <input
+              type="checkbox"
+              checked={profile.fitnessGoals.includes(goal)}
+              onChange={() => setProfile({
+                ...profile,
+                fitnessGoals: profile.fitnessGoals.includes(goal)
+                  ? profile.fitnessGoals.filter((selected) => selected !== goal)
+                  : [...profile.fitnessGoals, goal],
+              })}
+            />
+            <span>{fitnessGoalLabels[goal]}</span>
+          </label>
+        ))}
+      </div>
+    </section>,
+  ];
+
+  if (!onboardingComplete) {
+    const activeStep = Math.min(onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1);
+    return (
+      <div className="member-profile-onboarding">
+        <dialog
+          ref={onboardingDialogRef}
+          className="platform-modal-card member-profile-wizard-dialog"
+          aria-labelledby="member-profile-wizard-title"
+          onCancel={(event) => event.preventDefault()}
+        >
+          <header className="platform-modal-heading">
+            <div>
+              <span className="card-kicker">MEMBER ONBOARDING · STEP {activeStep + 1} OF {MEMBER_PROFILE_ONBOARDING_SECTIONS.length}</span>
+              <h2 id="member-profile-wizard-title">{MEMBER_PROFILE_ONBOARDING_SECTIONS[activeStep]}</h2>
+              <p className="muted">Save this section to continue. Optional sections can be skipped, and you’ll resume here next time.</p>
+            </div>
+          </header>
+          <div className="profile-wizard-progress" role="progressbar" aria-valuemin={1} aria-valuemax={MEMBER_PROFILE_ONBOARDING_SECTIONS.length} aria-valuenow={activeStep + 1}>
+            <span style={{ width: `${((activeStep + 1) / MEMBER_PROFILE_ONBOARDING_SECTIONS.length) * 100}%` }} />
+          </div>
+          {wizardError && <div className="alert alert-error" role="alert">{wizardError}</div>}
+          <form onSubmit={(event) => void submitOnboardingStep(false, event)}>
+            {sectionContent[activeStep]}
+            <div className="profile-wizard-actions">
+              {activeStep > 0 && (
+                <button className="button button-quiet" type="button" disabled={busy} onClick={() => void submitOnboardingStep(true)}>
+                  Skip section
+                </button>
+              )}
+              <button className="button button-primary" disabled={busy || photoBusy}>
+                {busy
+                  ? "Saving..."
+                  : activeStep === MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1
+                    ? "Finish and open portal"
+                    : "Save & continue"}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      </div>
+    );
+  }
+
+  return (
+    <div className="member-profile-layout">
+      <form className="member-profile-form" onSubmit={(event) => void saveProfile(event)}>
+        {sectionContent}
+        <button className="button button-primary profile-save-button" disabled={busy}>
+          {busy ? "Saving profile..." : "Save profile"}
+        </button>
+      </form>
+
+      <section className="section-card settings-card profile-section-card password-section">
+        <span className="card-kicker">CHANGE PASSWORD</span>
+        <form className="form-stack settings-form" onSubmit={(event) => void changePassword(event)}>
+          <label className="field"><span>Current password</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
+          <label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
+          <button className="button button-outline" disabled={busy}>{busy ? "Saving..." : "Update password"}</button>
+        </form>
+        <p className="field-hint">Account email: {initialProfile.email} · {principal.gymName ?? "Clieto Fit"}</p>
+      </section>
+    </div>
+  );
 }
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
-  if (module === "overview") return role === "SUPER_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
   if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
-  if (module === "tickets") return role === "SUPER_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Super Admin team.";
+  if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
   return "Everything you need, with access scoped to the right people.";
 }

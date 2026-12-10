@@ -26,6 +26,11 @@ model Gym {
   offers      Offer[]
   equipment   Equipment[]
   tickets     Ticket[]
+  platformSubscriptions GymSubscription[]
+  membershipPlans GymMembershipPlan[]
+  clientSubscriptions ClientSubscription[]
+  paymentTransactions PaymentTransaction[]
+  discounts DiscountOffer[]
 }
 
 model User {
@@ -41,6 +46,7 @@ model User {
   phone        String?
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
+  memberProfile MemberProfile?
   gym          Gym?       @relation(fields: [gymId], references: [id], onDelete: SetNull)
   fee          FeeStructure? @relation(fields: [feeId], references: [id], onDelete: SetNull)
   sessions     Session[]
@@ -54,8 +60,65 @@ model User {
   reportedTickets Ticket[] @relation("TicketReporter")
   assignedTickets Ticket[] @relation("TicketAssignee")
   ticketComments TicketComment[]
+  clientSubscriptions ClientSubscription[]
+  paymentTransactions PaymentTransaction[]
+  subscriptionHistories SubscriptionHistory[]
+  notifications NotificationRecord[]
 
   @@index([gymId, role, status])
+}
+
+model MemberProfile {
+  id                         String   @id @default(cuid())
+  memberId                   String   @unique @default(cuid())
+  userId                     String   @unique
+  firstName                  String
+  lastName                   String?
+  dateOfBirth                DateTime? @db.Date
+  gender                     String?
+  profilePhotoKey            String?
+  bloodGroup                 String?
+  occupation                 String?
+  preferredLanguage          String?
+  addressLine1               String?
+  addressLine2               String?
+  city                       String?
+  state                      String?
+  pinCode                    String?
+  country                    String?
+  emergencyContactName       String?
+  emergencyRelationship      String?
+  emergencyContactNumber     String?
+  alternateContactNumber     String?
+  existingMedicalConditions String?  @db.Text
+  previousInjuries           String?  @db.Text
+  recentSurgeries            String?  @db.Text
+  heartRelatedConditions    String?  @db.Text
+  bloodPressureConditions   String?  @db.Text
+  diabetes                   String?  @db.Text
+  breathingDifficulties      String?  @db.Text
+  currentMedications         String?  @db.Text
+  allergies                  String?  @db.Text
+  physicalLimitations        String?  @db.Text
+  doctorClearanceStatus      String?
+  screeningStatus            String   @default("NOT_COMPLETED")
+  heightCm                   Float?
+  currentWeightKg            Float?
+  targetWeightKg             Float?
+  bodyFatPercentage          Float?
+  muscleMassKg               Float?
+  waistMeasurementCm         Float?
+  fitnessExperienceLevel     String?
+  currentActivityLevel       String?
+  previousGymExperience      String?
+  preferredWorkoutTime       String?
+  dietaryPreference          String?
+  fitnessGoals               String[] @default([])
+  onboardingStep             Int      @default(0)
+  onboardingCompletedAt      DateTime?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+  user                       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Session {
@@ -226,4 +289,262 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([actorId, createdAt])
+}
+
+model PlatformSubscriptionPlan {
+  id                 String   @id @default(cuid())
+  name               String
+  description        String   @default("")
+  billingCycle       String
+  durationDays       Int
+  amountMinor        Int
+  currency           String   @default("INR")
+  trialDays          Int      @default(0)
+  gracePeriodDays    Int      @default(0)
+  clientLimit        Int?
+  active             Boolean  @default(true)
+  promotionalAmountMinor Int?
+  promotionStartsAt  DateTime?
+  promotionEndsAt    DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  gymSubscriptions   GymSubscription[]
+  entitlements       PlatformPlanEntitlement[]
+  discounts          DiscountOffer[]
+}
+
+model GymSubscription {
+  id                 String   @id @default(cuid())
+  gymId              String
+  planId             String
+  status             String   @default("PENDING")
+  billingCycle       String
+  amountMinor        Int
+  currency           String   @default("INR")
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  graceEndsAt        DateTime?
+  cancelAt           DateTime?
+  cancelledAt        DateTime?
+  suspendedAt        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  gym                Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  plan               PlatformSubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  transactions       PaymentTransaction[]
+  histories          SubscriptionHistory[]
+
+  @@index([gymId, status, currentPeriodEnd])
+  @@index([status, currentPeriodEnd])
+}
+
+model GymMembershipPlan {
+  id                 String   @id @default(cuid())
+  gymId              String
+  name               String
+  description        String   @default("")
+  billingCycle       String
+  durationDays       Int
+  amountMinor        Int
+  currency           String   @default("INR")
+  taxPercentMinor    Int      @default(0)
+  trialDays          Int      @default(0)
+  gracePeriodDays    Int      @default(0)
+  includedServices   String[] @default([])
+  renewalPolicy      String   @default("MANUAL")
+  cancellationPolicy String   @default("AT_PERIOD_END")
+  active             Boolean  @default(true)
+  promotionalAmountMinor Int?
+  promotionStartsAt  DateTime?
+  promotionEndsAt    DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  gym                Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  clientSubscriptions ClientSubscription[]
+  discounts          DiscountOffer[]
+
+  @@index([gymId, active])
+  @@unique([gymId, name])
+}
+
+model ClientSubscription {
+  id                 String   @id @default(cuid())
+  gymId              String
+  memberId           String
+  planId             String
+  status             String   @default("PENDING")
+  startAt            DateTime?
+  endAt              DateTime?
+  graceEndsAt        DateTime?
+  trialEndsAt        DateTime?
+  cancelAt           DateTime?
+  cancelledAt        DateTime?
+  suspendedAt        DateTime?
+  autoRenew          Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  gym                Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member             User     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  plan               GymMembershipPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  transactions       PaymentTransaction[]
+  histories          SubscriptionHistory[]
+
+  @@index([gymId, status, endAt])
+  @@index([memberId, status])
+}
+
+model SubscriptionFeature {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String   @default("")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  entitlements PlatformPlanEntitlement[]
+}
+
+model PlatformPlanEntitlement {
+  planId      String
+  featureCode String
+  enabled     Boolean @default(true)
+  limitValue  Int?
+  plan        PlatformSubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature     SubscriptionFeature @relation(fields: [featureCode], references: [code], onDelete: Cascade)
+
+  @@id([planId, featureCode])
+}
+
+model DiscountOffer {
+  id             String   @id @default(cuid())
+  scope          String
+  gymId          String?
+  platformPlanId String?
+  gymPlanId      String?
+  code           String?
+  name           String
+  discountType   String
+  discountValueMinor Int
+  startsAt       DateTime?
+  endsAt         DateTime?
+  maxRedemptions Int?
+  redemptions    Int      @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  gym            Gym?     @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  platformPlan   PlatformSubscriptionPlan? @relation(fields: [platformPlanId], references: [id], onDelete: Cascade)
+  gymPlan        GymMembershipPlan? @relation(fields: [gymPlanId], references: [id], onDelete: Cascade)
+
+  @@index([scope, active, startsAt, endsAt])
+  @@unique([gymId, code])
+}
+
+model PaymentTransaction {
+  id                  String   @id @default(cuid())
+  billingLevel        String
+  gymId               String?
+  memberId            String?
+  gymSubscriptionId   String?
+  clientSubscriptionId String?
+  amountMinor         Int
+  taxMinor            Int      @default(0)
+  currency            String   @default("INR")
+  status              String   @default("PENDING")
+  paymentMethod       String?
+  gatewayProvider     String?
+  gatewayAccountId    String?
+  gatewayTransactionId String?
+  merchantReference   String?
+  offlineReference    String?
+  initiatedAt         DateTime @default(now())
+  confirmedAt         DateTime?
+  failedAt            DateTime?
+  refundedAmountMinor Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  gym                 Gym?     @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member              User?    @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  gymSubscription     GymSubscription? @relation(fields: [gymSubscriptionId], references: [id], onDelete: Restrict)
+  clientSubscription  ClientSubscription? @relation(fields: [clientSubscriptionId], references: [id], onDelete: Restrict)
+  gatewayEvents       PaymentGatewayEvent[]
+  invoices            Invoice[]
+
+  @@unique([gatewayProvider, gatewayTransactionId])
+  @@unique([gatewayProvider, merchantReference])
+  @@index([billingLevel, gymId, status])
+  @@index([memberId, status])
+  @@index([createdAt])
+}
+
+model PaymentGatewayEvent {
+  id             String   @id @default(cuid())
+  provider       String
+  providerEventId String
+  eventType      String
+  signatureValid Boolean
+  payloadDigest  String
+  processingStatus String @default("RECEIVED")
+  transactionId  String?
+  processedAt    DateTime?
+  createdAt      DateTime @default(now())
+  transaction    PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerEventId])
+  @@index([provider, processingStatus])
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  transactionId String
+  invoiceNumber String   @unique
+  billingLevel  String
+  issueDate     DateTime @default(now())
+  amountMinor   Int
+  taxMinor      Int      @default(0)
+  currency      String   @default("INR")
+  receiptUrl    String?
+  createdAt     DateTime @default(now())
+  transaction   PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@index([transactionId])
+}
+
+model SubscriptionHistory {
+  id                   String   @id @default(cuid())
+  billingLevel         String
+  gymSubscriptionId    String?
+  clientSubscriptionId String?
+  actorId              String?
+  eventType            String
+  fromStatus           String?
+  toStatus             String
+  reason               String?
+  metadata             Json?
+  createdAt            DateTime @default(now())
+  gymSubscription      GymSubscription? @relation(fields: [gymSubscriptionId], references: [id], onDelete: Cascade)
+  clientSubscription   ClientSubscription? @relation(fields: [clientSubscriptionId], references: [id], onDelete: Cascade)
+  actor                User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([billingLevel, createdAt])
+  @@index([gymSubscriptionId, createdAt])
+  @@index([clientSubscriptionId, createdAt])
+}
+
+model NotificationRecord {
+  id          String   @id @default(cuid())
+  recipientId String
+  gymId       String?
+  channel     String
+  type        String
+  entityType  String
+  entityId    String
+  sentAt      DateTime?
+  readAt      DateTime?
+  failureReason String?
+  createdAt   DateTime @default(now())
+  recipient   User     @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, readAt, createdAt])
+  @@index([gymId, type, createdAt])
 }

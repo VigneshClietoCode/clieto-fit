@@ -52,7 +52,7 @@ also use an Expo development build distributed with EAS.
 
 ## App capabilities
 
-- Role-aware sign-in for members, gym admins, and Super Admins.
+- Role-aware sign-in for members, gym admins, and Platform Administrators.
 - Secure, platform-backed storage for the API bearer token. The app checks
   saved sessions against the API and revokes sessions on sign-out.
 - Overview metrics and role-scoped member, training, diet, attendance, fee,

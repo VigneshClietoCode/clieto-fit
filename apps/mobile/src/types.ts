@@ -1,4 +1,4 @@
-export type Role = "SUPER_ADMIN" | "ADMIN" | "USER";
+export type Role = "PLATFORM_ADMIN" | "ADMIN" | "USER";
 
 export type Principal = {
   id: string;
@@ -75,7 +75,8 @@ export type Section =
   | "fees"
   | "payments"
   | "offers"
-  | "equipment";
+  | "equipment"
+  | "profile";
 
 export type SectionConfig = {
   id: Section;

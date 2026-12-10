@@ -23,11 +23,14 @@ import {
   ApiError,
   checkIn,
   getCurrentUser,
+  getMemberProfile,
   getPortal,
   getRecords,
   signIn,
   signOut,
 } from "./src/api";
+import MemberProfileScreen from "./src/MemberProfileScreen";
+import type { MemberProfileResponse } from "@clieto-fit/shared/member-profile";
 import type {
   PortalMetrics,
   PortalResponse,
@@ -41,7 +44,7 @@ import type {
 const TOKEN_KEY = "clieto-fit.session-token";
 
 const sectionsByRole: Record<Role, SectionConfig[]> = {
-  SUPER_ADMIN: [{ id: "overview", label: "Overview" }],
+  PLATFORM_ADMIN: [{ id: "overview", label: "Platform Overview" }],
   ADMIN: [
     { id: "overview", label: "Overview" },
     { id: "members", label: "Members", resource: "members" },
@@ -55,6 +58,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
   ],
   USER: [
     { id: "overview", label: "Overview" },
+    { id: "profile", label: "My profile" },
     { id: "training", label: "My training", resource: "training" },
     { id: "diets", label: "Diet guidance", resource: "diets" },
     { id: "attendance", label: "Attendance", resource: "attendance" },
@@ -68,7 +72,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
 const roleOptions: { value: Role; label: string }[] = [
   { value: "USER", label: "Member" },
   { value: "ADMIN", label: "Gym admin" },
-  { value: "SUPER_ADMIN", label: "Super admin" },
+  { value: "PLATFORM_ADMIN", label: "Platform administrator" },
 ];
 
 const sectionTitles: Record<Section, string> = {
@@ -81,6 +85,7 @@ const sectionTitles: Record<Section, string> = {
   payments: "Payment history",
   offers: "Gym offers",
   equipment: "Equipment",
+  profile: "My profile",
 };
 
 function errorMessage(error: unknown): string {
@@ -365,7 +370,7 @@ function Metrics({
 }) {
   let items: { label: string; value: string | number; hint?: string }[] = [];
 
-  if (role === "SUPER_ADMIN") {
+  if (role === "PLATFORM_ADMIN") {
     items = [
       { label: "Gyms", value: metrics.gyms ?? 0 },
       { label: "Active gyms", value: metrics.activeGyms ?? 0 },
@@ -428,18 +433,26 @@ function Dashboard({
   const { width } = useWindowDimensions();
   const [section, setSection] = useState<Section>("overview");
   const [portal, setPortal] = useState<PortalResponse | null>(null);
+  const [memberProfile, setMemberProfile] = useState<MemberProfileResponse | null>(null);
   const [records, setRecords] = useState<RecordSummary[]>([]);
   const [members, setMembers] = useState<RecordSummary[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [loadingPortal, setLoadingPortal] = useState(true);
+  const [loadingProfile, setLoadingProfile] = useState(principal.role === "USER");
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(false);
-  const sections = sectionsByRole[principal.role];
-  const selectedConfig = sections.find((item) => item.id === section);
+  const sections = sectionsByRole[principal.role].filter(
+    (item) =>
+      principal.role !== "USER" ||
+      memberProfile?.onboardingComplete ||
+      item.id === "profile",
+  );
+  const selectedConfig = sectionsByRole[principal.role].find((item) => item.id === section);
 
   const handleError = useCallback(
     async (caught: unknown) => {
@@ -461,6 +474,21 @@ function Dashboard({
       setLoadingPortal(false);
     }
   }, [handleError, token]);
+
+  const loadMemberProfile = useCallback(async () => {
+    if (principal.role !== "USER") return;
+    try {
+      const profile = await getMemberProfile(token);
+      setMemberProfile(profile);
+      setProfileLoadFailed(false);
+      if (!profile.onboardingComplete) setSection("profile");
+    } catch (caught) {
+      setProfileLoadFailed(true);
+      await handleError(caught);
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, [handleError, principal.role, token]);
 
   const loadRecords = useCallback(async () => {
     if (!selectedConfig?.resource) return;
@@ -489,6 +517,29 @@ function Dashboard({
       active = false;
     };
   }, [handleError, token]);
+
+  useEffect(() => {
+    if (principal.role !== "USER") return;
+    let active = true;
+    getMemberProfile(token)
+      .then((profile) => {
+        if (!active) return;
+        setMemberProfile(profile);
+        setProfileLoadFailed(false);
+        if (!profile.onboardingComplete) setSection("profile");
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        setProfileLoadFailed(true);
+        void handleError(caught);
+      })
+      .finally(() => {
+        if (active) setLoadingProfile(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [handleError, principal.role, token]);
 
   useEffect(() => {
     if (!selectedConfig?.resource) return;
@@ -531,7 +582,11 @@ function Dashboard({
 
   const refresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadPortal(), loadRecords()]);
+    await Promise.all([
+      loadPortal(),
+      loadRecords(),
+      principal.role === "USER" ? loadMemberProfile() : Promise.resolve(),
+    ]);
     setRefreshing(false);
   };
 
@@ -564,6 +619,38 @@ function Dashboard({
   };
 
   const contentWidth = Math.min(width - 36, 840);
+
+  if (principal.role === "USER" && loadingProfile) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="light" />
+        <LoadingIndicator />
+      </SafeAreaView>
+    );
+  }
+
+  if (principal.role === "USER" && (profileLoadFailed || !memberProfile)) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="light" />
+        <View style={[styles.dashboardContent, { width: contentWidth }]}>
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {error || "Your member profile could not be loaded. Portal access is unavailable until it can be verified."}
+          </Text>
+          <PrimaryButton
+            label="Retry"
+            onPress={() => {
+              setLoadingProfile(true);
+              void loadMemberProfile();
+            }}
+          />
+          <Pressable onPress={doLogout} style={styles.signOutButton}>
+            <Text style={styles.signOutText}>Sign out</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -654,7 +741,16 @@ function Dashboard({
           ) : null}
           {notice ? <Text style={styles.successText}>{notice}</Text> : null}
 
-          {section === "overview" ? (
+          {section === "profile" && memberProfile && principal.role === "USER" ? (
+            <MemberProfileScreen
+              initialProfile={memberProfile}
+              onSaved={(updated) => {
+                setMemberProfile(updated);
+                if (updated.onboardingComplete) setSection("overview");
+              }}
+              token={token}
+            />
+          ) : section === "overview" ? (
             <View>
               <Text style={styles.sectionHeading}>Your snapshot</Text>
               {loadingPortal ? (

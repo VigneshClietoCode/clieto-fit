@@ -173,7 +173,7 @@ async function googleLogin(request: Request) {
       );
     }
 
-    if (user.role !== "SUPER_ADMIN" && user.gym?.status !== "ACTIVE") {
+    if (user.role !== "PLATFORM_ADMIN" && user.gym?.status !== "ACTIVE") {
       throw new ApiError(
         "No active account found for this Google account. Contact your gym administrator.",
         401,
@@ -193,7 +193,7 @@ async function googleLogin(request: Request) {
     await createSession(user.id);
     return NextResponse.json({
       user: { id: user.id, name: user.name, email: user.email, role: user.role },
-      redirectTo: "/dashboard",
+      redirectTo: user.role === "PLATFORM_ADMIN" ? "/platform-admin" : "/dashboard",
     });
   } catch (error) {
     return handleApiError(error);

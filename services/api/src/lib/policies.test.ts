@@ -30,14 +30,14 @@ test("server role checks deny members from admin-only operations", () => {
     () => requireRoles({ role: "USER" }, ["ADMIN"]),
     (error: unknown) => error instanceof ApiError && error.status === 403,
   );
-  assert.doesNotThrow(() => requireRoles({ role: "ADMIN" }, ["ADMIN", "SUPER_ADMIN"]));
+  assert.doesNotThrow(() => requireRoles({ role: "ADMIN" }, ["ADMIN", "PLATFORM_ADMIN"]));
 });
 
 test("gym admins and members can create support tickets", () => {
   assert.doesNotThrow(() => requireRoles({ role: "ADMIN" }, ["ADMIN", "USER"]));
   assert.doesNotThrow(() => requireRoles({ role: "USER" }, ["ADMIN", "USER"]));
   assert.throws(
-    () => requireRoles({ role: "SUPER_ADMIN" }, ["ADMIN", "USER"]),
+    () => requireRoles({ role: "PLATFORM_ADMIN" }, ["ADMIN", "USER"]),
     (error: unknown) => error instanceof ApiError && error.status === 403,
   );
 });
@@ -61,7 +61,7 @@ test("ticket status transitions follow the support workflow", () => {
 
 test("ticket notification counts are scoped to the current account", () => {
   const since = new Date("2026-11-23T12:00:00.000Z");
-  assert.deepEqual(ticketNotificationWhere({ id: "super", role: "SUPER_ADMIN" }, since), {
+  assert.deepEqual(ticketNotificationWhere({ id: "platform", role: "PLATFORM_ADMIN" }, since), {
     updatedAt: { gt: since },
   });
   for (const role of ["ADMIN", "USER"]) {

@@ -148,6 +148,29 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/gym/subscription": {
+      get: {
+        tags: ["Gym"],
+        summary: "Get the current gym's platform subscription",
+        description:
+          "Available to Gym Administrators. Returns only the authenticated gym's assigned plan, status, entitlements, and recent subscription history.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Current gym platform subscription, or null when no plan is assigned.", {
+            type: "object",
+            required: ["subscription"],
+            properties: {
+              subscription: {
+                oneOf: [{ type: "object" }, { type: "null" }],
+              },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/branding": {
       put: {
         tags: ["Branding"],
@@ -291,7 +314,7 @@ export const openApiDocument = {
         tags: ["Tickets"],
         summary: "List support tickets",
         description:
-          "Super Admins can view all tickets. Gym Admins and members can view only tickets they reported.",
+          "Platform Administrators can view all tickets. Gym Admins and members can view only tickets they reported.",
         security: sessionSecurity,
         responses: {
           "200": jsonResponse("Tickets visible to the current account.", schemaRef("TicketListResponse")),
@@ -304,7 +327,7 @@ export const openApiDocument = {
         tags: ["Tickets"],
         summary: "Create a support ticket",
         description:
-          "Gym Admins and members can report an issue. New tickets are automatically assigned to an active Super Admin.",
+          "Gym Admins and members can report an issue. New tickets are automatically assigned to an active Platform Administrator.",
         security: sessionSecurity,
         requestBody: jsonRequest(schemaRef("TicketCreateRequest")),
         responses: {
@@ -322,7 +345,7 @@ export const openApiDocument = {
         tags: ["Tickets"],
         summary: "Count unread ticket updates",
         description:
-          "Counts tickets updated since the supplied cursor. Super Admins see the platform queue; Gym Admins and members see only tickets they reported.",
+          "Counts tickets updated since the supplied cursor. Platform Administrators see the platform queue; Gym Admins and members see only tickets they reported.",
         security: sessionSecurity,
         parameters: [{
           name: "since",
@@ -344,7 +367,7 @@ export const openApiDocument = {
         tags: ["Tickets"],
         summary: "Update a ticket or add an update",
         description:
-          "Only Super Admins can change priority, status, or resolution. A requester can add comments only to their own ticket.",
+          "Only Platform Administrators can change priority, status, or resolution. A requester can add comments only to their own ticket.",
         security: sessionSecurity,
         parameters: [{
           name: "id",
@@ -525,7 +548,7 @@ export const openApiDocument = {
         properties: {
           email: { type: "string", format: "email", maxLength: 254 },
           password: { type: "string", minLength: 1, maxLength: 128 },
-          portal: { type: "string", enum: ["SUPER_ADMIN", "ADMIN", "USER"] },
+          portal: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
           client: {
             type: "string",
             enum: ["web", "mobile"],
@@ -540,7 +563,7 @@ export const openApiDocument = {
           id: { type: "string" },
           name: { type: "string" },
           email: { type: "string", format: "email" },
-          role: { type: "string", enum: ["SUPER_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
         },
       },
       LoginResponse: {
@@ -550,7 +573,7 @@ export const openApiDocument = {
             required: ["user", "redirectTo"],
             properties: {
               user: schemaRef("LoginUser"),
-              redirectTo: { type: "string", example: "/dashboard" },
+              redirectTo: { type: "string", example: "/platform-admin" },
             },
           },
           {
@@ -573,7 +596,7 @@ export const openApiDocument = {
           email: { type: "string", format: "email" },
           name: { type: "string" },
           phone: { type: "string", nullable: true },
-          role: { type: "string", enum: ["SUPER_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
           gymId: { type: "string", nullable: true },
           gymName: { type: "string", nullable: true },
           gymTimezone: { type: "string", nullable: true },

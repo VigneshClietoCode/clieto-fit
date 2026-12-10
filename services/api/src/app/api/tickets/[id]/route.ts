@@ -37,7 +37,7 @@ const updateTicketSchema = z.object({
 async function updateTicket(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
     const { id } = await context.params;
     const input = updateTicketSchema.parse(await readJson(request));
     const existing = await db.ticket.findUnique({
@@ -51,15 +51,15 @@ async function updateTicket(request: Request, context: RouteContext) {
         resolvedAt: true,
       },
     });
-    if (!existing || (principal.role !== "SUPER_ADMIN" && existing.reporterId !== principal.id)) {
+    if (!existing || (principal.role !== "PLATFORM_ADMIN" && existing.reporterId !== principal.id)) {
       throw new ApiError("Ticket not found.", 404);
     }
 
-    const isSuperAdmin = principal.role === "SUPER_ADMIN";
-    if (!isSuperAdmin && (input.status || input.priority || input.resolutionNotes)) {
-      throw new ApiError("Only a Super Admin can change ticket status or priority.", 403);
+    const isPlatformAdmin = principal.role === "PLATFORM_ADMIN";
+    if (!isPlatformAdmin && (input.status || input.priority || input.resolutionNotes)) {
+      throw new ApiError("Only a Platform Administrator can change ticket status or priority.", 403);
     }
-    if (!isSuperAdmin && !input.comment) {
+    if (!isPlatformAdmin && !input.comment) {
       throw new ApiError("Add a comment to update this ticket.", 400);
     }
     if (
@@ -94,7 +94,7 @@ async function updateTicket(request: Request, context: RouteContext) {
         where: { id },
         data: {
           status: nextStatus,
-          priority: isSuperAdmin ? input.priority ?? existing.priority : existing.priority,
+          priority: isPlatformAdmin ? input.priority ?? existing.priority : existing.priority,
           resolutionNotes,
           resolvedAt:
             nextStatus === "RESOLVED"
@@ -111,7 +111,7 @@ async function updateTicket(request: Request, context: RouteContext) {
         });
       }
       if (
-        isSuperAdmin &&
+        isPlatformAdmin &&
         (nextStatus !== existing.status || (input.priority && input.priority !== existing.priority))
       ) {
         await transaction.auditLog.create({

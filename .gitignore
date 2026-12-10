@@ -7,3 +7,4 @@ coverage/
 services/api/prisma/dev.db
 services/api/prisma/dev.db-journal
 storage/logos/
+storage/member-photos/

@@ -28,8 +28,23 @@ const createAccountSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(128),
   phone: contactPhoneSchema.nullable().optional(),
-  role: z.enum(["ADMIN", "USER"]),
-  gymId: z.string().cuid(),
+  role: z.enum(["PLATFORM_ADMIN", "ADMIN", "USER"]),
+  gymId: z.string().cuid().optional(),
+}).superRefine((input, context) => {
+  if (input.role === "PLATFORM_ADMIN" && input.gymId) {
+    context.addIssue({
+      code: "custom",
+      path: ["gymId"],
+      message: "Platform Administrator accounts must not be assigned to a gym.",
+    });
+  }
+  if (input.role !== "PLATFORM_ADMIN" && !input.gymId) {
+    context.addIssue({
+      code: "custom",
+      path: ["gymId"],
+      message: "Choose a gym workspace for this account.",
+    });
+  }
 });
 
 const settingSchema = z.discriminatedUnion("key", [
@@ -41,7 +56,7 @@ const settingSchema = z.discriminatedUnion("key", [
 async function getPlatform() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const [gyms, accounts, settings, audits] = await Promise.all([
       db.gym.findMany({
         select: {
@@ -56,7 +71,7 @@ async function getPlatform() {
         orderBy: { createdAt: "desc" },
       }),
       db.user.findMany({
-        where: { role: { in: ["ADMIN", "USER"] } },
+        where: { role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
         select: {
           id: true,
           name: true,
@@ -93,7 +108,7 @@ async function getPlatform() {
 async function createPlatformResource(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const body = await readJson(request);
     if (typeof body !== "object" || body === null || !("action" in body)) {
       throw new ApiError("A platform action is required.", 400);
@@ -125,11 +140,13 @@ async function createPlatformResource(request: Request) {
 
     if (body.action === "create-account") {
       const input = createAccountSchema.parse(body);
-      const gym = await db.gym.findFirst({
-        where: { id: input.gymId, status: "ACTIVE" },
-        select: { id: true },
-      });
-      if (!gym) throw new ApiError("Active gym not found.", 404);
+      if (input.role !== "PLATFORM_ADMIN") {
+        const gym = await db.gym.findFirst({
+          where: { id: input.gymId, status: "ACTIVE" },
+          select: { id: true },
+        });
+        if (!gym) throw new ApiError("Active gym not found.", 404);
+      }
       if (input.role === "ADMIN") {
         try {
           assertWelcomeEmailConfigured();
@@ -150,7 +167,7 @@ async function createPlatformResource(request: Request) {
             phone: input.phone ?? null,
             passwordHash: await bcrypt.hash(input.password, 12),
             role: input.role,
-            gymId: input.gymId,
+            gymId: input.role === "PLATFORM_ADMIN" ? null : input.gymId!,
           },
           select: { id: true, name: true, email: true, role: true, status: true, gymId: true },
         });
@@ -233,7 +250,7 @@ const patchSchema = z.discriminatedUnion("target", [
 async function updatePlatform(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const input = patchSchema.parse(await readJson(request));
     if (input.target === "gym") {
       if (input.timezone) {
@@ -266,11 +283,26 @@ async function updatePlatform(request: Request) {
       throw new ApiError("You cannot change your own platform account here.", 400);
     }
     const existing = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["ADMIN", "USER"] } },
-      select: { id: true },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      select: { id: true, role: true, status: true },
     });
     if (!existing) throw new ApiError("Account not found.", 404);
+    if (existing.role === "PLATFORM_ADMIN" && input.role) {
+      throw new ApiError("A Platform Administrator account cannot be changed to a gym role.", 400);
+    }
     const account = await db.$transaction(async (transaction) => {
+      if (
+        existing.role === "PLATFORM_ADMIN" &&
+        existing.status === "ACTIVE" &&
+        input.status === "SUSPENDED"
+      ) {
+        const activeAdmins = await transaction.user.count({
+          where: { role: "PLATFORM_ADMIN", status: "ACTIVE" },
+        });
+        if (activeAdmins <= 1) {
+          throw new ApiError("The last active Platform Administrator cannot be suspended.", 400);
+        }
+      }
       const result = await transaction.user.update({
         where: { id: input.id },
         data: { status: input.status, role: input.role },
@@ -285,7 +317,7 @@ async function updatePlatform(request: Request) {
         },
       });
       return result;
-    });
+    }, { isolationLevel: "Serializable" });
     return NextResponse.json({ account });
   } catch (error) {
     return handleApiError(error);
@@ -300,7 +332,7 @@ const deleteSchema = z.discriminatedUnion("target", [
 async function deletePlatformResource(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["SUPER_ADMIN"]);
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
     const input = deleteSchema.parse(await readJson(request));
 
     if (input.target === "gym") {
@@ -341,12 +373,19 @@ async function deletePlatformResource(request: Request) {
     }
 
     const user = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["ADMIN", "USER"] } },
-      select: { id: true, name: true },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      select: { id: true, name: true, role: true, status: true },
     });
     if (!user) throw new ApiError("Account not found.", 404);
-
     await db.$transaction(async (tx) => {
+      if (user.role === "PLATFORM_ADMIN" && user.status === "ACTIVE") {
+        const activeAdmins = await tx.user.count({
+          where: { role: "PLATFORM_ADMIN", status: "ACTIVE" },
+        });
+        if (activeAdmins <= 1) {
+          throw new ApiError("The last active Platform Administrator cannot be deleted.", 400);
+        }
+      }
       // Training and diet plans where this user is the creator have Restrict on
       // createdById, which would block the user delete. Remove them first.
       await tx.trainingPlan.deleteMany({ where: { createdById: input.id } });
@@ -365,7 +404,7 @@ async function deletePlatformResource(request: Request) {
           entityId: input.id,
         },
       });
-    });
+    }, { isolationLevel: "Serializable" });
 
     return NextResponse.json({ deleted: true, id: input.id });
   } catch (error) {
