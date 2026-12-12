@@ -88,6 +88,9 @@ async function photoOwner(userId: string | null) {
     return { ...(await ensureMemberProfile(principal.id)), principal };
   }
   requireRoles(principal, ["ADMIN"]);
+  if (!userId || userId === principal.id) {
+    return { ...(await ensureMemberProfile(principal.id)), principal };
+  }
   if (!userId || !principal.gymId) throw new ApiError("Member access is required.", 403);
   const member = await db.user.findFirst({
     where: { id: userId, gymId: principal.gymId, role: "USER" },
@@ -104,7 +107,7 @@ async function getProfilePhoto(request: Request) {
     const contentType = contentTypeFor(profile.profilePhotoKey);
     if (!contentType || !profile.profilePhotoKey) throw new ApiError("Profile photo not found.", 404);
     const bytes = await readFile(path.join(/*turbopackIgnore: true*/ memberPhotoDirectory, profile.profilePhotoKey));
-    if (principal.role === "ADMIN") {
+    if (principal.role === "ADMIN" && userId !== principal.id) {
       await db.auditLog.create({
         data: {
           actorId: principal.id,
@@ -130,7 +133,7 @@ async function getProfilePhoto(request: Request) {
 async function uploadProfilePhoto(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["USER"]);
+    requireRoles(principal, ["USER", "ADMIN"]);
     const form = await readPhotoForm(request);
     const uploaded = form.get("photo");
     if (!uploaded || typeof uploaded === "string") {
@@ -181,7 +184,7 @@ async function uploadProfilePhoto(request: Request) {
 async function removeProfilePhoto() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["USER"]);
+    requireRoles(principal, ["USER", "ADMIN"]);
     const { profile } = await ensureMemberProfile(principal.id);
     const previousKey = profile.profilePhotoKey;
     await db.memberProfile.update({

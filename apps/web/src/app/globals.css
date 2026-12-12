@@ -240,7 +240,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-section-card > .muted { max-width: 850px; margin: -5px 0 17px; }
 .profile-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .profile-field-wide { grid-column: 1 / -1; }
-.profile-fields-grid .field > span b { margin-left: 4px; color: #a36f53; font-size: 9px; font-weight: 700; }
+.profile-fields-grid .field > span b, .profile-photo-field .field-label b { margin-left: 4px; color: #a36f53; font-size: 9px; font-weight: 700; }
+.gym-admin-onboarding-dialog .profile-fields-grid .field > span b, .gym-admin-onboarding-dialog .profile-photo-field .field-label b { color: #c62828; }
 .profile-photo-field { display: grid; align-content: start; gap: 9px; }
 .field-label { color: #3e4b43; font-size: 12px; font-weight: 600; }
 .profile-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

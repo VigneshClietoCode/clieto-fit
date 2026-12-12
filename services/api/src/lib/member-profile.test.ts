@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  gymAdminProfileOnboardingSchema,
   isMemberProfileComplete,
   memberProfileUpdateSchema,
 } from "./member-profile";
@@ -37,4 +38,50 @@ test("profile updates reject future birth dates, invalid goals, and non-positive
   assert.equal(memberProfileUpdateSchema.safeParse({ dateOfBirth: futureDate }).success, false);
   assert.equal(memberProfileUpdateSchema.safeParse({ fitnessGoals: ["INVALID_GOAL"] }).success, false);
   assert.equal(memberProfileUpdateSchema.safeParse({ heightCm: 0 }).success, false);
+});
+
+test("gym administrator onboarding requires every personal and address field", () => {
+  const profile = {
+    firstName: "Vijay",
+    lastName: "Member",
+    dateOfBirth: "2000-01-31",
+    gender: "MALE",
+    mobileNumber: "+1 555 123 4567",
+    bloodGroup: "B+",
+    occupation: "Software Engineer",
+    preferredLanguage: "English",
+    addressLine1: "9/105, Example Street",
+    addressLine2: "Apartment 2",
+    city: "Nagercoil",
+    state: "Tamil Nadu",
+    pinCode: "629301",
+    country: "India",
+  };
+
+  assert.equal(gymAdminProfileOnboardingSchema.safeParse(profile).success, true);
+  const optionalFields = new Set(["lastName", "occupation", "preferredLanguage", "addressLine2"]);
+  for (const field of Object.keys(profile)) {
+    const incompleteProfile = Object.fromEntries(
+      Object.entries(profile).filter(([key]) => key !== field),
+    );
+    assert.equal(
+      gymAdminProfileOnboardingSchema.safeParse(incompleteProfile).success,
+      optionalFields.has(field),
+      optionalFields.has(field) ? `${field} should be optional` : `${field} must be required`,
+    );
+  }
+  assert.equal(
+    gymAdminProfileOnboardingSchema.safeParse({
+      ...profile,
+      lastName: "",
+      occupation: " ",
+      preferredLanguage: "",
+      addressLine2: "",
+    }).success,
+    true,
+  );
+  assert.equal(
+    gymAdminProfileOnboardingSchema.safeParse({ ...profile, mobileNumber: "" }).success,
+    false,
+  );
 });
