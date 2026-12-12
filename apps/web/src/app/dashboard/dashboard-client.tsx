@@ -7,6 +7,7 @@ import type { Principal, Role } from "@clieto-fit/shared/auth-types";
 import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
+  type GymAdminProfileResponse,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
   PROFILE_SCREENING_STATUSES,
   type FitnessGoal,
@@ -34,6 +35,7 @@ type Module =
   | "activity"
   | "tickets"
   | "profile"
+  | "admin-profile"
   | "platform-subscriptions"
   | "membership-plans"
   | "client-subscriptions"
@@ -152,6 +154,7 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "payments", label: "Payments", icon: "▤" },
     { id: "offers", label: "Offers", icon: "✳" },
     { id: "equipment", label: "Equipment", icon: "◈" },
+    { id: "admin-profile", label: "My profile", icon: "○" },
     { id: "gym-settings", label: "Gym settings", icon: "⚙" },
     { id: "tickets", label: "Support tickets", icon: "▣" },
   ],
@@ -187,6 +190,7 @@ const titles: Record<Module, string> = {
   activity: "Audit activity",
   tickets: "Incident tickets",
   profile: "My account",
+  "admin-profile": "My profile",
   "platform-subscriptions": "Subscription plans & gym billing",
   "membership-plans": "Gym membership plans",
   "client-subscriptions": "Client subscriptions",
@@ -815,6 +819,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
   const [initialMemberProfile, setInitialMemberProfile] = useState<MemberProfileResponse | null>(null);
+  const [initialAdminProfile, setInitialAdminProfile] = useState<GymAdminProfileResponse | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -830,9 +835,13 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
         const memberProfile = data.user.role === "USER"
           ? await apiRequest<MemberProfileResponse>("/api/member-profile")
           : null;
+        const adminProfile = data.user.role === "ADMIN"
+          ? await apiRequest<GymAdminProfileResponse>("/api/admin-profile")
+          : null;
         if (!active) return;
         setInitialPortal(data);
         setInitialMemberProfile(memberProfile);
+        setInitialAdminProfile(adminProfile);
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
@@ -867,6 +876,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
       principal={initialPortal.user}
       initialPortal={initialPortal}
       initialMemberProfile={initialMemberProfile}
+      initialAdminProfile={initialAdminProfile}
     />
   );
 }
@@ -875,10 +885,12 @@ function DashboardWorkspace({
   principal,
   initialPortal,
   initialMemberProfile,
+  initialAdminProfile,
 }: {
   principal: Principal;
   initialPortal: PortalData;
   initialMemberProfile: MemberProfileResponse | null;
+  initialAdminProfile: GymAdminProfileResponse | null;
 }) {
   const router = useRouter();
   const [active, setActive] = useState<Module>(
@@ -888,6 +900,10 @@ function DashboardWorkspace({
   const [onboardingComplete, setOnboardingComplete] = useState(
     principal.role !== "USER" || initialMemberProfile?.onboardingComplete === true,
   );
+  const [adminOnboardingComplete, setAdminOnboardingComplete] = useState(
+    principal.role !== "ADMIN" || initialAdminProfile?.onboardingComplete === true,
+  );
+  const [adminProfile, setAdminProfile] = useState(initialAdminProfile);
   const [portal, setPortal] = useState<PortalData | null>(initialPortal);
   const [records, setRecords] = useState<Row[]>([]);
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
@@ -1038,6 +1054,7 @@ function DashboardWorkspace({
     : navigation[principal.role];
 
   function navigate(module: Module) {
+    if (principal.role === "ADMIN" && !adminOnboardingComplete) return;
     if (principal.role === "USER" && !onboardingComplete && module !== "profile") return;
     if (module === "tickets") markTicketNotificationsSeen();
     setActive(module);
@@ -1366,6 +1383,9 @@ function DashboardWorkspace({
               onUpdated={loadPortal}
             />
           )}
+          {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
+            <GymAdminProfilePage profile={adminProfile} onSaved={setAdminProfile} />
+          )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
         {memberProfileView && (
@@ -1374,8 +1394,363 @@ function DashboardWorkspace({
             onClose={() => setMemberProfileView(null)}
           />
         )}
+        {principal.role === "ADMIN" && !adminOnboardingComplete && initialAdminProfile && (
+          <GymAdminOnboardingDialog
+            initialProfile={initialAdminProfile}
+            onComplete={(savedProfile) => {
+              setAdminProfile(savedProfile);
+              setAdminOnboardingComplete(true);
+              setNotice("Your administrator profile is complete.");
+            }}
+          />
+        )}
       </main>
     </div>
+  );
+}
+
+function GymAdminProfilePage({
+  profile: initialProfile,
+  onSaved,
+}: {
+  profile: GymAdminProfileResponse;
+  onSaved: (profile: GymAdminProfileResponse) => void;
+}) {
+  const [profile, setProfile] = useState(initialProfile);
+  const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
+  const [busy, setBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+
+  function updateField<K extends keyof MemberProfile>(key: K, value: MemberProfile[K]) {
+    setProfile((current) => ({
+      ...current,
+      profile: { ...current.profile, [key]: value },
+    }));
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const saved = await apiRequest<GymAdminProfileResponse>("/api/admin-profile", "PATCH", {
+        firstName: profile.profile.firstName,
+        lastName: profile.profile.lastName,
+        dateOfBirth: profile.profile.dateOfBirth,
+        gender: profile.profile.gender,
+        mobileNumber,
+        bloodGroup: profile.profile.bloodGroup,
+        occupation: profile.profile.occupation,
+        preferredLanguage: profile.profile.preferredLanguage,
+        addressLine1: profile.profile.addressLine1,
+        addressLine2: profile.profile.addressLine2,
+        city: profile.profile.city,
+        state: profile.profile.state,
+        pinCode: profile.profile.pinCode,
+        country: profile.profile.country,
+      });
+      setProfile(saved);
+      setMobileNumber(saved.mobileNumber ?? "");
+      onSaved(saved);
+      setMessage("Profile changes saved.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to save your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadPhoto(event: FormEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "PUT",
+        credentials: "include",
+        body: form,
+      });
+      const result = await readApiJson<{ error?: string; profilePhotoUrl?: string; warning?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
+      const updated = {
+        ...profile,
+        profile: {
+          ...profile.profile,
+          profilePhotoUrl: result.profilePhotoUrl ?? profile.profile.profilePhotoUrl,
+        },
+      };
+      setProfile(updated);
+      onSaved(updated);
+      setMessage(result.warning ?? "Profile photo updated.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to upload your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+      input.value = "";
+    }
+  }
+
+  async function removePhoto() {
+    setPhotoBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ warning?: string }>("/api/member-profile/photo", "DELETE");
+      const updated = {
+        ...profile,
+        profile: { ...profile.profile, profilePhotoUrl: null },
+      };
+      setProfile(updated);
+      onSaved(updated);
+      setMessage(result.warning ?? "Profile photo removed.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to remove your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordBusy(true);
+    setPasswordError("");
+    setPasswordMessage("");
+    try {
+      await apiRequest("/api/account", "PATCH", { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordMessage("Password updated.");
+    } catch (requestError) {
+      setPasswordError(requestError instanceof Error ? requestError.message : "Unable to update your password.");
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
+
+  return (
+    <div className="member-profile-layout">
+      <form className="member-profile-form" onSubmit={(event) => void saveProfile(event)}>
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
+        {message && <div className="alert alert-success" role="status">{message}</div>}
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">PERSONAL INFORMATION</span>
+          <h2>Your profile</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Member ID</span><input value={profile.profile.memberId} readOnly /></label>
+            <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
+            <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
+            <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={new Date().toISOString().slice(0, 10)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.profile.gender ?? ""} onChange={(event) => updateField("gender", event.target.value || null)}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
+            <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.profile.bloodGroup ?? ""} onChange={(event) => updateField("bloodGroup", event.target.value || null)} /></label>
+            <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.profile.occupation ?? ""} onChange={(event) => updateField("occupation", event.target.value || null)} /></label>
+            <label className="field"><span>Preferred language (optional)</span><input maxLength={80} value={profile.profile.preferredLanguage ?? ""} onChange={(event) => updateField("preferredLanguage", event.target.value || null)} /></label>
+            <div className="profile-photo-field">
+              <span className="field-label">Profile photo (optional)</span>
+              <div className="profile-photo-controls">
+                {profile.profile.profilePhotoUrl
+                  ? <Image src={apiUrl(profile.profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : <div className="profile-photo-placeholder">Photo</div>}
+                <label className="button button-outline upload-label">
+                  {photoBusy ? "Uploading..." : profile.profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
+                </label>
+                {profile.profile.profilePhotoUrl && <button className="button button-quiet" type="button" onClick={() => void removePhoto()} disabled={busy || photoBusy}>Remove</button>}
+              </div>
+              <small className="field-hint">PNG, JPEG, or WebP up to 2 MB.</small>
+            </div>
+          </div>
+        </section>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">ADDRESS INFORMATION</span>
+          <h2>Where to find you</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Address line 1 <b aria-label="Required">*</b></span><input required maxLength={200} value={profile.profile.addressLine1 ?? ""} onChange={(event) => updateField("addressLine1", event.target.value || null)} /></label>
+            <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={profile.profile.addressLine2 ?? ""} onChange={(event) => updateField("addressLine2", event.target.value || null)} /></label>
+            <label className="field"><span>City <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.city ?? ""} onChange={(event) => updateField("city", event.target.value || null)} /></label>
+            <label className="field"><span>State <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.state ?? ""} onChange={(event) => updateField("state", event.target.value || null)} /></label>
+            <label className="field"><span>PIN code <b aria-label="Required">*</b></span><input required maxLength={20} value={profile.profile.pinCode ?? ""} onChange={(event) => updateField("pinCode", event.target.value || null)} /></label>
+            <label className="field"><span>Country <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.country ?? ""} onChange={(event) => updateField("country", event.target.value || null)} /></label>
+          </div>
+        </section>
+        <button className="button button-primary profile-save-button" disabled={busy || photoBusy}>
+          {busy ? "Saving profile..." : "Save changes"}
+        </button>
+      </form>
+      <section className="section-card settings-card profile-section-card password-section">
+        <span className="card-kicker">CHANGE PASSWORD</span>
+        <form className="form-stack settings-form" onSubmit={(event) => void changePassword(event)}>
+          <label className="field">
+            <span>Current password</span>
+            <input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span>New password</span>
+            <input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+          </label>
+          <button className="button button-outline" disabled={passwordBusy}>
+            {passwordBusy ? "Updating..." : "Update password"}
+          </button>
+        </form>
+        {passwordError && <p className="inline-feedback alert-error" role="alert">{passwordError}</p>}
+        {passwordMessage && <p className="inline-feedback" role="status">{passwordMessage}</p>}
+      </section>
+    </div>
+  );
+}
+
+function GymAdminOnboardingDialog({
+  initialProfile,
+  onComplete,
+}: {
+  initialProfile: GymAdminProfileResponse;
+  onComplete: (profile: GymAdminProfileResponse) => void;
+}) {
+  const [profile, setProfile] = useState(initialProfile.profile);
+  const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
+  const [busy, setBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  async function uploadPhoto(event: FormEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    setFormError("");
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "PUT",
+        credentials: "include",
+        body: form,
+      });
+      const result = await readApiJson<{ error?: string; profilePhotoUrl?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
+      setProfile((current) => ({
+        ...current,
+        profilePhotoUrl: result.profilePhotoUrl ?? current.profilePhotoUrl,
+      }));
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Unable to upload your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+      input.value = "";
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    try {
+      const savedProfile = await apiRequest<GymAdminProfileResponse>("/api/admin-profile", "PATCH", {
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        dateOfBirth: profile.dateOfBirth,
+        gender: profile.gender,
+        mobileNumber,
+        bloodGroup: profile.bloodGroup,
+        occupation: profile.occupation,
+        preferredLanguage: profile.preferredLanguage,
+        addressLine1: profile.addressLine1,
+        addressLine2: profile.addressLine2,
+        city: profile.city,
+        state: profile.state,
+        pinCode: profile.pinCode,
+        country: profile.country,
+      });
+      onComplete(savedProfile);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Unable to save your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="platform-modal-card member-profile-wizard-dialog gym-admin-onboarding-dialog"
+      aria-labelledby="gym-admin-onboarding-title"
+      onCancel={(event) => event.preventDefault()}
+    >
+      <header className="platform-modal-heading">
+        <div>
+          <span className="card-kicker">GYM ADMINISTRATOR · ACCOUNT SETUP</span>
+          <h2 id="gym-admin-onboarding-title">Complete your profile</h2>
+          <p className="muted">Fields marked with * are required before you can access your dashboard.</p>
+        </div>
+      </header>
+      {formError && <div className="alert alert-error" role="alert">{formError}</div>}
+      <form className="member-profile-form" onSubmit={(event) => void submit(event)}>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">PERSONAL INFORMATION</span>
+          <h2>Your profile</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Member ID <b aria-label="Required">*</b></span><input value={profile.memberId} readOnly /></label>
+            <label className="field"><span>Email address <b aria-label="Required">*</b></span><input type="email" value={initialProfile.email} readOnly /></label>
+            <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
+            <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.lastName ?? ""} onChange={(event) => setProfile({ ...profile, lastName: event.target.value || null })} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={new Date().toISOString().slice(0, 10)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value || null })}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
+            <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.bloodGroup ?? ""} onChange={(event) => setProfile({ ...profile, bloodGroup: event.target.value || null })} /></label>
+            <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.occupation ?? ""} onChange={(event) => setProfile({ ...profile, occupation: event.target.value || null })} /></label>
+            <label className="field"><span>Preferred language (optional)</span><input maxLength={80} value={profile.preferredLanguage ?? ""} onChange={(event) => setProfile({ ...profile, preferredLanguage: event.target.value || null })} /></label>
+            <div className="profile-photo-field">
+              <span className="field-label">Profile photo (optional)</span>
+              <div className="profile-photo-controls">
+                {profile.profilePhotoUrl
+                  ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : <div className="profile-photo-placeholder">Photo</div>}
+                <label className="button button-outline upload-label">
+                  {photoBusy ? "Uploading..." : profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
+                </label>
+              </div>
+              <small className="field-hint">PNG, JPEG, or WebP up to 2 MB.</small>
+            </div>
+          </div>
+        </section>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">ADDRESS INFORMATION</span>
+          <h2>Where to find you</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Address line 1 <b aria-label="Required">*</b></span><input required maxLength={200} value={profile.addressLine1 ?? ""} onChange={(event) => setProfile({ ...profile, addressLine1: event.target.value || null })} /></label>
+            <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={profile.addressLine2 ?? ""} onChange={(event) => setProfile({ ...profile, addressLine2: event.target.value || null })} /></label>
+            <label className="field"><span>City <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.city ?? ""} onChange={(event) => setProfile({ ...profile, city: event.target.value || null })} /></label>
+            <label className="field"><span>State <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.state ?? ""} onChange={(event) => setProfile({ ...profile, state: event.target.value || null })} /></label>
+            <label className="field"><span>PIN code <b aria-label="Required">*</b></span><input required maxLength={20} value={profile.pinCode ?? ""} onChange={(event) => setProfile({ ...profile, pinCode: event.target.value || null })} /></label>
+            <label className="field"><span>Country <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.country ?? ""} onChange={(event) => setProfile({ ...profile, country: event.target.value || null })} /></label>
+          </div>
+        </section>
+        <button className="button button-primary profile-save-button" disabled={busy || photoBusy}>
+          {busy ? "Saving profile..." : "Save and continue to dashboard"}
+        </button>
+      </form>
+    </dialog>
   );
 }
 
@@ -2798,6 +3173,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
+  if (module === "admin-profile") return "View the personal and address details saved to your administrator profile.";
   return "Everything you need, with access scoped to the right people.";
 }
 

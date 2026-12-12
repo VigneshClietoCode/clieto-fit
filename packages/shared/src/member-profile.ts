@@ -94,6 +94,13 @@ export type MemberProfileResponse = {
   onboardingComplete: boolean;
 };
 
+export type GymAdminProfileResponse = {
+  profile: MemberProfile;
+  email: string;
+  mobileNumber: string | null;
+  onboardingComplete: boolean;
+};
+
 export type MemberProfileOnboardingFields = Partial<
   Omit<MemberProfile, "memberId" | "profilePhotoUrl" | "bmi">
 > & {

@@ -19,16 +19,22 @@ const optionalText = (max: number) =>
     value === undefined ? undefined : value || null,
   );
 
+function isValidDateOfBirth(value: string): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value &&
+    value <= new Date().toISOString().slice(0, 10);
+}
+
 const dateOfBirthSchema = z.string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(date.getTime()) &&
-      date.toISOString().slice(0, 10) === value &&
-      value <= new Date().toISOString().slice(0, 10);
-  }, "Date of birth cannot be in the future.")
+  .refine(isValidDateOfBirth, "Date of birth cannot be in the future.")
   .nullable()
   .optional();
+
+const requiredDateOfBirthSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
+  .refine(isValidDateOfBirth, "Date of birth cannot be in the future.");
 
 const optionalMeasurement = (max: number) =>
   z.number().finite().positive().max(max).nullable().optional();
@@ -80,6 +86,25 @@ export const memberProfileUpdateSchema = z.object({
   message: "Update at least one profile field.",
 });
 
+const requiredProfileText = (max: number) => z.string().trim().min(1).max(max);
+
+export const gymAdminProfileOnboardingSchema = z.object({
+  firstName: requiredProfileText(100),
+  lastName: optionalText(100),
+  dateOfBirth: requiredDateOfBirthSchema,
+  gender: z.enum(["FEMALE", "MALE", "NON_BINARY", "OTHER", "PREFER_NOT_TO_SAY"]),
+  mobileNumber: contactPhoneSchema,
+  bloodGroup: requiredProfileText(8),
+  occupation: optionalText(100),
+  preferredLanguage: optionalText(80),
+  addressLine1: requiredProfileText(200),
+  addressLine2: optionalText(200),
+  city: requiredProfileText(100),
+  state: requiredProfileText(100),
+  pinCode: requiredProfileText(20),
+  country: requiredProfileText(100),
+});
+
 const fitnessGoalSet: ReadonlySet<string> = new Set(FITNESS_GOALS);
 const doctorClearanceStatusSet: ReadonlySet<string> = new Set(DOCTOR_CLEARANCE_STATUSES);
 const screeningStatusSet: ReadonlySet<string> = new Set(PROFILE_SCREENING_STATUSES);
@@ -101,8 +126,8 @@ export async function ensureMemberProfile(userId: string) {
     where: { id: userId },
     select: { id: true, email: true, name: true, phone: true, role: true, gymId: true },
   });
-  if (!user || user.role !== "USER") {
-    throw new ApiError("Member account not found.", 404);
+  if (!user || !["USER", "ADMIN"].includes(user.role)) {
+    throw new ApiError("Profile account not found.", 404);
   }
 
   const [firstName, ...lastNameParts] = user.name.trim().split(/\s+/);
