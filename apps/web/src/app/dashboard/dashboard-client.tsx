@@ -18,12 +18,14 @@ import {
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
+import SmartMuscleExplorer from "./smart-muscle-explorer";
 
 type Module =
   | "overview"
   | "members"
   | "training"
   | "diets"
+  | "smart-explorer"
   | "attendance"
   | "fees"
   | "payments"
@@ -163,6 +165,7 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "available-memberships", label: "Available memberships", icon: "▦" },
     { id: "my-subscription", label: "My subscription", icon: "▤" },
     { id: "training", label: "My training", icon: "↗" },
+    { id: "smart-explorer", label: "Smart Muscle Explorer", icon: "◎" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "attendance", label: "My attendance", icon: "◷" },
     { id: "fees", label: "Membership fee", icon: "＄" },
@@ -178,6 +181,7 @@ const titles: Record<Module, string> = {
   overview: "Your overview",
   members: "Member management",
   training: "Training plans",
+  "smart-explorer": "Smart Muscle Explorer",
   diets: "Diet guidance",
   attendance: "Attendance",
   fees: "Fee structures",
@@ -1348,6 +1352,15 @@ function DashboardWorkspace({
           {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
           )}
+          {principal.role === "USER" && active === "smart-explorer" && (
+            <SmartMuscleExplorer
+              memberContext={memberProfile ? {
+                fitnessGoals: memberProfile.profile.fitnessGoals,
+                fitnessExperienceLevel: memberProfile.profile.fitnessExperienceLevel,
+                physicalLimitations: memberProfile.profile.physicalLimitations,
+              } : null}
+            />
+          )}
           {active === "tickets" && (
             <TicketPanel
               role={principal.role}
@@ -1841,6 +1854,7 @@ function Overview({
         <QuickCard icon="✳" title="Offers" text="See what’s new at your gym." onClick={() => onNavigate("offers")} />
         <QuickCard icon="◈" title="Equipment" text="Explore the tools you can use." onClick={() => onNavigate("equipment")} />
         <QuickCard icon="◷" title="Attendance" text="Keep your streak going." onClick={() => onNavigate("attendance")} />
+        <QuickCard icon="◎" title="Smart Muscle Explorer" text="Explore muscle groups and exercise ideas." onClick={() => onNavigate("smart-explorer")} />
       </div>
     </>
   );
@@ -3173,6 +3187,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
+  if (module === "smart-explorer") return "Explore muscle groups, exercise ideas, and your trainer-assigned workouts.";
   if (module === "admin-profile") return "View the personal and address details saved to your administrator profile.";
   return "Everything you need, with access scoped to the right people.";
 }
