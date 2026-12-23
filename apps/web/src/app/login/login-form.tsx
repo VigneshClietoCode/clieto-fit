@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
+import { ThemeToggle } from "../theme-provider";
 
 // Minimal type for the Google GSI credential response
 interface GoogleCredentialResponse {
@@ -56,6 +57,7 @@ export default function LoginForm() {
   const [installMessage, setInstallMessage] = useState("");
   const [appInstalled, setAppInstalled] = useState(false);
   const googleButtonRef = useRef<HTMLDivElement>(null);
+  const backgroundVideoRef = useRef<HTMLVideoElement>(null);
 
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
 
@@ -88,6 +90,27 @@ export default function LoginForm() {
       window.removeEventListener("beforeinstallprompt", captureInstallPrompt);
       window.removeEventListener("appinstalled", markInstalled);
     };
+  }, []);
+
+  useEffect(() => {
+    const video = backgroundVideoRef.current;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    function syncVideoPlayback() {
+      if (!video) return;
+      if (reducedMotion.matches) {
+        video.pause();
+        return;
+      }
+
+      void video.play().catch((playbackError: unknown) => {
+        console.warn("Clieto Fit login background video could not start.", playbackError);
+      });
+    }
+
+    syncVideoPlayback();
+    reducedMotion.addEventListener("change", syncVideoPlayback);
+    return () => reducedMotion.removeEventListener("change", syncVideoPlayback);
   }, []);
 
   // Called by GSI after the user picks a Google account
@@ -203,23 +226,24 @@ export default function LoginForm() {
 
   return (
     <main className="login-shell">
-      <section className="login-aside" aria-label="Clieto Fit">
-        <Link className="brand brand-light" href="/">
-          <span className="brand-mark">C</span>
-          <span>clieto<span className="brand-accent">fit</span></span>
-        </Link>
-        <div className="aside-copy">
-          <span className="eyebrow eyebrow-light">STRONGER, TOGETHER</span>
-          <h1>Your gym.<br />Your momentum.</h1>
-          <p>One calm, connected place to train, coach, and grow your community.</p>
-        </div>
-        <div className="aside-footer"><span className="pulse-dot" /> Built for the everyday work.</div>
-        <div className="aside-orbit orbit-one" />
-        <div className="aside-orbit orbit-two" />
-      </section>
-
+      {/* Mixkit clip 100538: https://mixkit.co/free-stock-video/man-exercising-on-chest-press-machine-in-gym-100538/ */}
+      <video
+        ref={backgroundVideoRef}
+        className="login-background-video"
+        muted
+        loop
+        playsInline
+        preload="metadata"
+        poster="/videos/login-gym-poster.jpg"
+        aria-hidden="true"
+        tabIndex={-1}
+      >
+        <source src="/videos/login-gym-background.mp4" type="video/mp4" />
+      </video>
+      <div className="login-video-overlay" aria-hidden="true" />
       <section className="login-main">
-        <div className="login-mobile-brand">
+        <ThemeToggle />
+        <div className="login-brand">
           <Link className="brand" href="/">
             <span className="brand-mark">C</span>
             <span>clieto<span className="brand-accent">fit</span></span>

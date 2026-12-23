@@ -115,14 +115,14 @@ const muscleColor: Record<MuscleId, string> = {
   chest: "#e8a48c",
   "front-deltoids": "#d99983",
   biceps: "#e4bd83",
-  forearms: "#b9c9a0",
+  forearms: "#e5aa89",
   abdominals: "#e4b7a3",
   obliques: "#c4b491",
   quadriceps: "#c4a4b2",
-  calves: "#a9c2b4",
+  calves: "#d99472",
   trapezius: "#d7a47f",
   "rear-deltoids": "#d99983",
-  "latissimus-dorsi": "#a9bca1",
+  "latissimus-dorsi": "#c9825f",
   triceps: "#dbb28a",
   "lower-back": "#d4a998",
   glutes: "#c4a4b2",
@@ -175,7 +175,7 @@ function AnatomyFigure({
               key={`${group.id}-${index}`}
               className={`muscle-region${isSelected ? " muscle-selected" : ""}${isHovered ? " muscle-hovered" : ""}`}
               d={path}
-              fill={isSelected ? "#3d8b63" : isHovered ? "#efb05f" : muscleColor[group.id]}
+              fill={isSelected ? "#f97316" : isHovered ? "#efb05f" : muscleColor[group.id]}
               role="button"
               tabIndex={0}
               aria-label={`Select ${group.name}`}

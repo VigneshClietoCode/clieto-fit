@@ -19,6 +19,7 @@ import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
 import SmartMuscleExplorer from "./smart-muscle-explorer";
+import { ThemeToggle } from "../theme-provider";
 
 type Module =
   | "overview"
@@ -1235,6 +1236,7 @@ function DashboardWorkspace({
           <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
             <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())}</span>
+            <ThemeToggle />
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
             <button className="button button-quiet button-signout" onClick={() => void signOut()}>Sign out</button>
           </div>
