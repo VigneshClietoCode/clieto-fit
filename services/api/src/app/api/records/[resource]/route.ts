@@ -13,6 +13,7 @@ import {
   EmailConfigurationError,
   EmailDeliveryError,
   sendMemberWelcomeEmail,
+  sendTrainerWelcomeEmail,
 } from "@/lib/email";
 import { localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
@@ -21,6 +22,7 @@ import { NextResponse } from "next/server";
 type RouteContext = { params: Promise<{ resource: string }> };
 type Resource =
   | "members"
+  | "trainers"
   | "training"
   | "diets"
   | "attendance"
@@ -31,6 +33,7 @@ type Resource =
 
 const resourceNames = new Set<Resource>([
   "members",
+  "trainers",
   "training",
   "diets",
   "attendance",
@@ -64,6 +67,11 @@ async function assertMemberInGym(memberId: string, gymId: string) {
 async function listResource(resource: Resource, principal: Awaited<ReturnType<typeof requirePrincipal>>) {
   const gymId = requireGymId(principal);
   const isAdmin = principal.role === "ADMIN";
+  const isTrainer = principal.role === "TRAINER";
+
+  if (isTrainer && !["members", "training"].includes(resource)) {
+    throw new ApiError("You cannot access this resource.", 403);
+  }
 
   if (resource === "members" && isAdmin) {
     return db.user.findMany({
@@ -80,12 +88,34 @@ async function listResource(resource: Resource, principal: Awaited<ReturnType<ty
       orderBy: { name: "asc" },
     });
   }
+  if (resource === "members" && isTrainer) {
+    return db.user.findMany({
+      where: { gymId, role: "USER", status: "ACTIVE" },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    });
+  }
   if (resource === "members") throw new ApiError("You cannot access member accounts.", 403);
+  if (resource === "trainers" && isAdmin) {
+    return db.user.findMany({
+      where: { gymId, role: "TRAINER" },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        status: true,
+        createdAt: true,
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+  if (resource === "trainers") throw new ApiError("You cannot access trainer accounts.", 403);
 
   if (resource === "training") {
     return db.trainingPlan.findMany({
-      where: isAdmin ? { gymId } : { gymId, memberId: principal.id },
-      include: isAdmin ? { member: { select: { id: true, name: true } } } : undefined,
+      where: isAdmin || isTrainer ? { gymId } : { gymId, memberId: principal.id },
+      include: isAdmin || isTrainer ? { member: { select: { id: true, name: true } } } : undefined,
       orderBy: { updatedAt: "desc" },
     });
   }
@@ -151,6 +181,12 @@ const memberSchema = z.object({
   phone: contactPhoneSchema.nullable().optional(),
   feeId: z.string().cuid().nullable().optional(),
 });
+const trainerSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(128),
+  phone: contactPhoneSchema.nullable().optional(),
+});
 const assignedPlanSchema = z.object({
   title: z.string().trim().min(2).max(120),
   details: z.string().trim().min(1).max(10000),
@@ -184,7 +220,7 @@ const equipmentSchema = z.object({
 async function getRecords(_request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN", "USER"]);
+    requireRoles(principal, ["ADMIN", "TRAINER", "USER"]);
     const { resource: resourceName } = await context.params;
     return NextResponse.json({
       records: await listResource(parseResource(resourceName), principal),
@@ -197,7 +233,7 @@ async function getRecords(_request: Request, context: RouteContext) {
 async function createRecord(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN", "USER"]);
+    requireRoles(principal, ["ADMIN", "TRAINER", "USER"]);
     const resource = parseResource((await context.params).resource);
     const gymId = requireGymId(principal);
     const body = await readJson(request);
@@ -205,6 +241,7 @@ async function createRecord(request: Request, context: RouteContext) {
     let emailSent: boolean | undefined;
 
     if (resource === "attendance") {
+      requireRoles(principal, ["ADMIN", "USER"]);
       const input = attendanceSchema.parse(body);
       const memberId = principal.role === "USER" ? principal.id : input.memberId;
       if (!memberId) throw new ApiError("Select a member to record attendance.", 400);
@@ -217,8 +254,8 @@ async function createRecord(request: Request, context: RouteContext) {
         data: { gymId, userId: memberId, localDate },
       });
     } else {
-      requireRoles(principal, ["ADMIN"]);
       if (resource === "members") {
+        requireRoles(principal, ["ADMIN"]);
         const input = memberSchema.parse(body);
         if (input.feeId) {
           const fee = await db.feeStructure.findFirst({
@@ -269,6 +306,7 @@ async function createRecord(request: Request, context: RouteContext) {
           emailSent = false;
         }
       } else if (resource === "training" || resource === "diets") {
+        requireRoles(principal, resource === "training" ? ["ADMIN", "TRAINER"] : ["ADMIN"]);
         const input = assignedPlanSchema.parse(body);
         await assertMemberInGym(input.memberId, gymId);
         record =
@@ -282,10 +320,12 @@ async function createRecord(request: Request, context: RouteContext) {
                 include: { member: { select: { id: true, name: true } } },
               });
       } else if (resource === "fees") {
+        requireRoles(principal, ["ADMIN"]);
         record = await db.feeStructure.create({
           data: { ...feeSchema.parse(body), gymId },
         });
       } else if (resource === "payments") {
+        requireRoles(principal, ["ADMIN"]);
         const input = paymentSchema.parse(body);
         const member = await assertMemberInGym(input.memberId, gymId);
         const fee = member.feeId
@@ -308,6 +348,7 @@ async function createRecord(request: Request, context: RouteContext) {
           },
         });
       } else if (resource === "offers") {
+        requireRoles(principal, ["ADMIN"]);
         const input = offerSchema.parse(body);
         if (input.startsAt && input.endsAt && input.endsAt < input.startsAt) {
           throw new ApiError("Offer end date must be after its start date.", 400);
@@ -316,16 +357,60 @@ async function createRecord(request: Request, context: RouteContext) {
           data: { ...input, startsAt: input.startsAt ?? null, endsAt: input.endsAt ?? null, gymId },
         });
       } else if (resource === "equipment") {
+        requireRoles(principal, ["ADMIN"]);
         record = await db.equipment.create({
           data: { ...equipmentSchema.parse(body), gymId },
         });
+      } else if (resource === "trainers") {
+        requireRoles(principal, ["ADMIN"]);
+        const input = trainerSchema.parse(body);
+        try {
+          assertWelcomeEmailConfigured();
+        } catch (error) {
+          if (!(error instanceof EmailConfigurationError)) throw error;
+          throw new ApiError(
+            "Trainer email delivery is not configured. Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and APP_URL.",
+            503,
+          );
+        }
+        const trainer = await db.user.create({
+          data: {
+            name: input.name,
+            email: input.email,
+            username: input.email,
+            phone: input.phone ?? null,
+            passwordHash: await bcrypt.hash(input.password, 12),
+            role: "TRAINER",
+            gymId,
+          },
+          select: { id: true, name: true, email: true, phone: true, status: true },
+        });
+        record = trainer;
+        try {
+          await sendTrainerWelcomeEmail({
+            name: input.name,
+            email: input.email,
+            password: input.password,
+          });
+          emailSent = true;
+        } catch (error) {
+          if (!(error instanceof EmailDeliveryError || error instanceof EmailConfigurationError)) {
+            throw error;
+          }
+          console.error(JSON.stringify({
+            event: "trainer_welcome_email_failed",
+            userId: trainer.id,
+            status: error instanceof EmailDeliveryError ? error.status : undefined,
+          }));
+          emailSent = false;
+        }
       } else {
         throw new ApiError("This resource cannot be created.", 400);
       }
     }
 
     return NextResponse.json(
-      { record, ...(resource === "members" ? { emailSent } : {}) },
+      { record, ...(["members", "trainers"].includes(resource) ? { emailSent } : {}) },
       { status: 201 },
     );
   } catch (error) {

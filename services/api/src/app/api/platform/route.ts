@@ -13,6 +13,7 @@ import {
   EmailConfigurationError,
   EmailDeliveryError,
   sendGymAdminWelcomeEmail,
+  sendTrainerWelcomeEmail,
 } from "@/lib/email";
 import { contactPhoneSchema } from "@/lib/validation";
 import { NextResponse } from "next/server";
@@ -28,7 +29,7 @@ const createAccountSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(128),
   phone: contactPhoneSchema.nullable().optional(),
-  role: z.enum(["PLATFORM_ADMIN", "ADMIN", "USER"]),
+  role: z.enum(["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"]),
   gymId: z.string().cuid().optional(),
 }).superRefine((input, context) => {
   if (input.role === "PLATFORM_ADMIN" && input.gymId) {
@@ -71,7 +72,7 @@ async function getPlatform() {
         orderBy: { createdAt: "desc" },
       }),
       db.user.findMany({
-        where: { role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+        where: { role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
         select: {
           id: true,
           name: true,
@@ -147,13 +148,13 @@ async function createPlatformResource(request: Request) {
         });
         if (!gym) throw new ApiError("Active gym not found.", 404);
       }
-      if (input.role === "ADMIN") {
+      if (input.role === "ADMIN" || input.role === "TRAINER") {
         try {
           assertWelcomeEmailConfigured();
         } catch (error) {
           if (!(error instanceof EmailConfigurationError)) throw error;
           throw new ApiError(
-            "Gym Admin email delivery is not configured. Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and APP_URL.",
+            `${input.role === "ADMIN" ? "Gym Admin" : "Trainer"} email delivery is not configured. Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and APP_URL.`,
             503,
           );
         }
@@ -181,9 +182,9 @@ async function createPlatformResource(request: Request) {
         });
         return created;
       });
-      if (input.role === "ADMIN") {
+      if (input.role === "ADMIN" || input.role === "TRAINER") {
         try {
-          await sendGymAdminWelcomeEmail({
+          await (input.role === "ADMIN" ? sendGymAdminWelcomeEmail : sendTrainerWelcomeEmail)({
             name: input.name,
             email: input.email,
             password: input.password,
@@ -194,7 +195,7 @@ async function createPlatformResource(request: Request) {
             throw error;
           }
           console.error(JSON.stringify({
-            event: "gym_admin_welcome_email_failed",
+            event: input.role === "ADMIN" ? "gym_admin_welcome_email_failed" : "trainer_welcome_email_failed",
             userId: user.id,
             status: error instanceof EmailDeliveryError ? error.status : undefined,
           }));
@@ -243,7 +244,7 @@ const patchSchema = z.discriminatedUnion("target", [
     target: z.literal("account"),
     id: z.string().cuid(),
     status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
-    role: z.enum(["ADMIN", "USER"]).optional(),
+    role: z.enum(["ADMIN", "TRAINER", "USER"]).optional(),
   }).refine((value) => value.status || value.role),
 ]);
 
@@ -283,7 +284,7 @@ async function updatePlatform(request: Request) {
       throw new ApiError("You cannot change your own platform account here.", 400);
     }
     const existing = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
       select: { id: true, role: true, status: true },
     });
     if (!existing) throw new ApiError("Account not found.", 404);
@@ -373,7 +374,7 @@ async function deletePlatformResource(request: Request) {
     }
 
     const user = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
       select: { id: true, name: true, role: true, status: true },
     });
     if (!user) throw new ApiError("Account not found.", 404);

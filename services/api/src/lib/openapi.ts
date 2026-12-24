@@ -30,6 +30,7 @@ export const openApiDocument = {
     { name: "Portal", description: "Role-specific dashboard data" },
     { name: "Platform", description: "Super-admin operations" },
     { name: "Records", description: "Gym members and operational records" },
+    { name: "Trainer Attendance", description: "Trainer check-in, checkout, and work-hour summaries" },
     { name: "Tickets", description: "Support incident reporting and resolution" },
   ],
   paths: {
@@ -387,12 +388,84 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/trainer/attendance": {
+      get: {
+        tags: ["Trainer Attendance"],
+        summary: "Read trainer attendance and monthly summaries",
+        description: "Returns only the signed-in Trainer's attendance for their gym and the selected month window.",
+        security: sessionSecurity,
+        parameters: [{
+          name: "month",
+          in: "query",
+          required: false,
+          schema: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$" },
+        }],
+        responses: {
+          "200": jsonResponse("Trainer attendance history and monthly summaries.", {
+            type: "object",
+            properties: {
+              month: { type: "string" },
+              today: { type: "string", format: "date" },
+              todayAttendance: { type: "object", nullable: true, additionalProperties: true },
+              openAttendance: { type: "object", nullable: true, additionalProperties: true },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+              monthlySummaries: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Trainer Attendance"],
+        summary: "Check in for the gym-local day",
+        description: "Starts one attendance session for the authenticated Trainer in their gym.",
+        security: sessionSecurity,
+        responses: {
+          "201": jsonResponse("Trainer checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/trainer/attendance/{attendanceId}": {
+      patch: {
+        tags: ["Trainer Attendance"],
+        summary: "Check out of an attendance session",
+        description: "Checks out only the authenticated Trainer's attendance session.",
+        security: sessionSecurity,
+        parameters: [{
+          name: "attendanceId",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+        }],
+        responses: {
+          "200": jsonResponse("Trainer checked out.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/records/{resource}": {
       get: {
         tags: ["Records"],
         summary: "List records for a resource",
         description:
-          "Resources: members, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role.",
+          "Resources: members, trainers, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role.",
         security: sessionSecurity,
         parameters: [{ $ref: "#/components/parameters/Resource" }],
         responses: {
@@ -407,7 +480,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Create a resource record",
         description:
-          "Attendance may be recorded by a member or administrator. Creating other resource types requires a gym administrator.",
+          "Attendance may be recorded by a member or administrator; trainers create training plans for their own gym. Other resource creation requires a Gym Admin.",
         security: sessionSecurity,
         parameters: [{ $ref: "#/components/parameters/Resource" }],
         requestBody: jsonRequest(schemaRef("RecordCreateRequest")),
@@ -548,7 +621,7 @@ export const openApiDocument = {
         properties: {
           email: { type: "string", format: "email", maxLength: 254 },
           password: { type: "string", minLength: 1, maxLength: 128 },
-          portal: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          portal: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
           client: {
             type: "string",
             enum: ["web", "mobile"],
@@ -563,7 +636,7 @@ export const openApiDocument = {
           id: { type: "string" },
           name: { type: "string" },
           email: { type: "string", format: "email" },
-          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
         },
       },
       LoginResponse: {
@@ -596,7 +669,7 @@ export const openApiDocument = {
           email: { type: "string", format: "email" },
           name: { type: "string" },
           phone: { type: "string", nullable: true },
-          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
           gymId: { type: "string", nullable: true },
           gymName: { type: "string", nullable: true },
           gymTimezone: { type: "string", nullable: true },
@@ -684,7 +757,7 @@ export const openApiDocument = {
               email: { type: "string", format: "email", maxLength: 254 },
               password: { type: "string", minLength: 12, maxLength: 128 },
               phone: { type: "string", nullable: true, description: "Optional contact number." },
-              role: { type: "string", enum: ["ADMIN", "USER"] },
+              role: { type: "string", enum: ["ADMIN", "TRAINER", "USER"] },
               gymId: { type: "string", description: "Gym CUID." },
             },
           },
@@ -727,7 +800,7 @@ export const openApiDocument = {
               target: { type: "string", enum: ["account"] },
               id: { type: "string", description: "Account CUID." },
               status: { type: "string", enum: ["ACTIVE", "SUSPENDED"] },
-              role: { type: "string", enum: ["ADMIN", "USER"] },
+              role: { type: "string", enum: ["ADMIN", "TRAINER", "USER"] },
             },
             anyOf: [{ required: ["status"] }, { required: ["role"] }],
           },
@@ -736,7 +809,7 @@ export const openApiDocument = {
       PlatformCreateResponse: {
         type: "object",
         description:
-          "Contains the created gym or account. Gym Admin account creation includes emailSent to report welcome-email delivery.",
+          "Contains the created gym or account. Gym Admin and Trainer account creation include emailSent to report welcome-email delivery.",
         properties: {
           gym: { type: "object", additionalProperties: true },
           account: { type: "object", additionalProperties: true },

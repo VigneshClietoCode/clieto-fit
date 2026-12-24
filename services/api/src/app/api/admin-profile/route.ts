@@ -10,7 +10,7 @@ import { NextResponse } from "next/server";
 async function getAdminProfile() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN"]);
+    requireRoles(principal, ["ADMIN", "TRAINER"]);
     const { profile, user } = await ensureMemberProfile(principal.id);
     const response = memberProfileResponse(profile, user);
     return NextResponse.json({
@@ -27,7 +27,7 @@ async function getAdminProfile() {
 async function completeAdminProfile(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN"]);
+    requireRoles(principal, ["ADMIN", "TRAINER"]);
     const fields = gymAdminProfileOnboardingSchema.parse(await readJson(request));
     const { profile: existing } = await ensureMemberProfile(principal.id);
 

@@ -37,7 +37,7 @@ const updateTicketSchema = z.object({
 async function updateTicket(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"]);
     const { id } = await context.params;
     const input = updateTicketSchema.parse(await readJson(request));
     const existing = await db.ticket.findUnique({

@@ -1,4 +1,4 @@
-export type Role = "PLATFORM_ADMIN" | "ADMIN" | "USER";
+export type Role = "PLATFORM_ADMIN" | "ADMIN" | "TRAINER" | "USER";
 
 export type Principal = {
   id: string;

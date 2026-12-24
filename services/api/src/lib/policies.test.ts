@@ -7,6 +7,7 @@ import {
   canTransitionTicketStatus,
   isPaymentFullyPaid,
   localDateForTimeZone,
+  summarizeTrainerAttendance,
   ticketNotificationWhere,
 } from "./policies";
 import { contactPhoneSchema } from "./validation";
@@ -15,6 +16,27 @@ test("attendance dates use the gym timezone, including day boundaries", () => {
   const instant = new Date("2026-03-01T01:30:00.000Z");
   assert.equal(localDateForTimeZone(instant, "America/Los_Angeles"), "2026-02-28");
   assert.equal(localDateForTimeZone(instant, "Asia/Kolkata"), "2026-03-01");
+});
+
+test("trainer attendance summaries count completed and active shift hours", () => {
+  const records = [
+    {
+      id: "completed",
+      localDate: "2026-12-23",
+      checkedInAt: new Date("2026-12-23T09:00:00.000Z"),
+      checkedOutAt: new Date("2026-12-23T17:30:00.000Z"),
+    },
+    {
+      id: "active",
+      localDate: "2026-12-24",
+      checkedInAt: new Date("2026-12-24T09:00:00.000Z"),
+      checkedOutAt: null,
+    },
+  ];
+  assert.deepEqual(
+    summarizeTrainerAttendance(records, "active", new Date("2026-12-24T12:00:00.000Z")),
+    [{ month: "2026-12", daysPresent: 2, totalMinutes: 690 }],
+  );
 });
 
 test("only a fully covered PAID record counts as paid", () => {
@@ -30,11 +52,16 @@ test("server role checks deny members from admin-only operations", () => {
     () => requireRoles({ role: "USER" }, ["ADMIN"]),
     (error: unknown) => error instanceof ApiError && error.status === 403,
   );
+  assert.throws(
+    () => requireRoles({ role: "TRAINER" }, ["ADMIN"]),
+    (error: unknown) => error instanceof ApiError && error.status === 403,
+  );
   assert.doesNotThrow(() => requireRoles({ role: "ADMIN" }, ["ADMIN", "PLATFORM_ADMIN"]));
 });
 
-test("gym admins and members can create support tickets", () => {
+test("gym admins, trainers, and members can create support tickets", () => {
   assert.doesNotThrow(() => requireRoles({ role: "ADMIN" }, ["ADMIN", "USER"]));
+  assert.doesNotThrow(() => requireRoles({ role: "TRAINER" }, ["ADMIN", "TRAINER", "USER"]));
   assert.doesNotThrow(() => requireRoles({ role: "USER" }, ["ADMIN", "USER"]));
   assert.throws(
     () => requireRoles({ role: "PLATFORM_ADMIN" }, ["ADMIN", "USER"]),
@@ -64,7 +91,7 @@ test("ticket notification counts are scoped to the current account", () => {
   assert.deepEqual(ticketNotificationWhere({ id: "platform", role: "PLATFORM_ADMIN" }, since), {
     updatedAt: { gt: since },
   });
-  for (const role of ["ADMIN", "USER"]) {
+  for (const role of ["ADMIN", "TRAINER", "USER"]) {
     assert.deepEqual(ticketNotificationWhere({ id: "requester", role }, since), {
       updatedAt: { gt: since },
       reporterId: "requester",

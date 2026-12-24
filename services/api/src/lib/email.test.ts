@@ -6,6 +6,7 @@ import {
   EmailDeliveryError,
   sendGymAdminWelcomeEmail,
   sendMemberWelcomeEmail,
+  sendTrainerWelcomeEmail,
 } from "./email";
 
 const emailEnvironmentKeys = ["RESEND_API_KEY", "RESEND_FROM_EMAIL", "APP_URL"] as const;
@@ -108,6 +109,39 @@ test("member welcome email includes login email, temporary password, and applica
     assert.match(payload.text, /Temporary password: temporary-password/);
     assert.match(payload.text, /Application URL: https:\/\/fit\.example\/login/);
     assert.match(payload.html, /Your member account is ready/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreEmailEnvironment(originalEnvironment);
+  }
+});
+
+test("Trainer welcome email identifies the account as a Trainer", async () => {
+  const originalEnvironment = saveEmailEnvironment();
+  const originalFetch = globalThis.fetch;
+  process.env.RESEND_API_KEY = "test-resend-key";
+  process.env.RESEND_FROM_EMAIL = "Clieto Fit <no-reply@example.com>";
+  process.env.APP_URL = "https://fit.example";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = async (_input, init) => {
+    requestInit = init;
+    return new Response(null, { status: 200 });
+  };
+
+  try {
+    await sendTrainerWelcomeEmail({
+      name: "Trainer",
+      email: "trainer@example.com",
+      password: "temporary-password",
+    });
+
+    const payload = JSON.parse(String(requestInit?.body)) as {
+      subject: string;
+      text: string;
+      html: string;
+    };
+    assert.equal(payload.subject, "Your Clieto Fit Trainer account");
+    assert.match(payload.text, /Your Trainer account is ready/);
+    assert.match(payload.html, /Your Trainer account is ready/);
   } finally {
     globalThis.fetch = originalFetch;
     restoreEmailEnvironment(originalEnvironment);

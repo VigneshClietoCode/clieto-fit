@@ -8,6 +8,7 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { contactPhoneSchema } from "@/lib/validation";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ resource: string; id: string }> };
@@ -23,6 +24,16 @@ const memberUpdateSchema = z
     email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
     password: z.string().min(12).max(128).optional(),
     feeId: z.string().cuid().nullable().optional(),
+    status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0);
+
+const trainerUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100).optional(),
+    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
+    password: z.string().min(12).max(128).optional(),
+    phone: contactPhoneSchema.nullable().optional(),
     status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
   })
   .refine((value) => Object.keys(value).length > 0);
@@ -72,13 +83,17 @@ const equipmentUpdateSchema = z
 async function updateRecord(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN"]);
     const { resource, id } = await context.params;
+    requireRoles(principal, ["ADMIN", "TRAINER"]);
+    if (principal.role === "TRAINER" && resource !== "training") {
+      throw new ApiError("You cannot manage this resource.", 403);
+    }
     const gymId = requireGymId(principal.gymId);
     const body = await readJson(request);
     let record: unknown;
 
     if (resource === "members") {
+      requireRoles(principal, ["ADMIN"]);
       const input = memberUpdateSchema.parse(body);
       const member = await db.user.findFirst({
         where: { id, gymId, role: "USER" },
@@ -101,7 +116,25 @@ async function updateRecord(request: Request, context: RouteContext) {
         },
         select: { id: true, name: true, email: true, status: true, feeId: true },
       });
+    } else if (resource === "trainers") {
+      requireRoles(principal, ["ADMIN"]);
+      const input = trainerUpdateSchema.parse(body);
+      const trainer = await db.user.findFirst({
+        where: { id, gymId, role: "TRAINER" },
+        select: { id: true },
+      });
+      if (!trainer) throw new ApiError("Trainer not found in this gym.", 404);
+      const { password, ...fields } = input;
+      record = await db.user.update({
+        where: { id },
+        data: {
+          ...fields,
+          ...(password ? { passwordHash: await bcrypt.hash(password, 12) } : {}),
+        },
+        select: { id: true, name: true, email: true, phone: true, status: true, createdAt: true },
+      });
     } else if (resource === "training" || resource === "diets") {
+      requireRoles(principal, resource === "training" ? ["ADMIN", "TRAINER"] : ["ADMIN"]);
       const input = planUpdateSchema.parse(body);
       if (input.memberId) {
         const member = await db.user.findFirst({
@@ -179,14 +212,18 @@ async function updateRecord(request: Request, context: RouteContext) {
 async function deleteRecord(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["ADMIN"]);
     const { resource, id } = await context.params;
+    requireRoles(principal, ["ADMIN", "TRAINER"]);
+    if (principal.role === "TRAINER" && resource !== "training") {
+      throw new ApiError("You cannot manage this resource.", 403);
+    }
     const gymId = requireGymId(principal.gymId);
 
     if (resource === "attendance") {
       const deleted = await db.attendance.deleteMany({ where: { id, gymId } });
       if (!deleted.count) throw new ApiError("Attendance record not found.", 404);
     } else if (resource === "training" || resource === "diets") {
+      requireRoles(principal, resource === "training" ? ["ADMIN", "TRAINER"] : ["ADMIN"]);
       const deleted =
         resource === "training"
           ? await db.trainingPlan.deleteMany({ where: { id, gymId } })
