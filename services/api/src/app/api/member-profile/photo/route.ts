@@ -81,7 +81,7 @@ async function readPhotoForm(request: Request): Promise<FormData> {
 
 async function photoOwner(userId: string | null) {
   const principal = await requirePrincipal();
-  if (principal.role === "USER") {
+  if (principal.role === "USER" || principal.role === "TRAINER") {
     if (userId && userId !== principal.id) {
       throw new ApiError("You cannot access another member's profile photo.", 403);
     }
@@ -133,7 +133,7 @@ async function getProfilePhoto(request: Request) {
 async function uploadProfilePhoto(request: Request) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["USER", "ADMIN"]);
+    requireRoles(principal, ["USER", "ADMIN", "TRAINER"]);
     const form = await readPhotoForm(request);
     const uploaded = form.get("photo");
     if (!uploaded || typeof uploaded === "string") {
@@ -184,7 +184,7 @@ async function uploadProfilePhoto(request: Request) {
 async function removeProfilePhoto() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["USER", "ADMIN"]);
+    requireRoles(principal, ["USER", "ADMIN", "TRAINER"]);
     const { profile } = await ensureMemberProfile(principal.id);
     const previousKey = profile.profilePhotoKey;
     await db.memberProfile.update({

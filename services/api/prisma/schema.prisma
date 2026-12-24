@@ -21,6 +21,7 @@ model Gym {
   training    TrainingPlan[]
   diets       DietPlan[]
   attendance  Attendance[]
+  trainerAttendance TrainerAttendance[]
   fees        FeeStructure[]
   payments    Payment[]
   offers      Offer[]
@@ -55,6 +56,7 @@ model User {
   diets        DietPlan[] @relation("DietMember")
   assignedDiets DietPlan[] @relation("DietCreator")
   attendance   Attendance[]
+  trainerAttendance TrainerAttendance[]
   payments     Payment[]
   audits       AuditLog[]
   reportedTickets Ticket[] @relation("TicketReporter")
@@ -175,6 +177,21 @@ model Attendance {
 
   @@unique([gymId, userId, localDate])
   @@index([gymId, localDate])
+}
+
+model TrainerAttendance {
+  id            String   @id @default(cuid())
+  gymId         String
+  trainerId     String
+  localDate     String
+  checkedInAt   DateTime @default(now())
+  checkedOutAt  DateTime?
+  gym           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  trainer       User     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  @@unique([gymId, trainerId, localDate])
+  @@index([gymId, localDate])
+  @@index([trainerId, localDate])
 }
 
 model FeeStructure {

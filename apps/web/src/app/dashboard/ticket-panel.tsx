@@ -87,7 +87,7 @@ function label(value: string): string {
 }
 
 function requesterRole(role: string): string {
-  return role === "ADMIN" ? "Gym Admin" : "Gym Member";
+  return role === "ADMIN" ? "Gym Admin" : role === "TRAINER" ? "Trainer" : "Gym Member";
 }
 
 function nextStatuses(status: TicketStatus): TicketStatus[] {
@@ -340,7 +340,7 @@ export default function TicketPanel({
                 <div className="ticket-comments">
                   {selected.comments.slice().reverse().map((item) => (
                     <article className="ticket-comment" key={item.id}>
-                      <div><strong>{item.author.name}</strong><span>{item.author.role === "PLATFORM_ADMIN" ? "Platform Administrator" : item.author.role === "ADMIN" ? "Gym Admin" : "Member"}</span><time>{formatDateTime(item.createdAt)}</time></div>
+                      <div><strong>{item.author.name}</strong><span>{item.author.role === "PLATFORM_ADMIN" ? "Platform Administrator" : item.author.role === "ADMIN" ? "Gym Admin" : item.author.role === "TRAINER" ? "Trainer" : "Member"}</span><time>{formatDateTime(item.createdAt)}</time></div>
                       <p>{item.body}</p>
                     </article>
                   ))}

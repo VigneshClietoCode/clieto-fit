@@ -83,6 +83,18 @@ async function getPortal() {
       });
     }
 
+    if (principal.role === "TRAINER") {
+      const [members, trainingPlans] = await Promise.all([
+        db.user.count({ where: { gymId, role: "USER", status: "ACTIVE" } }),
+        db.trainingPlan.count({ where: { gymId } }),
+      ]);
+      return NextResponse.json({
+        user: principal,
+        gym,
+        metrics: { members, trainingPlans },
+      });
+    }
+
     const payment = await db.payment.findUnique({
       where: { gymId_memberId_billingMonth: { gymId, memberId: principal.id, billingMonth } },
       select: { status: true, amountCents: true, expectedCents: true, dueAt: true },

@@ -126,7 +126,7 @@ export async function ensureMemberProfile(userId: string) {
     where: { id: userId },
     select: { id: true, email: true, name: true, phone: true, role: true, gymId: true },
   });
-  if (!user || !["USER", "ADMIN"].includes(user.role)) {
+  if (!user || !["USER", "ADMIN", "TRAINER"].includes(user.role)) {
     throw new ApiError("Profile account not found.", 404);
   }
 

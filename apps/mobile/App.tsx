@@ -56,6 +56,10 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "offers", label: "Offers", resource: "offers" },
     { id: "equipment", label: "Equipment", resource: "equipment" },
   ],
+  TRAINER: [
+    { id: "overview", label: "Overview" },
+    { id: "training", label: "Training", resource: "training" },
+  ],
   USER: [
     { id: "overview", label: "Overview" },
     { id: "profile", label: "My profile" },
@@ -72,6 +76,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
 const roleOptions: { value: Role; label: string }[] = [
   { value: "USER", label: "Member" },
   { value: "ADMIN", label: "Gym admin" },
+  { value: "TRAINER", label: "Trainer" },
   { value: "PLATFORM_ADMIN", label: "Platform administrator" },
 ];
 
@@ -393,6 +398,11 @@ function Metrics({
           ? `${metrics.unassignedFees} without an active fee`
           : undefined,
       },
+    ];
+  } else if (role === "TRAINER") {
+    items = [
+      { label: "Active members", value: metrics.members ?? 0 },
+      { label: "Training plans", value: metrics.trainingPlans ?? 0 },
     ];
   } else {
     items = [

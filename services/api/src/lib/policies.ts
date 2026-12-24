@@ -27,6 +27,43 @@ export function billingMonthForTimeZone(date: Date, timeZone: string): string {
   return localDateForTimeZone(date, timeZone).slice(0, 7);
 }
 
+export type TrainerAttendanceRecord = {
+  id: string;
+  localDate: string;
+  checkedInAt: Date;
+  checkedOutAt: Date | null;
+};
+
+export type TrainerAttendanceMonthSummary = {
+  month: string;
+  daysPresent: number;
+  totalMinutes: number;
+};
+
+export function summarizeTrainerAttendance(
+  records: TrainerAttendanceRecord[],
+  activeAttendanceId: string | null,
+  now: Date,
+): TrainerAttendanceMonthSummary[] {
+  const summaries = new Map<string, { days: Set<string>; totalMilliseconds: number }>();
+  for (const record of records) {
+    const month = record.localDate.slice(0, 7);
+    const summary = summaries.get(month) ?? { days: new Set<string>(), totalMilliseconds: 0 };
+    const endTime = record.checkedOutAt
+      ?? (record.id === activeAttendanceId ? now : record.checkedInAt);
+    summary.days.add(record.localDate);
+    summary.totalMilliseconds += Math.max(0, endTime.getTime() - record.checkedInAt.getTime());
+    summaries.set(month, summary);
+  }
+  return [...summaries.entries()]
+    .map(([month, summary]) => ({
+      month,
+      daysPresent: summary.days.size,
+      totalMinutes: Math.round(summary.totalMilliseconds / 60_000),
+    }))
+    .sort((left, right) => right.month.localeCompare(left.month));
+}
+
 export function canTransitionTicketStatus(
   current: TicketStatus,
   next: TicketStatus,

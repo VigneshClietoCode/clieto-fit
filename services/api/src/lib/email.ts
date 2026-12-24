@@ -98,9 +98,13 @@ export function sendMemberWelcomeEmail(details: WelcomeEmail): Promise<void> {
   return sendWelcomeEmail(details, "member");
 }
 
+export function sendTrainerWelcomeEmail(details: WelcomeEmail): Promise<void> {
+  return sendWelcomeEmail(details, "Trainer");
+}
+
 async function sendWelcomeEmail(
   { name, email, password }: WelcomeEmail,
-  accountType: "Gym Admin" | "member",
+  accountType: "Gym Admin" | "Trainer" | "member",
 ): Promise<void> {
   const { apiKey, from, loginUrl } = getEmailConfiguration();
   const safeName = escapeHtml(name);
