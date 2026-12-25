@@ -115,7 +115,7 @@ test("member welcome email includes login email, temporary password, and applica
   }
 });
 
-test("Trainer welcome email identifies the account as a Trainer", async () => {
+test("Trainer welcome email includes account credentials and login URL", async () => {
   const originalEnvironment = saveEmailEnvironment();
   const originalFetch = globalThis.fetch;
   process.env.RESEND_API_KEY = "test-resend-key";
@@ -135,13 +135,21 @@ test("Trainer welcome email identifies the account as a Trainer", async () => {
     });
 
     const payload = JSON.parse(String(requestInit?.body)) as {
+      to: string[];
       subject: string;
       text: string;
       html: string;
     };
+    assert.deepEqual(payload.to, ["trainer@example.com"]);
     assert.equal(payload.subject, "Your Clieto Fit Trainer account");
     assert.match(payload.text, /Your Trainer account is ready/);
+    assert.match(payload.text, /Login email: trainer@example\.com/);
+    assert.match(payload.text, /Temporary password: temporary-password/);
+    assert.match(payload.text, /Application URL: https:\/\/fit\.example\/login/);
     assert.match(payload.html, /Your Trainer account is ready/);
+    assert.match(payload.html, /trainer@example\.com/);
+    assert.match(payload.html, /temporary-password/);
+    assert.match(payload.html, /https:\/\/fit\.example\/login/);
   } finally {
     globalThis.fetch = originalFetch;
     restoreEmailEnvironment(originalEnvironment);

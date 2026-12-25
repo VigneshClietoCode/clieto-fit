@@ -16,12 +16,13 @@ import {
   sendTrainerWelcomeEmail,
 } from "@/lib/email";
 import { contactPhoneSchema } from "@/lib/validation";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { NextResponse } from "next/server";
 
 const createGymSchema = z.object({
   name: z.string().trim().min(2).max(100),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60),
-  timezone: z.string().trim().min(1).max(80),
+  timezone: z.string().trim().min(1).max(80).default(DEFAULT_TIME_ZONE),
 });
 
 const createAccountSchema = z.object({

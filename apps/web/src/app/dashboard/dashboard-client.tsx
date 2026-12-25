@@ -15,6 +15,7 @@ import {
   type MemberProfile,
   type MemberProfileResponse,
 } from "@clieto-fit/shared/member-profile";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
@@ -74,18 +75,34 @@ type TrainerAttendanceRecord = {
   checkedInAt: string;
   checkedOutAt: string | null;
 };
-type TrainerAttendanceMonthSummary = {
-  month: string;
-  daysPresent: number;
-  totalMinutes: number;
-};
 type TrainerAttendanceData = {
-  month: string;
+  from: string;
+  to: string;
   today: string;
   todayAttendance: TrainerAttendanceRecord | null;
   openAttendance: TrainerAttendanceRecord | null;
   records: TrainerAttendanceRecord[];
-  monthlySummaries: TrainerAttendanceMonthSummary[];
+};
+type AdminTrainerAttendanceRecord = TrainerAttendanceRecord & {
+  trainer: { id: string; name: string; email: string };
+};
+type AdminTrainerAttendanceData = {
+  from: string;
+  to: string;
+  today: string;
+  records: AdminTrainerAttendanceRecord[];
+  hasMore: boolean;
+};
+type AttendanceDateRange = { from: string; to: string };
+type AttendanceRangeControls = {
+  fromDate: string;
+  toDate: string;
+  maxDate: string;
+  loading: boolean;
+  onFromDateChange: (value: string) => void;
+  onToDateChange: (value: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onRefresh: () => void;
 };
 type Row = {
   id: string;
@@ -99,7 +116,10 @@ type Row = {
   title?: string;
   details?: string;
   memberId?: string;
+  trainerId?: string | null;
+  schedule?: string;
   member?: { id: string; name: string };
+  trainer?: { id: string; name: string } | null;
   user?: { id: string; name: string };
   localDate?: string;
   checkedAt?: string;
@@ -285,12 +305,23 @@ function moneyInr(amountMinor?: number | null): string {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(amountMinor / 100);
 }
 
-function formatDate(value?: string | null): string {
+function calendarDateForTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function formatDate(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(date);
 }
 
 function formatAttendanceDate(value: string): string {
@@ -309,12 +340,56 @@ function formatDateTimeForTimeZone(value: string, timeZone: string): string {
   }).format(new Date(value));
 }
 
-function dateTimeInput(value?: string | null): string {
+function dateTimeInput(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+function dateTimeLocalToISOString(value: string, timeZone: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) throw new Error("Enter a valid local date and time.");
+  const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  const wallTime = Date.UTC(year, month - 1, day, hour, minute);
+  let instant = wallTime;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(instant));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const representedTime = Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day),
+      Number(values.hour),
+      Number(values.minute),
+      Number(values.second),
+    );
+    const adjusted = wallTime - (representedTime - instant);
+    if (adjusted === instant) break;
+    instant = adjusted;
+  }
+
+  return new Date(instant).toISOString();
 }
 
 function moduleForResource(module: Module): string | null {
@@ -325,11 +400,13 @@ function moduleForResource(module: Module): string | null {
 function SubscriptionPanel({
   module,
   role,
+  timeZone,
   onNotice,
   onError,
 }: {
   module: Module;
   role: Role;
+  timeZone: string;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -666,7 +743,7 @@ function SubscriptionPanel({
                 <div className="stat-grid">
                   <StatCard label="Plan price" value={moneyInr(Number(gymSubscription.amountMinor ?? 0))} note={String(gymSubscription.currency ?? "INR")} icon="＄" tone="green" />
                   <StatCard label="Billing cycle" value={humanize(String(gymSubscription.billingCycle ?? "—"))} note={`${String(gymPlan?.durationDays ?? "—")} days`} icon="◷" tone="blue" />
-                  <StatCard label="Current period ends" value={formatDate(typeof gymSubscription.currentPeriodEnd === "string" ? gymSubscription.currentPeriodEnd : null)} note={gymSubscription.trialEndsAt ? `Trial ends ${formatDate(String(gymSubscription.trialEndsAt))}` : "Subscription period"} icon="▤" tone="orange" />
+                  <StatCard label="Current period ends" value={formatDate(typeof gymSubscription.currentPeriodEnd === "string" ? gymSubscription.currentPeriodEnd : null, timeZone)} note={gymSubscription.trialEndsAt ? `Trial ends ${formatDate(String(gymSubscription.trialEndsAt), timeZone)}` : "Subscription period"} icon="▤" tone="orange" />
                   <StatCard label="Client limit" value={gymPlan?.clientLimit ? String(gymPlan.clientLimit) : "No limit"} note="Configured by platform plan" icon="◎" tone="green" />
                 </div>
                 {gymSubscription.status === "PENDING" && <div className="policy-callout"><span>i</span><p>Your plan is assigned but not activated. Contact the Platform Administrator to activate it. Membership plan management remains unavailable until activation.</p></div>}
@@ -692,7 +769,7 @@ function SubscriptionPanel({
                 <tbody>{gymHistory.map((event) => <tr key={String(event.id)}>
                   <td>{humanize(String(event.eventType))}</td>
                   <td>{event.fromStatus ? `${humanize(String(event.fromStatus))} → ` : ""}{humanize(String(event.toStatus))}</td>
-                  <td>{formatDate(String(event.createdAt))}</td>
+                  <td>{formatDate(String(event.createdAt), timeZone)}</td>
                   <td>{String(event.reason ?? "—")}</td>
                 </tr>)}</tbody>
               </table></div>
@@ -845,7 +922,7 @@ function SubscriptionPanel({
                   const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
                   const status = String(row.status ?? row.active === false ? "INACTIVE" : "ACTIVE");
                   const amountMinor = Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
-                  const period = row.endAt ? formatDate(String(row.endAt)) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
+                  const period = row.endAt ? formatDate(String(row.endAt), timeZone) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
                   return (
                     <tr key={String(row.id ?? index)}>
                       <td><strong className="cell-title">{name}</strong></td>
@@ -948,6 +1025,7 @@ function DashboardWorkspace({
   const [active, setActive] = useState<Module>(
     principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview",
   );
+  const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
     principal.role !== "USER" || initialMemberProfile?.onboardingComplete === true,
@@ -957,8 +1035,19 @@ function DashboardWorkspace({
   );
   const [adminProfile, setAdminProfile] = useState(initialAdminProfile);
   const [portal, setPortal] = useState<PortalData | null>(initialPortal);
+  const timeZone = portal?.gym?.timezone ?? principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const memberAttendanceToday = attendanceDateForTimeZone(timeZone);
+  const memberAttendanceMonthStart = `${memberAttendanceToday.slice(0, 7)}-01`;
+  const [memberAttendanceFromDate, setMemberAttendanceFromDate] = useState(memberAttendanceMonthStart);
+  const [memberAttendanceToDate, setMemberAttendanceToDate] = useState(memberAttendanceToday);
+  const [memberAttendanceRangeLoading, setMemberAttendanceRangeLoading] = useState(false);
+  const memberAttendanceRange = useRef<AttendanceDateRange>({
+    from: memberAttendanceMonthStart,
+    to: memberAttendanceToday,
+  });
   const [records, setRecords] = useState<Row[]>([]);
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
+  const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
   const [platform, setPlatform] = useState<PlatformData | null>(null);
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
@@ -991,6 +1080,12 @@ function DashboardWorkspace({
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
   }, []);
 
+  const loadAttendanceRecords = useCallback(async (range = memberAttendanceRange.current) => {
+    const query = `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+    const data = await apiRequest<{ records: Row[] }>(`/api/records/attendance?${query}`);
+    setRecords(data.records);
+  }, []);
+
   async function viewMemberProfile(userId: string) {
     setError("");
     try {
@@ -1005,17 +1100,65 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
-    const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
-    setRecords(data.records);
+    if (principal.role === "ADMIN" && module === "attendance") {
+      await loadAttendanceRecords();
+    } else {
+      const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
+      setRecords(data.records);
+    }
     if (["ADMIN", "TRAINER"].includes(principal.role) && ["training", "diets", "attendance", "payments"].includes(module)) {
       const members = await apiRequest<{ records: Row[] }>("/api/records/members");
       setMemberOptions(members.records);
+    }
+    if (principal.role === "ADMIN" && ["training", "attendance"].includes(module)) {
+      const trainers = await apiRequest<{ records: Row[] }>("/api/records/trainers");
+      setTrainerOptions(trainers.records.filter((trainer) => trainer.status === "ACTIVE"));
+    } else if (module !== "training" && module !== "attendance") {
+      setTrainerOptions([]);
     }
     if (principal.role === "ADMIN" && ["members", "payments"].includes(module)) {
       const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
       setFeeOptions(fees.records);
     }
-  }, [principal.role]);
+  }, [loadAttendanceRecords, principal.role]);
+
+  async function applyMemberAttendanceRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (memberAttendanceFromDate > memberAttendanceToDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
+
+    const previousRange = memberAttendanceRange.current;
+    const nextRange = { from: memberAttendanceFromDate, to: memberAttendanceToDate };
+    memberAttendanceRange.current = nextRange;
+    setError("");
+    setMemberAttendanceRangeLoading(true);
+    try {
+      await loadAttendanceRecords(nextRange);
+    } catch (requestError) {
+      memberAttendanceRange.current = previousRange;
+      setMemberAttendanceFromDate(previousRange.from);
+      setMemberAttendanceToDate(previousRange.to);
+      setError(requestError instanceof Error ? requestError.message : "Unable to load attendance for this range.");
+    } finally {
+      setMemberAttendanceRangeLoading(false);
+    }
+  }
+
+  async function refreshMemberAttendance() {
+    setMemberAttendanceFromDate(memberAttendanceRange.current.from);
+    setMemberAttendanceToDate(memberAttendanceRange.current.to);
+    setError("");
+    setMemberAttendanceRangeLoading(true);
+    try {
+      await loadAttendanceRecords();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to refresh attendance.");
+    } finally {
+      setMemberAttendanceRangeLoading(false);
+    }
+  }
 
   const refresh = useCallback(async () => {
     setError("");
@@ -1147,7 +1290,7 @@ function DashboardWorkspace({
     setError("");
     setNotice("");
     try {
-      const payload = buildRecordPayload(active, draft, principal.role, editing);
+      const payload = buildRecordPayload(active, draft, principal.role, editing, timeZone);
       const response = await apiRequest<{ record: Row; emailSent?: boolean }>(
         editing ? `/api/records/${resource}/${editing.id}` : `/api/records/${resource}`,
         editing ? "PATCH" : "POST",
@@ -1284,7 +1427,7 @@ function DashboardWorkspace({
         <header className="topbar">
           <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
-            <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())}</span>
+            <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(new Date())}</span>
             <ThemeToggle />
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
             <button className="button button-quiet button-signout" onClick={() => void signOut()}>Sign out</button>
@@ -1319,7 +1462,7 @@ function DashboardWorkspace({
           <div className="page-heading">
             <div>
               <span className="eyebrow">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : principal.role === "TRAINER" ? "TRAINER SPACE" : "MEMBER SPACE"}</span>
-              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting()}, ${firstName(displayName)}.` : title}</h1>
+              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting(timeZone)}, ${firstName(displayName)}.` : title}</h1>
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
             {active === "overview" && principal.role === "ADMIN" && (
@@ -1333,28 +1476,69 @@ function DashboardWorkspace({
           {active === "overview" && (
             <Overview principal={principal} portal={portal} onNavigate={navigate} />
           )}
+          {principal.role === "ADMIN" && active === "attendance" && (
+            <div className="attendance-view-switch" role="group" aria-label="Attendance type">
+              <span className="card-kicker">ATTENDANCE FOR</span>
+              <button
+                type="button"
+                className={`button ${adminAttendanceView === "members" ? "button-primary" : "button-outline"}`}
+                aria-pressed={adminAttendanceView === "members"}
+                onClick={() => setAdminAttendanceView("members")}
+              >
+                Member attendance
+              </button>
+              <button
+                type="button"
+                className={`button ${adminAttendanceView === "trainers" ? "button-primary" : "button-outline"}`}
+                aria-pressed={adminAttendanceView === "trainers"}
+                onClick={() => setAdminAttendanceView("trainers")}
+              >
+                Trainer attendance
+              </button>
+            </div>
+          )}
           {moduleForResource(active) && (
-            <ResourcePanel
-              module={active}
-              role={principal.role}
-              records={records}
-              members={memberOptions}
-              fees={activeFees}
-              draft={draft}
-              editing={editing}
-              busy={busy}
-              onField={setField}
-              onSubmit={saveRecord}
-              onEdit={(row) => {
-                setEditing(row);
-                setDraft(editDraft(active, row));
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              onCancelEdit={() => { setEditing(null); setDraft({}); }}
-              onUpdate={updateRecord}
-              onDelete={deleteRecord}
-              onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
-            />
+            principal.role === "ADMIN" && active === "attendance" && adminAttendanceView === "trainers" ? (
+              <AdminTrainerAttendancePanel principal={principal} trainers={trainerOptions} />
+            ) : (
+              <ResourcePanel
+                module={active}
+                role={principal.role}
+                timeZone={timeZone}
+                records={records}
+                members={memberOptions}
+                trainers={trainerOptions}
+                fees={activeFees}
+                attendanceRange={
+                  principal.role === "ADMIN" && active === "attendance"
+                    ? {
+                        fromDate: memberAttendanceFromDate,
+                        toDate: memberAttendanceToDate,
+                        maxDate: memberAttendanceToday,
+                        loading: memberAttendanceRangeLoading,
+                        onFromDateChange: setMemberAttendanceFromDate,
+                        onToDateChange: setMemberAttendanceToDate,
+                        onSubmit: (event) => void applyMemberAttendanceRange(event),
+                        onRefresh: () => void refreshMemberAttendance(),
+                      }
+                    : undefined
+                }
+                draft={draft}
+                editing={editing}
+                busy={busy}
+                onField={setField}
+                onSubmit={saveRecord}
+                onEdit={(row) => {
+                  setEditing(row);
+                  setDraft(editDraft(active, row, timeZone));
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                onCancelEdit={() => { setEditing(null); setDraft({}); }}
+                onUpdate={updateRecord}
+                onDelete={deleteRecord}
+                onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
+              />
+            )
           )}
           {principal.role === "TRAINER" && active === "trainer-attendance" && (
             <TrainerAttendancePanel principal={principal} />
@@ -1408,6 +1592,7 @@ function DashboardWorkspace({
           )}
           {principal.role === "USER" && active === "smart-explorer" && (
             <SmartMuscleExplorer
+              timeZone={timeZone}
               memberContext={memberProfile ? {
                 fitnessGoals: memberProfile.profile.fitnessGoals,
                 fitnessExperienceLevel: memberProfile.profile.fitnessExperienceLevel,
@@ -1418,6 +1603,7 @@ function DashboardWorkspace({
           {active === "tickets" && (
             <TicketPanel
               role={principal.role}
+              timeZone={timeZone}
               phone={portal?.user.phone ?? principal.phone ?? null}
               refreshKey={ticketRefreshKey}
               onActivity={markTicketNotificationsSeen}
@@ -1432,7 +1618,7 @@ function DashboardWorkspace({
             "available-memberships",
             "my-subscription",
           ].includes(active) && (
-            <SubscriptionPanel module={active} role={principal.role} onNotice={setNotice} onError={setError} />
+            <SubscriptionPanel module={active} role={principal.role} timeZone={timeZone} onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "USER" && active === "profile" && memberProfile && (
             <ProfilePanel
@@ -1622,7 +1808,7 @@ function GymAdminProfilePage({
             <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
-            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={new Date().toISOString().slice(0, 10)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
             <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.profile.gender ?? ""} onChange={(event) => updateField("gender", event.target.value || null)}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
             <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
             <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.profile.bloodGroup ?? ""} onChange={(event) => updateField("bloodGroup", event.target.value || null)} /></label>
@@ -1784,7 +1970,7 @@ function StaffOnboardingDialog({
             <label className="field"><span>Email address <b aria-label="Required">*</b></span><input type="email" value={initialProfile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.lastName ?? ""} onChange={(event) => setProfile({ ...profile, lastName: event.target.value || null })} /></label>
-            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={new Date().toISOString().slice(0, 10)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
             <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value || null })}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
             <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
             <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.bloodGroup ?? ""} onChange={(event) => setProfile({ ...profile, bloodGroup: event.target.value || null })} /></label>
@@ -1952,9 +2138,12 @@ function QuickCard({ icon, title, text, onClick }: { icon: string; title: string
 function ResourcePanel({
   module,
   role,
+  timeZone,
   records,
   members,
+  trainers,
   fees,
+  attendanceRange,
   draft,
   editing,
   busy,
@@ -1968,9 +2157,12 @@ function ResourcePanel({
 }: {
   module: Module;
   role: Role;
+  timeZone: string;
   records: Row[];
   members: Row[];
+  trainers: Row[];
   fees: Row[];
+  attendanceRange?: AttendanceRangeControls;
   draft: Record<string, string>;
   editing: Row | null;
   busy: boolean;
@@ -2003,7 +2195,7 @@ function ResourcePanel({
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
-            {editorFields(module, members, fees, draft, onField, Boolean(editing))}
+            {editorFields(module, members, trainers, fees, draft, onField, Boolean(editing), role, timeZone)}
             <button className="button button-primary" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : submitLabel(module)}</button>
           </form>
         </section>
@@ -2015,8 +2207,42 @@ function ResourcePanel({
           <form onSubmit={onSubmit}><button className="button button-primary" disabled={busy}>{busy ? "Checking in..." : "Check in today"}</button></form>
         </section>
       )}
+      {module === "attendance" && admin && attendanceRange && (
+        <section className="section-card settings-card">
+          <form className="panel-title-row attendance-range-form" onSubmit={attendanceRange.onSubmit}>
+            <div><span className="card-kicker">MEMBER ATTENDANCE</span><h2>Choose date range</h2></div>
+            <div className="attendance-range-fields">
+              <label>
+                From Date
+                <input
+                  type="date"
+                  aria-label="Member attendance from date"
+                  max={attendanceRange.maxDate}
+                  required
+                  value={attendanceRange.fromDate}
+                  onChange={(event) => attendanceRange.onFromDateChange(event.target.value)}
+                />
+              </label>
+              <label>
+                To Date
+                <input
+                  type="date"
+                  aria-label="Member attendance to date"
+                  max={attendanceRange.maxDate}
+                  required
+                  value={attendanceRange.toDate}
+                  onChange={(event) => attendanceRange.onToDateChange(event.target.value)}
+                />
+              </label>
+              <button className="button button-primary" disabled={attendanceRange.loading}>View Attendance</button>
+              <button className="button button-outline" type="button" disabled={attendanceRange.loading} onClick={attendanceRange.onRefresh}>Refresh</button>
+            </div>
+          </form>
+          <small className="field-hint">Attendance dates follow your gym’s local timezone.</small>
+        </section>
+      )}
       {module === "payments" && role === "ADMIN" && (
-        <div className="policy-callout"><span>i</span><p><strong>{currentMonthLabel()}</strong> counts a member as paid only when a PAID record covers the full assigned fee. Partial, refunded, overdue, or unrecorded members remain unpaid.</p></div>
+        <div className="policy-callout"><span>i</span><p><strong>{currentMonthLabel(timeZone)}</strong> counts a member as paid only when a PAID record covers the full assigned fee. Partial, refunded, overdue, or unrecorded members remain unpaid.</p></div>
       )}
       <section className="section-card records-card">
         <div className="panel-title-row">
@@ -2026,11 +2252,11 @@ function ResourcePanel({
         {records.length === 0 ? <div className="empty-state"><span className="empty-mark">◌</span><strong>Nothing to show just yet</strong><p>{emptyText[module]}</p></div> : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr>{tableHeaders(module, role !== "USER").map((header) => <th key={header}>{header}</th>)}{canManage && <th className="actions-heading">Actions</th>}</tr></thead>
+              <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{canManage && <th className="actions-heading">Actions</th>}</tr></thead>
               <tbody>
                 {records.map((row) => (
                   <tr key={row.id}>
-                    {tableCells(module, row, role !== "USER", fees, onUpdate)}
+                    {tableCells(module, row, role, fees, onUpdate, timeZone)}
                     {canManage && <td className="row-actions">
                       {module !== "attendance" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
                       {module === "members" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
@@ -2052,28 +2278,8 @@ function ResourcePanel({
   );
 }
 
-function attendanceMonthForTimeZone(timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}`;
-}
-
-function shiftAttendanceMonth(month: string, offset: number): string {
-  const [year, monthNumber] = month.split("-").map(Number);
-  const date = new Date(Date.UTC(year, monthNumber - 1 + offset, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
-function formatAttendanceMonth(month: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${month}-01T12:00:00.000Z`));
+function attendanceDateForTimeZone(timeZone: string): string {
+  return calendarDateForTimeZone(new Date(), timeZone);
 }
 
 function attendanceMinutes(
@@ -2096,10 +2302,199 @@ function formatAttendanceDuration(totalMinutes: number): string {
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 }
 
+function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Principal; trainers: Row[] }) {
+  const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const today = attendanceDateForTimeZone(timeZone);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const [fromDate, setFromDate] = useState(monthStart);
+  const [toDate, setToDate] = useState(today);
+  const [appliedFromDate, setAppliedFromDate] = useState(monthStart);
+  const [appliedToDate, setAppliedToDate] = useState(today);
+  const [data, setData] = useState<AdminTrainerAttendanceData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [checkInBusy, setCheckInBusy] = useState(false);
+  const [now, setNow] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selectedTrainerId, setSelectedTrainerId] = useState("");
+
+  const loadAttendance = useCallback(async () => {
+    const query = `from=${encodeURIComponent(appliedFromDate)}&to=${encodeURIComponent(appliedToDate)}`;
+    return apiRequest<AdminTrainerAttendanceData>(`/api/gym/trainer-attendance?${query}`);
+  }, [appliedFromDate, appliedToDate]);
+
+  useEffect(() => {
+    let active = true;
+    loadAttendance()
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : "Unable to load trainer attendance.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [loadAttendance]);
+
+  const hasOpenAttendance = data?.records.some((record) => !record.checkedOutAt) ?? false;
+  useEffect(() => {
+    if (!hasOpenAttendance) return;
+    const initialUpdate = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      window.clearInterval(timer);
+    };
+  }, [hasOpenAttendance]);
+
+  function applyDateRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (fromDate > toDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
+    setError("");
+    if (fromDate === appliedFromDate && toDate === appliedToDate) {
+      void refresh();
+      return;
+    }
+    setLoading(true);
+    setData(null);
+    setAppliedFromDate(fromDate);
+    setAppliedToDate(toDate);
+  }
+
+  async function refresh() {
+    setError("");
+    setLoading(true);
+    setData(null);
+    try {
+      setData(await loadAttendance());
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to refresh trainer attendance.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function recordTrainerCheckIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedTrainerId) return;
+    setError("");
+    setNotice("");
+    setCheckInBusy(true);
+    try {
+      await apiRequest("/api/gym/trainer-attendance", "POST", { trainerId: selectedTrainerId });
+      setNow(Date.now());
+      const trainerName = trainers.find((trainer) => trainer.id === selectedTrainerId)?.name ?? "Trainer";
+      if (appliedFromDate <= today && today <= appliedToDate) {
+        setNotice(`${trainerName} checked in.`);
+        await refresh();
+      } else {
+        setNotice(`${trainerName} checked in. Choose a date range that includes ${formatAttendanceDate(today)} to view the record.`);
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to record trainer check-in.");
+    } finally {
+      setCheckInBusy(false);
+    }
+  }
+
+  return (
+    <div className="resource-layout">
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+      <section className="section-card editor-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">ADD TO YOUR GYM</span><h2>Record a trainer check-in</h2></div>
+        </div>
+        {trainers.length === 0 ? (
+          <div className="empty-state"><strong>No active trainers available</strong><p>Create or reactivate a trainer account before recording attendance.</p></div>
+        ) : (
+          <form className="editor-form" onSubmit={(event) => void recordTrainerCheckIn(event)}>
+            <label className="field field-span">
+              <span>Trainer <b aria-label="Required">*</b></span>
+              <select required value={selectedTrainerId} onChange={(event) => setSelectedTrainerId(event.target.value)}>
+                <option value="">Choose a trainer</option>
+                {trainers.map((trainer) => (
+                  <option key={trainer.id} value={trainer.id}>{trainer.name ?? trainer.email ?? "Trainer"}</option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-primary" disabled={checkInBusy || !selectedTrainerId}>
+              {checkInBusy ? "Recording check-in..." : "Record check-in"}
+            </button>
+          </form>
+        )}
+      </section>
+      <section className="section-card settings-card">
+        <form className="panel-title-row attendance-range-form" onSubmit={applyDateRange}>
+          <div><span className="card-kicker">TRAINER ATTENDANCE</span><h2>Choose date range</h2></div>
+          <div className="attendance-range-fields">
+            <label>
+              From Date
+              <input type="date" aria-label="From Date" max={today} required value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label>
+              To Date
+              <input type="date" aria-label="To Date" max={today} required value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+            <button className="button button-primary" disabled={loading}>View Attendance</button>
+            <button className="button button-outline" type="button" disabled={loading} onClick={() => void refresh()}>Refresh</button>
+          </div>
+        </form>
+        <small className="field-hint">Attendance dates follow {principal.gymName ?? "your gym"}’s local timezone.</small>
+      </section>
+
+      <section className="section-card records-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">TRAINER RECORDS</span><h2>{formatAttendanceDate(appliedFromDate)} – {formatAttendanceDate(appliedToDate)}</h2></div>
+          {!loading && <span className="record-count">{data?.records.length ?? 0} records</span>}
+        </div>
+        {loading ? (
+          <div className="empty-state"><span className="spinner" /> Loading trainer attendance…</div>
+        ) : !data ? (
+          <div className="empty-state"><strong>Trainer attendance is unavailable</strong><p>Try refreshing the selected date range.</p></div>
+        ) : data.records.length === 0 ? (
+          <div className="empty-state"><strong>No trainer attendance recorded</strong><p>Trainer check-in and checkout records for this date range will appear here.</p></div>
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>Trainer</th><th>Gym date</th><th>Checked in</th><th>Checked out</th><th>Working hours</th></tr></thead>
+                <tbody>
+                  {data.records.map((record) => (
+                    <tr key={record.id}>
+                      <td><strong>{record.trainer.name}</strong><small>{record.trainer.email}</small></td>
+                      <td>{formatAttendanceDate(record.localDate)}</td>
+                      <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
+                      <td>{record.checkedOutAt ? formatDateTimeForTimeZone(record.checkedOutAt, timeZone) : <span className="status-pill status-good"><i />In progress</span>}</td>
+                      <td>{formatAttendanceDuration(attendanceMinutes(record, record.checkedOutAt ? null : record.id, now))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {data.hasMore && <p className="field-hint">Showing the 500 most recent records. Narrow the date range to see older attendance.</p>}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function TrainerAttendancePanel({ principal }: { principal: Principal }) {
-  const timeZone = principal.gymTimezone ?? "UTC";
-  const currentMonth = attendanceMonthForTimeZone(timeZone);
-  const [month, setMonth] = useState(currentMonth);
+  const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const today = attendanceDateForTimeZone(timeZone);
+  const [fromDate, setFromDate] = useState(`${today.slice(0, 7)}-01`);
+  const [toDate, setToDate] = useState(today);
+  const [appliedFromDate, setAppliedFromDate] = useState(`${today.slice(0, 7)}-01`);
+  const [appliedToDate, setAppliedToDate] = useState(today);
+  const [summaryVisible, setSummaryVisible] = useState(false);
   const [data, setData] = useState<TrainerAttendanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -2110,9 +2505,9 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
 
   const loadAttendance = useCallback(async () => {
     return apiRequest<TrainerAttendanceData>(
-      `/api/trainer/attendance?month=${encodeURIComponent(month)}`,
+      `/api/trainer/attendance?from=${encodeURIComponent(appliedFromDate)}&to=${encodeURIComponent(appliedToDate)}`,
     );
-  }, [month]);
+  }, [appliedFromDate, appliedToDate]);
 
   useEffect(() => {
     let active = true;
@@ -2141,19 +2536,31 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
     };
   }, [openAttendanceId]);
 
-  function selectMonth(nextMonth: string) {
-    if (nextMonth === month) return;
-    setMonth(nextMonth);
-    setLoading(true);
+  function applyDateRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (fromDate > toDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
     setError("");
+    setSummaryVisible(true);
+    if (fromDate === appliedFromDate && toDate === appliedToDate) {
+      if (data?.from !== fromDate || data.to !== toDate) void refresh();
+      return;
+    }
+    setAppliedFromDate(fromDate);
+    setAppliedToDate(toDate);
+    setLoading(true);
   }
 
   async function refresh() {
-    setError("");
+    setLoading(true);
     try {
       setData(await loadAttendance());
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to refresh attendance.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -2165,9 +2572,11 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
       await apiRequest("/api/trainer/attendance", "POST");
       setNotice("You are checked in.");
       setNow(Date.now());
+      setError("");
       await refresh();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to check in.");
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -2186,21 +2595,26 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
       );
       setNotice("You are checked out.");
       setNow(Date.now());
+      setError("");
       await refresh();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to check out.");
+      await refresh();
     } finally {
       setBusy(false);
     }
   }
 
-  const selectedSummary = data?.monthlySummaries.find((summary) => summary.month === month);
-  const monthRecords = data?.records.filter((record) => record.localDate.startsWith(month)) ?? [];
-  const selectedMonthMinutes = monthRecords.reduce(
+  const dataMatchesRange = data?.from === appliedFromDate && data.to === appliedToDate;
+  const rangeRecords = dataMatchesRange ? data.records : [];
+  const daysPresent = new Set(rangeRecords.map((record) => record.localDate)).size;
+  const workingMinutes = rangeRecords.reduce(
     (total, record) => total + attendanceMinutes(record, data?.openAttendance?.id ?? null, now),
     0,
   );
-  const checkedInStatus = data?.todayAttendance
+  const checkedInStatus = data?.openAttendance
+    ? "Checked in"
+    : data?.todayAttendance
     ? data.todayAttendance.checkedOutAt ? "Completed" : "Checked in"
     : "Not checked in";
 
@@ -2224,11 +2638,11 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
         )}
         <div className="form-actions">
           {data?.openAttendance ? (
-            <button className="button button-primary" type="button" disabled={busy || loading} onClick={() => void checkOut()}>
+            <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkOut()}>
               {busy ? "Checking out..." : "Check out"}
             </button>
           ) : !data?.todayAttendance ? (
-            <button className="button button-primary" type="button" disabled={busy || loading} onClick={() => void checkIn()}>
+            <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkIn()}>
               {busy ? "Checking in..." : "Check in"}
             </button>
           ) : null}
@@ -2240,76 +2654,66 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
       </section>
 
       <section className="section-card settings-card">
-        <div className="panel-title-row">
-          <div><span className="card-kicker">MONTHLY SUMMARY</span><h2>{formatAttendanceMonth(month)}</h2></div>
-          <div className="form-actions">
-            <button
-              className="action-button"
-              type="button"
-              aria-label="Previous attendance month"
-              onClick={() => selectMonth(shiftAttendanceMonth(month, -1))}
-            >←</button>
-            <select aria-label="Attendance month" value={month} onChange={(event) => selectMonth(event.target.value)}>
-              {(data?.monthlySummaries ?? [{ month, daysPresent: 0, totalMinutes: 0 }]).map((summary) => (
-                <option key={summary.month} value={summary.month}>{formatAttendanceMonth(summary.month)}</option>
-              ))}
-            </select>
-            <button
-              className="action-button"
-              type="button"
-              aria-label="Next attendance month"
-              disabled={month >= currentMonth}
-              onClick={() => selectMonth(shiftAttendanceMonth(month, 1))}
-            >→</button>
+        <form className="panel-title-row attendance-range-form" onSubmit={applyDateRange}>
+          <div><span className="card-kicker">ATTENDANCE SUMMARY</span><h2>Choose date range</h2></div>
+          <div className="attendance-range-fields">
+            <label>
+              From Date
+              <input
+                type="date"
+                aria-label="From Date"
+                max={today}
+                required
+                value={fromDate}
+                onChange={(event) => {
+                  setFromDate(event.target.value);
+                  setSummaryVisible(false);
+                }}
+              />
+            </label>
+            <label>
+              To Date
+              <input
+                type="date"
+                aria-label="To Date"
+                max={today}
+                required
+                value={toDate}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  setSummaryVisible(false);
+                }}
+              />
+            </label>
+            <button className="button button-outline" type="submit" disabled={loading || busy || !fromDate || !toDate}>
+              View Summary
+            </button>
           </div>
-        </div>
-        <div className="stat-grid">
-          <StatCard label="Days present" value={selectedSummary?.daysPresent ?? 0} note="Attendance days" icon="◷" tone="blue" />
-          <StatCard label="Working hours" value={formatAttendanceDuration(selectedMonthMinutes)} note="Based on check-in and checkout times" icon="↗" tone="green" />
-        </div>
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th>Month</th><th>Attendance days</th><th>Total working hours</th></tr></thead>
-            <tbody>
-              {(data?.monthlySummaries ?? []).map((summary) => {
-                const totalMinutes = data
-                  ? data.records
-                  .filter((record) => record.localDate.startsWith(summary.month))
-                  .reduce(
-                    (total, record) => total + attendanceMinutes(record, data.openAttendance?.id ?? null, now),
-                    0,
-                  )
-                  : 0;
-                return (
-                  <tr key={summary.month}>
-                    <td>
-                      <button className="action-button" type="button" onClick={() => selectMonth(summary.month)}>
-                        {formatAttendanceMonth(summary.month)}
-                      </button>
-                    </td>
-                    <td>{summary.daysPresent}</td>
-                    <td>{formatAttendanceDuration(totalMinutes)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        </form>
+        {summaryVisible && loading && (
+          <div className="empty-state"><span className="spinner" /> Generating attendance summary…</div>
+        )}
+        {summaryVisible && !loading && dataMatchesRange && (
+          <div className="stat-grid">
+            <StatCard label="Days present" value={daysPresent} note={`${formatAttendanceDate(appliedFromDate)} – ${formatAttendanceDate(appliedToDate)}`} icon="◷" tone="blue" />
+            <StatCard label="Working hours" value={formatAttendanceDuration(workingMinutes)} note="Based on check-in and checkout times" icon="↗" tone="green" />
+          </div>
+        )}
       </section>
 
       <section className="section-card records-card">
         <div className="panel-title-row">
-          <div><span className="card-kicker">ATTENDANCE HISTORY</span><h2>{formatAttendanceMonth(month)}</h2></div>
-          <span className="record-count">{monthRecords.length} {monthRecords.length === 1 ? "day" : "days"}</span>
+          <div><span className="card-kicker">ATTENDANCE HISTORY</span><h2>{formatAttendanceDate(appliedFromDate)} – {formatAttendanceDate(appliedToDate)}</h2></div>
+          <span className="record-count">{rangeRecords.length} {rangeRecords.length === 1 ? "day" : "days"}</span>
         </div>
-        {loading ? <div className="empty-state"><span className="spinner" /> Loading attendance…</div> : monthRecords.length === 0 ? (
-          <div className="empty-state"><strong>No attendance recorded</strong><p>Check-in and checkout history for this month will appear here.</p></div>
+        {loading ? <div className="empty-state"><span className="spinner" /> Loading attendance…</div> : rangeRecords.length === 0 ? (
+          <div className="empty-state"><strong>No attendance recorded</strong><p>Check-in and checkout history for this date range will appear here.</p></div>
         ) : (
           <div className="table-scroll">
             <table className="data-table">
               <thead><tr><th>Gym date</th><th>Check-in</th><th>Check-out</th><th>Working time</th></tr></thead>
               <tbody>
-                {monthRecords.map((record) => (
+                {rangeRecords.map((record) => (
                   <tr key={record.id}>
                     <td>{formatAttendanceDate(record.localDate)}</td>
                     <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
@@ -2477,10 +2881,13 @@ function editorTitle(module: Module, editing: boolean): string {
 function editorFields(
   module: Module,
   members: Row[],
+  trainers: Row[],
   fees: Row[],
   draft: Record<string, string>,
   onField: (name: string, value: string) => void,
   editing: boolean,
+  role: Role,
+  timeZone: string,
 ) {
   const input = (name: string, label: string, options: { type?: string; required?: boolean; placeholder?: string; min?: string; minLength?: number; step?: string; autoComplete?: string } = {}) => (
     <label className="field" key={name}><span>{label}</span><input type={options.type ?? "text"} required={options.required ?? true} placeholder={options.placeholder} min={options.min} minLength={options.minLength} step={options.step} autoComplete={options.autoComplete} value={draft[name] ?? ""} onChange={(event) => onField(name, event.target.value)} /></label>
@@ -2515,9 +2922,18 @@ function editorFields(
       autoComplete: "new-password",
     }));
   } else if (module === "training" || module === "diets") {
-    fields.push(select("memberId", "Assign to member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
+    const availableMembers = role === "ADMIN"
+      ? members.filter((member) => member.status === "ACTIVE")
+      : members;
+    fields.push(select("memberId", "Assign to member", availableMembers.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
+    if (module === "training" && role === "ADMIN") {
+      fields.push(select("trainerId", "Assign to trainer", trainers.map((trainer) => ({ id: trainer.id, name: trainer.name ?? trainer.email ?? "Trainer" })), "Choose a trainer"));
+    }
     fields.push(input("title", "Title", { placeholder: module === "training" ? "e.g. Strength foundations" : "e.g. Everyday fuel" }));
-    fields.push(textarea("details", module === "training" ? "Plan details" : "Guidance", "Add clear, supportive details."));
+    fields.push(textarea("details", module === "training" ? "Workout plan details" : "Guidance", "Add clear, supportive details."));
+    if (module === "training") {
+      fields.push(textarea("schedule", "Training schedule", "Add preferred workout days and times."));
+    }
   } else if (module === "attendance") {
     fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
   } else if (module === "fees") {
@@ -2528,7 +2944,7 @@ function editorFields(
     if (!editing) {
       fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
     }
-    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: currentMonthLabel() }));
+    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: currentMonthLabel(timeZone) }));
     fields.push(input("amount", "Amount received", { type: "number", min: "0", step: "0.01", placeholder: "e.g. 49.00" }));
     fields.push(
       <label className="field" key="status"><span>Payment status</span><select required value={draft.status ?? "PAID"} onChange={(event) => onField("status", event.target.value)}><option value="PAID">Paid in full</option><option value="PARTIAL">Partial</option><option value="OVERDUE">Overdue</option><option value="REFUNDED">Refunded</option></select></label>,
@@ -2547,7 +2963,13 @@ function editorFields(
   return fields;
 }
 
-function buildRecordPayload(module: Module, draft: Record<string, string>, role: Role, editing: Row | null) {
+function buildRecordPayload(
+  module: Module,
+  draft: Record<string, string>,
+  role: Role,
+  editing: Row | null,
+  timeZone: string,
+) {
   if (module === "members") {
     const payload: Record<string, unknown> = { feeId: draft.feeId || null };
     if (!editing) Object.assign(payload, {
@@ -2566,9 +2988,16 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
       ...(!editing || draft.password ? { password: draft.password } : {}),
     };
   }
-  if (module === "training" || module === "diets") {
-    return { title: draft.title, details: draft.details, memberId: draft.memberId };
+  if (module === "training") {
+    return {
+      title: draft.title,
+      details: draft.details,
+      schedule: draft.schedule,
+      memberId: draft.memberId,
+      ...(role === "ADMIN" ? { trainerId: draft.trainerId } : {}),
+    };
   }
+  if (module === "diets") return { title: draft.title, details: draft.details, memberId: draft.memberId };
   if (module === "attendance") return role === "ADMIN" ? { memberId: draft.memberId } : {};
   if (module === "fees") {
     return { name: draft.name, amountCents: Math.round(Number(draft.amount) * 100), description: draft.description ?? "" };
@@ -2579,7 +3008,7 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
       billingMonth: draft.billingMonth,
       amountCents: Math.round(Number(draft.amount) * 100),
       status: draft.status || "PAID",
-      dueAt: draft.dueAt ? new Date(`${draft.dueAt}T12:00:00`).toISOString() : null,
+      dueAt: draft.dueAt ? dateTimeLocalToISOString(`${draft.dueAt}T12:00`, timeZone) : null,
     };
   }
   if (module === "offers") {
@@ -2587,19 +3016,28 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
       title: draft.title,
       description: draft.description ?? "",
       enabled: draft.enabled === "true",
-      startsAt: draft.startsAt ? new Date(draft.startsAt).toISOString() : null,
-      endsAt: draft.endsAt ? new Date(draft.endsAt).toISOString() : null,
+      startsAt: draft.startsAt ? dateTimeLocalToISOString(draft.startsAt, timeZone) : null,
+      endsAt: draft.endsAt ? dateTimeLocalToISOString(draft.endsAt, timeZone) : null,
     };
   }
   return { name: draft.name, description: draft.description ?? "" };
 }
 
-function editDraft(module: Module, row: Row): Record<string, string> {
+function editDraft(module: Module, row: Row, timeZone: string): Record<string, string> {
   if (module === "members") return { feeId: row.feeId ?? "" };
   if (module === "trainer-management") {
     return { name: row.name ?? "", email: row.email ?? "", phone: row.phone ?? "", password: "" };
   }
-  if (module === "training" || module === "diets") {
+  if (module === "training") {
+    return {
+      title: row.title ?? "",
+      details: row.details ?? "",
+      memberId: row.memberId ?? row.member?.id ?? "",
+      trainerId: row.trainerId ?? row.trainer?.id ?? "",
+      schedule: row.schedule ?? "",
+    };
+  }
+  if (module === "diets") {
     return { title: row.title ?? "", details: row.details ?? "", memberId: row.memberId ?? row.member?.id ?? "" };
   }
   if (module === "fees") {
@@ -2609,17 +3047,22 @@ function editDraft(module: Module, row: Row): Record<string, string> {
     return { amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2), status: row.status ?? "PARTIAL", dueAt: row.dueAt?.slice(0, 10) ?? "" };
   }
   if (module === "offers") {
-    return { title: row.title ?? "", description: row.description ?? "", enabled: String(row.enabled ?? false), startsAt: dateTimeInput(row.startsAt), endsAt: dateTimeInput(row.endsAt) };
+    return { title: row.title ?? "", description: row.description ?? "", enabled: String(row.enabled ?? false), startsAt: dateTimeInput(row.startsAt, timeZone), endsAt: dateTimeInput(row.endsAt, timeZone) };
   }
   if (module === "equipment") return { name: row.name ?? "", description: row.description ?? "" };
   return {};
 }
 
-function tableHeaders(module: Module, admin: boolean): string[] {
+function tableHeaders(module: Module, role: Role): string[] {
+  const admin = role === "ADMIN";
   const values: Record<string, string[]> = {
     members: ["Member", "Email", "Membership fee", "Status"],
     "trainer-management": ["Trainer", "Email", "Contact", "Status"],
-    training: [admin ? "Plan" : "Training plan", ...(admin ? ["Member"] : []), "Details"],
+    training: admin
+      ? ["Plan", "Member", "Trainer", "Schedule", "Workout details"]
+      : role === "TRAINER"
+        ? ["Plan", "Member", "Schedule", "Workout details"]
+        : ["Training plan", "Trainer", "Schedule", "Workout details"],
     diets: [admin ? "Guidance" : "Diet guidance", ...(admin ? ["Member"] : []), "Details"],
     attendance: [admin ? "Member" : "Check-in date", ...(admin ? ["Gym day"] : []), "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
@@ -2630,7 +3073,15 @@ function tableHeaders(module: Module, admin: boolean): string[] {
   return values[module] ?? [];
 }
 
-function tableCells(module: Module, row: Row, admin: boolean, fees: Row[], onUpdate: (resource: string, id: string, payload: unknown) => void) {
+function tableCells(
+  module: Module,
+  row: Row,
+  role: Role,
+  fees: Row[],
+  onUpdate: (resource: string, id: string, payload: unknown) => void,
+  timeZone: string,
+) {
+  const admin = role === "ADMIN";
   const nameCell = (title: string, subtitle?: string) => <td><strong className="cell-title">{title}</strong>{subtitle && <small className="cell-subtitle">{subtitle}</small>}</td>;
   const status = (value: string | undefined, good = value === "ACTIVE" || value === "PAID" || value === "ENABLED") => <span className={`status-pill ${good ? "status-good" : "status-muted"}`}><i />{humanize(value ?? "—")}</span>;
   if (module === "members") {
@@ -2644,20 +3095,29 @@ function tableCells(module: Module, row: Row, admin: boolean, fees: Row[], onUpd
   if (module === "trainer-management") {
     return <>{nameCell(row.name ?? "Trainer")}<td>{row.email}</td><td>{row.phone || "—"}</td><td>{status(row.status)}</td></>;
   }
-  if (module === "training" || module === "diets") {
+  if (module === "training") {
+    return <>
+      {nameCell(row.title ?? "Plan")}
+      {role !== "USER" && <td>{row.member?.name ?? "Member"}</td>}
+      {role !== "TRAINER" && <td>{row.trainer?.name ?? "Unassigned"}</td>}
+      <td className="details-cell">{row.schedule || "Not set"}</td>
+      <td className="details-cell">{row.details}</td>
+    </>;
+  }
+  if (module === "diets") {
     return <>{nameCell(row.title ?? "Plan")}{admin && <td>{row.member?.name ?? "Member"}</td>}<td className="details-cell">{row.details}</td></>;
   }
   if (module === "attendance") {
-    return <>{nameCell(admin ? row.user?.name ?? "Member" : row.localDate ?? "Check-in")}{admin && <td>{row.localDate}</td>}<td>{formatDate(row.checkedAt)}</td></>;
+    return <>{nameCell(admin ? row.user?.name ?? "Member" : row.localDate ?? "Check-in")}{admin && <td>{row.localDate}</td>}<td>{formatDate(row.checkedAt, timeZone)}</td></>;
   }
   if (module === "fees") {
     return <>{nameCell(row.name ?? "Membership")}{<td className="amount-cell">{money(row.amountCents)}<small> / month</small></td>}<td className="details-cell">{row.description || "—"}</td><td>{status(row.active ? "ACTIVE" : "INACTIVE")}</td></>;
   }
   if (module === "payments") {
-    return <>{admin && nameCell(row.member?.name ?? "Member")}<td>{row.billingMonth}</td><td className="amount-cell">{money(row.amountCents)}{row.expectedCents !== undefined && row.amountCents !== row.expectedCents && <small> of {money(row.expectedCents)}</small>}</td><td>{status(row.status, row.status === "PAID" && (row.amountCents ?? 0) >= (row.expectedCents ?? 0))}</td><td>{formatDate(row.dueAt)}</td></>;
+    return <>{admin && nameCell(row.member?.name ?? "Member")}<td>{row.billingMonth}</td><td className="amount-cell">{money(row.amountCents)}{row.expectedCents !== undefined && row.amountCents !== row.expectedCents && <small> of {money(row.expectedCents)}</small>}</td><td>{status(row.status, row.status === "PAID" && (row.amountCents ?? 0) >= (row.expectedCents ?? 0))}</td><td>{formatDate(row.dueAt, timeZone)}</td></>;
   }
   if (module === "offers") {
-    return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
+    return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt, timeZone) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt, timeZone)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
   }
   return <>{nameCell(row.name ?? "Equipment")}<td className="details-cell">{row.description || "—"}</td></>;
 }
@@ -2674,7 +3134,7 @@ function GymSettings({
   onRemoveLogo: () => Promise<void>;
 }) {
   const [name, setName] = useState(gym?.name ?? "");
-  const [timezone, setTimezone] = useState(gym?.timezone ?? "UTC");
+  const [timezone, setTimezone] = useState(gym?.timezone ?? DEFAULT_TIME_ZONE);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -2731,7 +3191,7 @@ function PlatformPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const [gymDraft, setGymDraft] = useState({ name: "", slug: "", timezone: "UTC" });
+  const [gymDraft, setGymDraft] = useState({ name: "", slug: "", timezone: DEFAULT_TIME_ZONE });
   const [accountDraft, setAccountDraft] = useState({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
   const [activeModal, setActiveModal] = useState<"workspace" | "account" | null>(null);
   const [formError, setFormError] = useState("");
@@ -2797,7 +3257,7 @@ function PlatformPanel({
                 : "Account created.",
         );
       }
-      if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: "UTC" });
+      if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: DEFAULT_TIME_ZONE });
       else setAccountDraft({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
       setActiveModal(null);
       try {
@@ -2844,7 +3304,7 @@ function PlatformPanel({
               <form className="form-stack" onSubmit={(event) => void submit(event, "create-gym")}>
                 <label className="field"><span>Gym name</span><input autoFocus required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => setGymDraft({ ...gymDraft, name: event.target.value })} placeholder="Northside Strength" /></label>
                 <label className="field"><span>Workspace slug</span><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} onChange={(event) => setGymDraft({ ...gymDraft, slug: event.target.value.toLowerCase() })} placeholder="northside-strength" /></label>
-                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="America/Los_Angeles" /></label>
+                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="Asia/Kolkata" /></label>
                 <button className="button button-primary" disabled={busy}>{busy ? "Creating..." : "Create workspace"}</button>
               </form>
             ) : (
@@ -2897,7 +3357,7 @@ function PlatformPanel({
             </article>
             <article className="workspace-detail-item">
               <span>Created</span>
-              <strong>{formatDate(selectedWorkspace.createdAt)}</strong>
+              <strong>{formatDate(selectedWorkspace.createdAt, selectedWorkspace.timezone)}</strong>
             </article>
           </div>
         </dialog>
@@ -3560,10 +4020,10 @@ function ProfilePanel({
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
-  if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your monthly working hours.";
+  if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
-  if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : "A quick view of gym check-ins and daily momentum.";
+  if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : role === "ADMIN" ? "Switch between member and trainer attendance to monitor your gym." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
@@ -3628,11 +4088,11 @@ function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "there";
 }
 
-function greeting(): string {
-  const hour = new Date().getHours();
+function greeting(timeZone = DEFAULT_TIME_ZONE): string {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
   return hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
 }
 
-function currentMonthLabel(): string {
-  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(new Date());
+function currentMonthLabel(timeZone = DEFAULT_TIME_ZONE): string {
+  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone }).format(new Date());
 }

@@ -12,7 +12,7 @@ model Gym {
   id          String     @id @default(cuid())
   name        String
   slug        String     @unique
-  timezone    String     @default("UTC")
+  timezone    String     @default("Asia/Kolkata")
   logoUrl     String?
   status      String     @default("ACTIVE")
   createdAt   DateTime   @default(now())
@@ -53,6 +53,7 @@ model User {
   sessions     Session[]
   training     TrainingPlan[] @relation("TrainingMember")
   assignedTraining TrainingPlan[] @relation("TrainingCreator")
+  coachedTraining TrainingPlan[] @relation("TrainingCoach")
   diets        DietPlan[] @relation("DietMember")
   assignedDiets DietPlan[] @relation("DietCreator")
   attendance   Attendance[]
@@ -138,16 +139,20 @@ model TrainingPlan {
   id          String   @id @default(cuid())
   gymId       String
   memberId    String
+  trainerId   String?
   createdById String
   title       String
   details     String
+  schedule    String   @default("")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
   member      User     @relation("TrainingMember", fields: [memberId], references: [id], onDelete: Cascade)
+  trainer     User?    @relation("TrainingCoach", fields: [trainerId], references: [id], onDelete: SetNull)
   createdBy   User     @relation("TrainingCreator", fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([gymId, memberId])
+  @@index([gymId, trainerId])
 }
 
 model DietPlan {

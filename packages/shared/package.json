@@ -7,6 +7,7 @@
     "./auth-types": "./src/auth-types.ts",
     "./session-constants": "./src/session-constants.ts",
     "./ticket-types": "./src/ticket-types.ts",
-    "./member-profile": "./src/member-profile.ts"
+    "./member-profile": "./src/member-profile.ts",
+    "./timezone": "./src/timezone.ts"
   }
 }

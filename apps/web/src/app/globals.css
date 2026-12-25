@@ -169,6 +169,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .editor-card, .settings-card { padding: 20px; }
 .panel-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 17px; }
 .panel-title-row h2, .settings-card h2 { margin: 6px 0 0; font: 700 17px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
+.attendance-view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.attendance-range-form { flex-wrap: wrap; align-items: flex-end; }
+.attendance-range-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.attendance-range-fields label { display: grid; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.attendance-range-fields input { min-height: 41px; padding: 8px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .editor-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 13px; }
 .editor-form .field-span { grid-column: span 2; }
 .editor-form .check-field { grid-column: span 2; }
@@ -415,6 +420,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .inline-note button { margin-left: 26px; }
   .page-footer { padding: 15px 16px; }
   .editor-card, .settings-card { padding: 15px; }
+  .attendance-range-form { align-items: stretch; flex-direction: column; }
+  .attendance-range-fields { width: 100%; }
+  .attendance-range-fields label { flex: 1; min-width: 120px; }
+  .attendance-range-fields > .button { width: 100%; }
   .editor-form { grid-template-columns: 1fr; gap: 12px; }
   .editor-form .field-span, .editor-form .check-field { grid-column: auto; }
   .editor-form > .button { width: 100%; }

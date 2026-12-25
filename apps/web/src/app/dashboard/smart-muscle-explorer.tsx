@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import {
@@ -203,8 +204,10 @@ function AnatomyFigure({
 
 export default function SmartMuscleExplorer({
   memberContext,
+  timeZone = DEFAULT_TIME_ZONE,
 }: {
   memberContext: MemberExerciseContext | null;
+  timeZone?: string;
 }) {
   const [gender, setGender] = useState<GenderModel>("female");
   const [view, setView] = useState<BodyView>("front");
@@ -403,7 +406,7 @@ export default function SmartMuscleExplorer({
               <div className="assigned-plan-list">
                 {assignedPlans.map((plan) => (
                   <article className="assigned-plan" key={plan.id}>
-                    <div className="assigned-plan-heading"><strong>{plan.title}</strong><time>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(plan.updatedAt))}</time></div>
+                    <div className="assigned-plan-heading"><strong>{plan.title}</strong><time>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(new Date(plan.updatedAt))}</time></div>
                     <p>{plan.details}</p>
                   </article>
                 ))}

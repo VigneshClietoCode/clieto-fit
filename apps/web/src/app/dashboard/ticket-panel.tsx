@@ -10,6 +10,7 @@ import {
   type TicketStatus,
 } from "@clieto-fit/shared/ticket-types";
 import type { Role } from "@clieto-fit/shared/auth-types";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 
@@ -75,11 +76,11 @@ function ticketNumber(ticket: Ticket): string {
   return `INC${String(ticket.ticketNumber).padStart(6, "0")}`;
 }
 
-function formatDateTime(value: string): string {
+function formatDateTime(value: string, timeZone: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }).format(date);
 }
 
 function label(value: string): string {
@@ -103,11 +104,13 @@ function nextStatuses(status: TicketStatus): TicketStatus[] {
 
 export default function TicketPanel({
   role,
+  timeZone = DEFAULT_TIME_ZONE,
   phone,
   refreshKey,
   onActivity,
 }: {
   role: Role;
+  timeZone?: string;
   phone: string | null;
   refreshKey: number;
   onActivity: () => void;
@@ -291,7 +294,7 @@ export default function TicketPanel({
                 <span className="ticket-list-top"><strong>{ticketNumber(ticket)}</strong><span className={`ticket-status status-${ticket.status.toLowerCase()}`}>{TICKET_STATUS_LABELS[ticket.status]}</span></span>
                 <strong className="ticket-subject">{ticket.subject}</strong>
                 <span className="ticket-list-meta">{TICKET_CATEGORY_LABELS[ticket.category] ?? label(ticket.category)} · <span className={`ticket-priority priority-${ticket.priority.toLowerCase()}`}>{label(ticket.priority)}</span></span>
-                <small>{isPlatformAdmin ? `${ticket.reporter.name} · ${requesterRole(ticket.reporter.role)} · ${ticket.gym.name}` : `Updated ${formatDateTime(ticket.updatedAt)}`}</small>
+                <small>{isPlatformAdmin ? `${ticket.reporter.name} · ${requesterRole(ticket.reporter.role)} · ${ticket.gym.name}` : `Updated ${formatDateTime(ticket.updatedAt, timeZone)}`}</small>
               </button>
             ))}
           </div>
@@ -309,7 +312,7 @@ export default function TicketPanel({
             </div>
             <div className="ticket-metadata">
               <div><small>Priority</small><strong className={`ticket-priority priority-${selected.priority.toLowerCase()}`}>{label(selected.priority)}</strong></div>
-              <div><small>Submitted</small><strong>{formatDateTime(selected.createdAt)}</strong></div>
+              <div><small>Submitted</small><strong>{formatDateTime(selected.createdAt, timeZone)}</strong></div>
               <div><small>Assigned to</small><strong>{selected.assignedTo.name}</strong></div>
               {isPlatformAdmin && <div><small>Created by</small><strong>{selected.reporter.name} · {requesterRole(selected.reporter.role)}</strong></div>}
               {isPlatformAdmin && <div><small>Gym</small><strong>{selected.gym.name}</strong></div>}
@@ -331,7 +334,7 @@ export default function TicketPanel({
             )}
 
             {selected.resolutionNotes && (
-              <div className="ticket-resolution"><span className="card-kicker">RESOLUTION</span><p>{selected.resolutionNotes}</p>{selected.resolvedAt && <small>Resolved {formatDateTime(selected.resolvedAt)}</small>}</div>
+              <div className="ticket-resolution"><span className="card-kicker">RESOLUTION</span><p>{selected.resolutionNotes}</p>{selected.resolvedAt && <small>Resolved {formatDateTime(selected.resolvedAt, timeZone)}</small>}</div>
             )}
 
             <div className="ticket-conversation">
@@ -340,7 +343,7 @@ export default function TicketPanel({
                 <div className="ticket-comments">
                   {selected.comments.slice().reverse().map((item) => (
                     <article className="ticket-comment" key={item.id}>
-                      <div><strong>{item.author.name}</strong><span>{item.author.role === "PLATFORM_ADMIN" ? "Platform Administrator" : item.author.role === "ADMIN" ? "Gym Admin" : item.author.role === "TRAINER" ? "Trainer" : "Member"}</span><time>{formatDateTime(item.createdAt)}</time></div>
+                      <div><strong>{item.author.name}</strong><span>{item.author.role === "PLATFORM_ADMIN" ? "Platform Administrator" : item.author.role === "ADMIN" ? "Gym Admin" : item.author.role === "TRAINER" ? "Trainer" : "Member"}</span><time>{formatDateTime(item.createdAt, timeZone)}</time></div>
                       <p>{item.body}</p>
                     </article>
                   ))}
