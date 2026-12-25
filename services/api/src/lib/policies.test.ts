@@ -5,6 +5,7 @@ import {
   currentBillingMonth,
   billingMonthForTimeZone,
   canTransitionTicketStatus,
+  isValidLocalDate,
   isPaymentFullyPaid,
   localDateForTimeZone,
   summarizeTrainerAttendance,
@@ -16,6 +17,12 @@ test("attendance dates use the gym timezone, including day boundaries", () => {
   const instant = new Date("2026-03-01T01:30:00.000Z");
   assert.equal(localDateForTimeZone(instant, "America/Los_Angeles"), "2026-02-28");
   assert.equal(localDateForTimeZone(instant, "Asia/Kolkata"), "2026-03-01");
+});
+
+test("attendance date filters accept real calendar dates only", () => {
+  assert.equal(isValidLocalDate("2026-12-25"), true);
+  assert.equal(isValidLocalDate("2026-02-29"), false);
+  assert.equal(isValidLocalDate("12/25/2026"), false);
 });
 
 test("trainer attendance summaries count completed and active shift hours", () => {
@@ -70,7 +77,7 @@ test("gym admins, trainers, and members can create support tickets", () => {
 });
 
 test("billing periods use a stable YYYY-MM format", () => {
-  assert.equal(currentBillingMonth(new Date("2026-01-31T23:59:00.000Z")), "2026-01");
+  assert.equal(currentBillingMonth(new Date("2026-01-31T20:00:00.000Z")), "2026-02");
   assert.equal(
     billingMonthForTimeZone(new Date("2026-03-01T02:00:00.000Z"), "America/Los_Angeles"),
     "2026-02",

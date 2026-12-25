@@ -31,6 +31,7 @@ import {
 } from "./src/api";
 import MemberProfileScreen from "./src/MemberProfileScreen";
 import type { MemberProfileResponse } from "@clieto-fit/shared/member-profile";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import type {
   PortalMetrics,
   PortalResponse,
@@ -107,12 +108,12 @@ function money(cents?: number | null): string {
   }).format(cents / 100);
 }
 
-function displayDate(value?: string | null): string {
+function displayDate(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(date);
 }
 
 function roleName(role: Role): string {
@@ -315,9 +316,11 @@ function MetricCard({
 function RecordCard({
   record,
   section,
+  timeZone,
 }: {
   record: RecordSummary;
   section: Exclude<Section, "overview">;
+  timeZone: string;
 }) {
   let title = "Record";
   let detail = "";
@@ -334,7 +337,7 @@ function RecordCard({
   } else if (section === "attendance") {
     title = record.user?.name ?? "Check-in";
     detail = record.localDate ? `Gym date · ${record.localDate}` : "";
-    meta = record.checkedAt ? displayDate(record.checkedAt) : "";
+    meta = record.checkedAt ? displayDate(record.checkedAt, timeZone) : "";
   } else if (section === "fees") {
     title = record.name ?? "Fee";
     detail = record.description ?? "";
@@ -441,6 +444,7 @@ function Dashboard({
   onLogout: () => Promise<void>;
 }) {
   const { width } = useWindowDimensions();
+  const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
   const [section, setSection] = useState<Section>("overview");
   const [portal, setPortal] = useState<PortalResponse | null>(null);
   const [memberProfile, setMemberProfile] = useState<MemberProfileResponse | null>(null);
@@ -772,7 +776,7 @@ function Dashboard({
               )}
               {principal.role === "USER" && portal?.metrics.dueAt ? (
                 <Text style={styles.dueText}>
-                  Payment due · {displayDate(portal.metrics.dueAt)}
+                  Payment due · {displayDate(portal.metrics.dueAt, timeZone)}
                 </Text>
               ) : null}
               <Text style={styles.privacyNote}>
@@ -847,6 +851,7 @@ function Dashboard({
                       key={record.id}
                       record={record}
                       section={section}
+                      timeZone={timeZone}
                     />
                   ))}
                 </View>

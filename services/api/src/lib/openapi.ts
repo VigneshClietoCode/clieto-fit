@@ -388,28 +388,99 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/gym/trainer-attendance": {
+      get: {
+        tags: ["Trainer Attendance"],
+        summary: "List trainer attendance for the current gym",
+        description:
+          "Available to Gym Administrators. Results are scoped to the current gym and use its timezone. Date filters default to the current month through today; at most 500 records are returned.",
+        security: sessionSecurity,
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        responses: {
+          "200": jsonResponse("Trainer attendance records for the selected date range.", {
+            type: "object",
+            properties: {
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
+              today: { type: "string", format: "date" },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+              hasMore: { type: "boolean" },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Trainer Attendance"],
+        summary: "Record a trainer check-in for the current gym",
+        description:
+          "Available to Gym Administrators. Records an active Trainer's check-in for the current gym-local day.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["trainerId"],
+          properties: { trainerId: { type: "string", description: "Active Trainer CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Trainer checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/trainer/attendance": {
       get: {
         tags: ["Trainer Attendance"],
-        summary: "Read trainer attendance and monthly summaries",
-        description: "Returns only the signed-in Trainer's attendance for their gym and the selected month window.",
+        summary: "Read trainer attendance for a date range",
+        description: "Returns only the signed-in Trainer's attendance for their gym and the selected date range.",
         security: sessionSecurity,
-        parameters: [{
-          name: "month",
-          in: "query",
-          required: false,
-          schema: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$" },
-        }],
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
         responses: {
-          "200": jsonResponse("Trainer attendance history and monthly summaries.", {
+          "200": jsonResponse("Trainer attendance history for the selected date range.", {
             type: "object",
             properties: {
-              month: { type: "string" },
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
               today: { type: "string", format: "date" },
               todayAttendance: { type: "object", nullable: true, additionalProperties: true },
               openAttendance: { type: "object", nullable: true, additionalProperties: true },
               records: { type: "array", items: { type: "object", additionalProperties: true } },
-              monthlySummaries: { type: "array", items: { type: "object", additionalProperties: true } },
             },
           }),
           "400": responseRef,
@@ -465,9 +536,23 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "List records for a resource",
         description:
-          "Resources: members, trainers, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role.",
+          "Resources: members, trainers, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role. Gym Administrators can filter attendance by from and to local dates.",
         security: sessionSecurity,
-        parameters: [{ $ref: "#/components/parameters/Resource" }],
+        parameters: [
+          { $ref: "#/components/parameters/Resource" },
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
         responses: {
           "200": jsonResponse("Resource records.", schemaRef("RecordListResponse")),
           "401": responseRef,
@@ -480,7 +565,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Create a resource record",
         description:
-          "Attendance may be recorded by a member or administrator; trainers create training plans for their own gym. Other resource creation requires a Gym Admin.",
+          "Gym Administrators can assign a training plan to a member and active Trainer; Trainers create plans assigned to themselves. Other resource creation requires a Gym Admin.",
         security: sessionSecurity,
         parameters: [{ $ref: "#/components/parameters/Resource" }],
         requestBody: jsonRequest(schemaRef("RecordCreateRequest")),
@@ -500,7 +585,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Update a resource record",
         description:
-          "Available to gym administrators for members, training, diets, fees, payments, offers, and equipment.",
+          "Gym Administrators can update all training plans. Trainers can update only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -526,7 +611,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Delete a resource record",
         description:
-          "Available to gym administrators for attendance, training, diets, fees, offers, and equipment.",
+          "Gym Administrators can delete all training plans. Trainers can delete only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -740,12 +825,12 @@ export const openApiDocument = {
         oneOf: [
           {
             type: "object",
-            required: ["action", "name", "slug", "timezone"],
+            required: ["action", "name", "slug"],
             properties: {
               action: { type: "string", enum: ["create-gym"] },
               name: { type: "string", minLength: 2, maxLength: 100 },
               slug: { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$", maxLength: 60 },
-              timezone: { type: "string", minLength: 1, maxLength: 80 },
+              timezone: { type: "string", minLength: 1, maxLength: 80, default: "Asia/Kolkata" },
             },
           },
           {
@@ -946,6 +1031,8 @@ export const openApiDocument = {
               title: { type: "string", minLength: 2, maxLength: 120 },
               details: { type: "string", minLength: 1, maxLength: 10000 },
               memberId: { type: "string", description: "Member CUID." },
+              trainerId: { type: "string", description: "Active Trainer CUID. Required for Gym Administrators; Trainers are assigned automatically." },
+              schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
             },
           },
           {
@@ -994,7 +1081,7 @@ export const openApiDocument = {
           },
         ],
         description:
-          "Body depends on resource. Attendance accepts memberId; training and diets use title/details/memberId; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
+          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
       },
       RecordUpdateRequest: {
         anyOf: [
@@ -1015,6 +1102,8 @@ export const openApiDocument = {
               title: { type: "string", minLength: 2, maxLength: 120 },
               details: { type: "string", minLength: 1, maxLength: 10000 },
               memberId: { type: "string" },
+              trainerId: { type: "string", description: "Active Trainer CUID; Gym Administrators only." },
+              schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
             },
             minProperties: 1,
           },

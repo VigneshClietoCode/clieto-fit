@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import {
   gymAdminProfileOnboardingSchema,
   isMemberProfileComplete,
   memberProfileUpdateSchema,
 } from "./member-profile";
+import { localDateForTimeZone } from "./policies";
 
 test("profile completion requires a name, valid birth date, and valid phone", () => {
   const member = {
@@ -30,7 +32,7 @@ test("profile updates allow optional disclosures and valid multi-select goals", 
 });
 
 test("profile updates reject future birth dates, invalid goals, and non-positive measurements", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateForTimeZone(new Date(), DEFAULT_TIME_ZONE);
   const tomorrow = new Date(`${today}T00:00:00.000Z`);
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const futureDate = tomorrow.toISOString().slice(0, 10);

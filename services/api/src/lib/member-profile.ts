@@ -9,9 +9,11 @@ import {
   type MemberProfileResponse,
   type ProfileScreeningStatus,
 } from "@clieto-fit/shared/member-profile";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
+import { localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
 
 const optionalText = (max: number) =>
@@ -23,7 +25,7 @@ function isValidDateOfBirth(value: string): boolean {
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) &&
     date.toISOString().slice(0, 10) === value &&
-    value <= new Date().toISOString().slice(0, 10);
+    value <= localDateForTimeZone(new Date(), DEFAULT_TIME_ZONE);
 }
 
 const dateOfBirthSchema = z.string()

@@ -15,8 +15,9 @@ import {
   sendMemberWelcomeEmail,
   sendTrainerWelcomeEmail,
 } from "@/lib/email";
-import { localDateForTimeZone } from "@/lib/policies";
+import { isValidLocalDate, localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ resource: string }> };
@@ -64,7 +65,22 @@ async function assertMemberInGym(memberId: string, gymId: string) {
   return member;
 }
 
-async function listResource(resource: Resource, principal: Awaited<ReturnType<typeof requirePrincipal>>) {
+async function assertTrainerInGym(trainerId: string, gymId: string) {
+  const trainer = await db.user.findFirst({
+    where: { id: trainerId, gymId, role: "TRAINER", status: "ACTIVE" },
+    select: { id: true },
+  });
+  if (!trainer) throw new ApiError("Active trainer not found in this gym.", 404);
+  return trainer;
+}
+
+type AttendanceDateRange = { from: string; to: string };
+
+async function listResource(
+  resource: Resource,
+  principal: Awaited<ReturnType<typeof requirePrincipal>>,
+  attendanceRange?: AttendanceDateRange,
+) {
   const gymId = requireGymId(principal);
   const isAdmin = principal.role === "ADMIN";
   const isTrainer = principal.role === "TRAINER";
@@ -114,8 +130,21 @@ async function listResource(resource: Resource, principal: Awaited<ReturnType<ty
 
   if (resource === "training") {
     return db.trainingPlan.findMany({
-      where: isAdmin || isTrainer ? { gymId } : { gymId, memberId: principal.id },
-      include: isAdmin || isTrainer ? { member: { select: { id: true, name: true } } } : undefined,
+      where: isAdmin
+        ? { gymId }
+        : isTrainer
+          ? {
+              gymId,
+              OR: [
+                { trainerId: principal.id },
+                { trainerId: null, createdById: principal.id },
+              ],
+            }
+          : { gymId, memberId: principal.id },
+      include: {
+        member: { select: { id: true, name: true } },
+        trainer: { select: { id: true, name: true } },
+      },
       orderBy: { updatedAt: "desc" },
     });
   }
@@ -128,7 +157,9 @@ async function listResource(resource: Resource, principal: Awaited<ReturnType<ty
   }
   if (resource === "attendance") {
     return db.attendance.findMany({
-      where: isAdmin ? { gymId } : { gymId, userId: principal.id },
+      where: isAdmin
+        ? { gymId, ...(attendanceRange ? { localDate: { gte: attendanceRange.from, lte: attendanceRange.to } } : {}) }
+        : { gymId, userId: principal.id },
       include: isAdmin ? { user: { select: { id: true, name: true } } } : undefined,
       orderBy: { checkedAt: "desc" },
       take: 200,
@@ -192,6 +223,10 @@ const assignedPlanSchema = z.object({
   details: z.string().trim().min(1).max(10000),
   memberId: z.string().cuid(),
 });
+const trainingPlanSchema = assignedPlanSchema.extend({
+  trainerId: z.string().cuid().optional(),
+  schedule: z.string().trim().max(5000).default(""),
+});
 const attendanceSchema = z.object({ memberId: z.string().cuid().optional() });
 const feeSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -217,13 +252,36 @@ const equipmentSchema = z.object({
   description: z.string().trim().max(2000).default(""),
 });
 
-async function getRecords(_request: Request, context: RouteContext) {
+async function getRecords(request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
     requireRoles(principal, ["ADMIN", "TRAINER", "USER"]);
-    const { resource: resourceName } = await context.params;
+    const resource = parseResource((await context.params).resource);
+    let attendanceRange: AttendanceDateRange | undefined;
+    if (resource === "attendance" && principal.role === "ADMIN") {
+      const searchParams = new URL(request.url).searchParams;
+      const from = searchParams.get("from");
+      const to = searchParams.get("to");
+      if (from !== null || to !== null) {
+        const today = localDateForTimeZone(
+          new Date(),
+          principal.gymTimezone ?? DEFAULT_TIME_ZONE,
+        );
+        if (
+          !from ||
+          !to ||
+          !isValidLocalDate(from) ||
+          !isValidLocalDate(to) ||
+          from > to ||
+          to > today
+        ) {
+          throw new ApiError("Choose a valid attendance date range.", 400);
+        }
+        attendanceRange = { from, to };
+      }
+    }
     return NextResponse.json({
-      records: await listResource(parseResource(resourceName), principal),
+      records: await listResource(resource, principal, attendanceRange),
     });
   } catch (error) {
     return handleApiError(error);
@@ -248,7 +306,7 @@ async function createRecord(request: Request, context: RouteContext) {
       await assertMemberInGym(memberId, gymId);
       const localDate = localDateForTimeZone(
         new Date(),
-        principal.gymTimezone ?? "UTC",
+        principal.gymTimezone ?? DEFAULT_TIME_ZONE,
       );
       record = await db.attendance.create({
         data: { gymId, userId: memberId, localDate },
@@ -307,18 +365,35 @@ async function createRecord(request: Request, context: RouteContext) {
         }
       } else if (resource === "training" || resource === "diets") {
         requireRoles(principal, resource === "training" ? ["ADMIN", "TRAINER"] : ["ADMIN"]);
-        const input = assignedPlanSchema.parse(body);
-        await assertMemberInGym(input.memberId, gymId);
-        record =
-          resource === "training"
-            ? await db.trainingPlan.create({
-                data: { ...input, gymId, createdById: principal.id },
-                include: { member: { select: { id: true, name: true } } },
-              })
-            : await db.dietPlan.create({
-                data: { ...input, gymId, createdById: principal.id },
-                include: { member: { select: { id: true, name: true } } },
-              });
+        if (resource === "training") {
+          const input = trainingPlanSchema.parse(body);
+          await assertMemberInGym(input.memberId, gymId);
+          const trainerId = principal.role === "TRAINER" ? principal.id : input.trainerId;
+          if (!trainerId) throw new ApiError("Assign this training plan to a trainer.", 400);
+          await assertTrainerInGym(trainerId, gymId);
+          record = await db.trainingPlan.create({
+            data: {
+              title: input.title,
+              details: input.details,
+              schedule: input.schedule,
+              memberId: input.memberId,
+              trainerId,
+              gymId,
+              createdById: principal.id,
+            },
+            include: {
+              member: { select: { id: true, name: true } },
+              trainer: { select: { id: true, name: true } },
+            },
+          });
+        } else {
+          const input = assignedPlanSchema.parse(body);
+          await assertMemberInGym(input.memberId, gymId);
+          record = await db.dietPlan.create({
+            data: { ...input, gymId, createdById: principal.id },
+            include: { member: { select: { id: true, name: true } } },
+          });
+        }
       } else if (resource === "fees") {
         requireRoles(principal, ["ADMIN"]);
         record = await db.feeStructure.create({

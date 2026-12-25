@@ -6,21 +6,15 @@ import {
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import {
-  billingMonthForTimeZone,
+  isValidLocalDate,
   localDateForTimeZone,
-  summarizeTrainerAttendance,
 } from "@/lib/policies";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { NextResponse } from "next/server";
 
 function requireGymId(gymId: string | null): string {
   if (!gymId) throw new ApiError("Gym access is required.", 403);
   return gymId;
-}
-
-function offsetMonth(month: string, offset: number): string {
-  const [year, monthNumber] = month.split("-").map(Number);
-  const date = new Date(Date.UTC(year, monthNumber - 1 + offset, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 async function getTrainerAttendance(request: Request) {
@@ -29,21 +23,20 @@ async function getTrainerAttendance(request: Request) {
     requireRoles(principal, ["TRAINER"]);
     const gymId = requireGymId(principal.gymId);
     const now = new Date();
-    const currentMonth = billingMonthForTimeZone(now, principal.gymTimezone ?? "UTC");
-    const month = new URL(request.url).searchParams.get("month") ?? currentMonth;
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > currentMonth) {
-      throw new ApiError("Choose a valid attendance month.", 400);
+    const today = localDateForTimeZone(now, principal.gymTimezone ?? DEFAULT_TIME_ZONE);
+    const searchParams = new URL(request.url).searchParams;
+    const from = searchParams.get("from") ?? `${today.slice(0, 7)}-01`;
+    const to = searchParams.get("to") ?? today;
+    if (!isValidLocalDate(from) || !isValidLocalDate(to) || from > to || to > today) {
+      throw new ApiError("Choose a valid attendance date range.", 400);
     }
 
-    const startDate = `${offsetMonth(month, -11)}-01`;
-    const endDate = `${offsetMonth(month, 1)}-01`;
-    const today = localDateForTimeZone(now, principal.gymTimezone ?? "UTC");
     const [records, openAttendance, todayAttendance] = await Promise.all([
       db.trainerAttendance.findMany({
         where: {
           gymId,
           trainerId: principal.id,
-          localDate: { gte: startDate, lt: endDate },
+          localDate: { gte: from, lte: to },
         },
         select: {
           id: true,
@@ -70,26 +63,13 @@ async function getTrainerAttendance(request: Request) {
       }),
     ]);
 
-    const summariesByMonth = new Map(
-      summarizeTrainerAttendance(records, openAttendance?.id ?? null, now)
-        .map((summary) => [summary.month, summary]),
-    );
-    const monthlySummaries = Array.from({ length: 12 }, (_, index) => {
-      const summaryMonth = offsetMonth(month, -index);
-      return summariesByMonth.get(summaryMonth) ?? {
-        month: summaryMonth,
-        daysPresent: 0,
-        totalMinutes: 0,
-      };
-    });
-
     return NextResponse.json({
-      month,
+      from,
+      to,
       today,
       todayAttendance,
       openAttendance,
       records,
-      monthlySummaries,
     });
   } catch (error) {
     return handleApiError(error);
@@ -104,7 +84,7 @@ async function checkInTrainer() {
     const checkedInAt = new Date();
     const localDate = localDateForTimeZone(
       checkedInAt,
-      principal.gymTimezone ?? "UTC",
+      principal.gymTimezone ?? DEFAULT_TIME_ZONE,
     );
 
     const attendance = await db.$transaction(async (transaction) => {
