@@ -8,6 +8,7 @@ import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
   type GymAdminProfileResponse,
+  MEMBER_PROFILE_DECLARATION_STEP_INDEX,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
   PROFILE_SCREENING_STATUSES,
   type FitnessGoal,
@@ -3841,7 +3842,8 @@ function onboardingFieldsForStep(
       dietaryPreference: profile.dietaryPreference,
     };
   }
-  return { fitnessGoals: profile.fitnessGoals };
+  if (step === 5) return { fitnessGoals: profile.fitnessGoals };
+  return {};
 }
 
 function ProfilePanel({
@@ -3864,18 +3866,13 @@ function ProfilePanel({
   onUpdated: () => Promise<void>;
 }) {
   const [profile, setProfile] = useState(initialProfile.profile);
+  const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [wizardError, setWizardError] = useState("");
-  const onboardingDialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = onboardingDialogRef.current;
-    if (!onboardingComplete && dialog && !dialog.open) dialog.showModal();
-  }, [onboardingComplete]);
 
   function updateTextField<K extends MemberProfileTextField>(key: K, value: MemberProfile[K]) {
     setProfile((current) => ({ ...current, [key]: value }));
@@ -3905,6 +3902,10 @@ function ProfilePanel({
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (profile.fitnessGoals.length === 0) {
+      onError("Select at least one fitness goal before saving your profile.");
+      return;
+    }
     setBusy(true);
     onError("");
     try {
@@ -3934,6 +3935,24 @@ function ProfilePanel({
 
   async function submitOnboardingStep(skip: boolean, event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    if (
+      !skip &&
+      onboardingStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX &&
+      !declarationAccepted
+    ) {
+      setWizardError("Accept the member declaration to continue.");
+      onError("Accept the member declaration to continue.");
+      return;
+    }
+    if (
+      !skip &&
+      onboardingStep === MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1 &&
+      profile.fitnessGoals.length === 0
+    ) {
+      setWizardError("Select at least one fitness goal to continue.");
+      onError("Select at least one fitness goal to continue.");
+      return;
+    }
     setBusy(true);
     setWizardError("");
     onError("");
@@ -3944,6 +3963,9 @@ function ProfilePanel({
         {
           stepIndex: onboardingStep,
           skip,
+          ...(onboardingStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX
+            ? { declarationAccepted }
+            : {}),
           profile: skip
             ? {}
             : onboardingFieldsForStep(onboardingStep, profile, mobileNumber),
@@ -4095,7 +4117,8 @@ function ProfilePanel({
     </section>,
     <section className="section-card settings-card profile-section-card" key="goals">
       <span className="card-kicker">FITNESS GOALS</span>
-      <h2>What would you like to work toward?</h2>
+      <h2>What would you like to work toward? <b className="required-field-mark">Required</b></h2>
+      {profile.fitnessGoals.length === 0 && <p className="profile-required-notice muted">Select at least one fitness goal.</p>}
       <div className="fitness-goals-grid">
         {FITNESS_GOALS.map((goal) => (
           <label className="fitness-goal-option" key={goal}>
@@ -4120,12 +4143,7 @@ function ProfilePanel({
     const activeStep = Math.min(onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1);
     return (
       <div className="member-profile-onboarding">
-        <dialog
-          ref={onboardingDialogRef}
-          className="platform-modal-card member-profile-wizard-dialog"
-          aria-labelledby="member-profile-wizard-title"
-          onCancel={(event) => event.preventDefault()}
-        >
+        <section className="section-card settings-card profile-section-card member-profile-wizard" aria-labelledby="member-profile-wizard-title">
           <header className="platform-modal-heading">
             <div>
               <span className="card-kicker">MEMBER ONBOARDING · STEP {activeStep + 1} OF {MEMBER_PROFILE_ONBOARDING_SECTIONS.length}</span>
@@ -4139,8 +4157,21 @@ function ProfilePanel({
           {wizardError && <div className="alert alert-error" role="alert">{wizardError}</div>}
           <form onSubmit={(event) => void submitOnboardingStep(false, event)}>
             {sectionContent[activeStep]}
+            {activeStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX && (
+              <label className="member-declaration-checkbox member-declaration-submit">
+                <input
+                  type="checkbox"
+                  required
+                  checked={declarationAccepted}
+                  onChange={(event) => setDeclarationAccepted(event.target.checked)}
+                />
+                <span>I hereby confirm that the information provided is accurate and complete. I agree to follow the gym rules, safety guidelines, and trainer instructions. I understand that fitness activities involve physical risks and participate at my own responsibility.</span>
+              </label>
+            )}
             <div className="profile-wizard-actions">
-              {activeStep > 0 && (
+              {activeStep > 0 &&
+                activeStep < MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1 &&
+                activeStep !== MEMBER_PROFILE_DECLARATION_STEP_INDEX && (
                 <button className="button button-quiet" type="button" disabled={busy} onClick={() => void submitOnboardingStep(true)}>
                   Skip section
                 </button>
@@ -4154,7 +4185,7 @@ function ProfilePanel({
               </button>
             </div>
           </form>
-        </dialog>
+        </section>
       </div>
     );
   }
@@ -4162,7 +4193,9 @@ function ProfilePanel({
   return (
     <div className="member-profile-layout">
       <form className="member-profile-form" onSubmit={(event) => void saveProfile(event)}>
-        {sectionContent}
+        {sectionContent[0]}
+        {sectionContent[5]}
+        {sectionContent.slice(1, 5)}
         <button className="button button-primary profile-save-button" disabled={busy}>
           {busy ? "Saving profile..." : "Save profile"}
         </button>

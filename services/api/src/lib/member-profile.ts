@@ -83,7 +83,7 @@ export const memberProfileUpdateSchema = z.object({
   previousGymExperience: optionalText(2000),
   preferredWorkoutTime: optionalText(80),
   dietaryPreference: optionalText(200),
-  fitnessGoals: z.array(z.enum(FITNESS_GOALS)).max(FITNESS_GOALS.length).optional(),
+  fitnessGoals: z.array(z.enum(FITNESS_GOALS)).min(1).max(FITNESS_GOALS.length).optional(),
 }).refine((value) => Object.keys(value).length > 0, {
   message: "Update at least one profile field.",
 });
@@ -238,24 +238,30 @@ export function memberProfileResponse(
     email: user.email,
     mobileNumber: user.phone,
     profileComplete: isMemberProfileComplete(profile, user.phone),
-    onboardingStep: Math.max(
-      0,
-      Math.min(profile.onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length),
-    ),
-    onboardingComplete: Boolean(
-      profile.onboardingCompletedAt &&
-      profile.onboardingStep === MEMBER_PROFILE_ONBOARDING_SECTIONS.length,
-    ),
+    onboardingStep: profile.onboardingCompletedAt
+      ? MEMBER_PROFILE_ONBOARDING_SECTIONS.length
+      : Math.max(
+          0,
+          Math.min(profile.onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length),
+        ),
+    onboardingComplete: Boolean(profile.onboardingCompletedAt),
   };
 }
 
+export function assertMemberDeclarationAccepted(accepted: boolean | undefined): void {
+  if (accepted !== true) {
+    throw new ApiError("Accept the member declaration to continue.", 400);
+  }
+}
+
 export function isMemberProfileComplete(
-  profile: Pick<ProfileRecord, "firstName" | "dateOfBirth">,
+  profile: Pick<ProfileRecord, "firstName" | "dateOfBirth" | "fitnessGoals">,
   phone: string | null,
 ): boolean {
   return Boolean(
     profile.firstName.trim() &&
     profile.dateOfBirth &&
+    profile.fitnessGoals.length > 0 &&
     phone &&
     contactPhoneSchema.safeParse(phone).success,
   );
