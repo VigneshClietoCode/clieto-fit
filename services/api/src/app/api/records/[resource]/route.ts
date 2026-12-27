@@ -8,6 +8,7 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { nextGymAccountCode } from "@/lib/account-ids";
 import {
   assertWelcomeEmailConfigured,
   EmailConfigurationError,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/email";
 import { isValidLocalDate, localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
+import { assertUniqueMemberPlanTitle } from "@/lib/plan-duplicates";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { NextResponse } from "next/server";
 
@@ -85,7 +87,7 @@ async function listResource(
   const isAdmin = principal.role === "ADMIN";
   const isTrainer = principal.role === "TRAINER";
 
-  if (isTrainer && !["members", "training"].includes(resource)) {
+  if (isTrainer && !["members", "training", "diets"].includes(resource)) {
     throw new ApiError("You cannot access this resource.", 403);
   }
 
@@ -95,6 +97,7 @@ async function listResource(
       select: {
         id: true,
         name: true,
+        memberCode: true,
         email: true,
         status: true,
         feeId: true,
@@ -107,7 +110,7 @@ async function listResource(
   if (resource === "members" && isTrainer) {
     return db.user.findMany({
       where: { gymId, role: "USER", status: "ACTIVE" },
-      select: { id: true, name: true },
+      select: { id: true, name: true, memberCode: true },
       orderBy: { name: "asc" },
     });
   }
@@ -118,6 +121,7 @@ async function listResource(
       select: {
         id: true,
         name: true,
+        trainerCode: true,
         email: true,
         phone: true,
         status: true,
@@ -150,8 +154,17 @@ async function listResource(
   }
   if (resource === "diets") {
     return db.dietPlan.findMany({
-      where: isAdmin ? { gymId } : { gymId, memberId: principal.id },
-      include: isAdmin ? { member: { select: { id: true, name: true } } } : undefined,
+      where: isAdmin
+        ? { gymId }
+        : isTrainer
+          ? { gymId, trainerId: principal.id }
+          : { gymId, memberId: principal.id },
+      include: isAdmin || isTrainer
+        ? {
+            member: { select: { id: true, name: true } },
+            trainer: { select: { id: true, name: true } },
+          }
+        : undefined,
       orderBy: { updatedAt: "desc" },
     });
   }
@@ -160,7 +173,9 @@ async function listResource(
       where: isAdmin
         ? { gymId, ...(attendanceRange ? { localDate: { gte: attendanceRange.from, lte: attendanceRange.to } } : {}) }
         : { gymId, userId: principal.id },
-      include: isAdmin ? { user: { select: { id: true, name: true } } } : undefined,
+      include: isAdmin
+        ? { user: { select: { id: true, name: true, memberCode: true } } }
+        : undefined,
       orderBy: { checkedAt: "desc" },
       take: 200,
     });
@@ -226,6 +241,9 @@ const assignedPlanSchema = z.object({
 const trainingPlanSchema = assignedPlanSchema.extend({
   trainerId: z.string().cuid().optional(),
   schedule: z.string().trim().max(5000).default(""),
+});
+const dietPlanSchema = assignedPlanSchema.extend({
+  trainerId: z.string().cuid().nullable().optional(),
 });
 const attendanceSchema = z.object({ memberId: z.string().cuid().optional() });
 const feeSchema = z.object({
@@ -331,18 +349,29 @@ async function createRecord(request: Request, context: RouteContext) {
             503,
           );
         }
-        const member = await db.user.create({
-          data: {
-            name: input.name,
-            email: input.email,
-            username: input.email,
-            phone: input.phone ?? null,
-            passwordHash: await bcrypt.hash(input.password, 12),
-            role: "USER",
-            gymId,
-            feeId: input.feeId ?? null,
-          },
-          select: { id: true, name: true, email: true, status: true, feeId: true },
+        const member = await db.$transaction(async (transaction) => {
+          const memberCode = await nextGymAccountCode(transaction, gymId, "MEMBER");
+          return transaction.user.create({
+            data: {
+              name: input.name,
+              email: input.email,
+              username: input.email,
+              phone: input.phone ?? null,
+              passwordHash: await bcrypt.hash(input.password, 12),
+              role: "USER",
+              gymId,
+              memberCode,
+              feeId: input.feeId ?? null,
+            },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              status: true,
+              feeId: true,
+              memberCode: true,
+            },
+          });
         });
         record = member;
         try {
@@ -364,13 +393,14 @@ async function createRecord(request: Request, context: RouteContext) {
           emailSent = false;
         }
       } else if (resource === "training" || resource === "diets") {
-        requireRoles(principal, resource === "training" ? ["ADMIN", "TRAINER"] : ["ADMIN"]);
+        requireRoles(principal, ["ADMIN", "TRAINER"]);
         if (resource === "training") {
           const input = trainingPlanSchema.parse(body);
           await assertMemberInGym(input.memberId, gymId);
           const trainerId = principal.role === "TRAINER" ? principal.id : input.trainerId;
           if (!trainerId) throw new ApiError("Assign this training plan to a trainer.", 400);
           await assertTrainerInGym(trainerId, gymId);
+          await assertUniqueMemberPlanTitle("training", gymId, input.memberId, input.title);
           record = await db.trainingPlan.create({
             data: {
               title: input.title,
@@ -387,11 +417,17 @@ async function createRecord(request: Request, context: RouteContext) {
             },
           });
         } else {
-          const input = assignedPlanSchema.parse(body);
+          const input = dietPlanSchema.parse(body);
           await assertMemberInGym(input.memberId, gymId);
+          const trainerId = principal.role === "TRAINER" ? principal.id : input.trainerId;
+          if (trainerId) await assertTrainerInGym(trainerId, gymId);
+          await assertUniqueMemberPlanTitle("diets", gymId, input.memberId, input.title);
           record = await db.dietPlan.create({
-            data: { ...input, gymId, createdById: principal.id },
-            include: { member: { select: { id: true, name: true } } },
+            data: { ...input, trainerId, gymId, createdById: principal.id },
+            include: {
+              member: { select: { id: true, name: true } },
+              trainer: { select: { id: true, name: true } },
+            },
           });
         }
       } else if (resource === "fees") {
@@ -448,17 +484,28 @@ async function createRecord(request: Request, context: RouteContext) {
             503,
           );
         }
-        const trainer = await db.user.create({
-          data: {
-            name: input.name,
-            email: input.email,
-            username: input.email,
-            phone: input.phone ?? null,
-            passwordHash: await bcrypt.hash(input.password, 12),
-            role: "TRAINER",
-            gymId,
-          },
-          select: { id: true, name: true, email: true, phone: true, status: true },
+        const trainer = await db.$transaction(async (transaction) => {
+          const trainerCode = await nextGymAccountCode(transaction, gymId, "TRAINER");
+          return transaction.user.create({
+            data: {
+              name: input.name,
+              email: input.email,
+              username: input.email,
+              phone: input.phone ?? null,
+              passwordHash: await bcrypt.hash(input.password, 12),
+              role: "TRAINER",
+              gymId,
+              trainerCode,
+            },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phone: true,
+              status: true,
+              trainerCode: true,
+            },
+          });
         });
         record = trainer;
         try {

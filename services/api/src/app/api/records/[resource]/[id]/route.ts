@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { contactPhoneSchema } from "@/lib/validation";
+import { assertUniqueMemberPlanTitle } from "@/lib/plan-duplicates";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ resource: string; id: string }> };
@@ -59,6 +60,7 @@ const planUpdateSchema = z
     title: z.string().trim().min(2).max(120).optional(),
     details: z.string().trim().min(1).max(10000).optional(),
     memberId: z.string().cuid().optional(),
+    trainerId: z.string().cuid().nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0);
 
@@ -111,7 +113,7 @@ async function updateRecord(request: Request, context: RouteContext) {
     const principal = await requirePrincipal();
     const { resource, id } = await context.params;
     requireRoles(principal, ["ADMIN", "TRAINER"]);
-    if (principal.role === "TRAINER" && resource !== "training") {
+    if (principal.role === "TRAINER" && !["training", "diets"].includes(resource)) {
       throw new ApiError("You cannot manage this resource.", 403);
     }
     const gymId = requireGymId(principal.gymId);
@@ -182,9 +184,16 @@ async function updateRecord(request: Request, context: RouteContext) {
               }
             : {}),
         },
-        select: { id: true, trainerId: true },
+        select: { id: true, trainerId: true, memberId: true, title: true },
       });
       if (!existing) throw new ApiError("Record not found.", 404);
+      await assertUniqueMemberPlanTitle(
+        "training",
+        gymId,
+        input.memberId ?? existing.memberId,
+        input.title ?? existing.title,
+        id,
+      );
       record = await db.trainingPlan.update({
         where: { id },
         data: {
@@ -197,8 +206,11 @@ async function updateRecord(request: Request, context: RouteContext) {
         },
       });
     } else if (resource === "diets") {
-      requireRoles(principal, ["ADMIN"]);
+      requireRoles(principal, ["ADMIN", "TRAINER"]);
       const input = planUpdateSchema.parse(body);
+      if (principal.role === "TRAINER" && input.trainerId !== undefined && input.trainerId !== principal.id) {
+        throw new ApiError("You cannot reassign this diet plan to another trainer.", 403);
+      }
       if (input.memberId) {
         const member = await db.user.findFirst({
           where: { id: input.memberId, gymId, role: "USER", status: "ACTIVE" },
@@ -206,12 +218,30 @@ async function updateRecord(request: Request, context: RouteContext) {
         });
         if (!member) throw new ApiError("Member not found in this gym.", 404);
       }
-      const existing = await db.dietPlan.findFirst({ where: { id, gymId }, select: { id: true } });
+      if (principal.role === "ADMIN" && input.trainerId) await assertTrainerInGym(input.trainerId, gymId);
+      const existing = await db.dietPlan.findFirst({
+        where: {
+          id,
+          gymId,
+          ...(principal.role === "TRAINER" ? { trainerId: principal.id } : {}),
+        },
+        select: { id: true, memberId: true, title: true },
+      });
       if (!existing) throw new ApiError("Record not found.", 404);
+      await assertUniqueMemberPlanTitle(
+        "diets",
+        gymId,
+        input.memberId ?? existing.memberId,
+        input.title ?? existing.title,
+        id,
+      );
       record = await db.dietPlan.update({
         where: { id },
         data: input,
-        include: { member: { select: { id: true, name: true } } },
+        include: {
+          member: { select: { id: true, name: true } },
+          trainer: { select: { id: true, name: true } },
+        },
       });
     } else if (resource === "fees") {
       const input = feeUpdateSchema.parse(body);
@@ -267,7 +297,7 @@ async function deleteRecord(request: Request, context: RouteContext) {
     const principal = await requirePrincipal();
     const { resource, id } = await context.params;
     requireRoles(principal, ["ADMIN", "TRAINER"]);
-    if (principal.role === "TRAINER" && resource !== "training") {
+    if (principal.role === "TRAINER" && !["training", "diets"].includes(resource)) {
       throw new ApiError("You cannot manage this resource.", 403);
     }
     const gymId = requireGymId(principal.gymId);
@@ -293,8 +323,10 @@ async function deleteRecord(request: Request, context: RouteContext) {
       });
       if (!deleted.count) throw new ApiError("Record not found.", 404);
     } else if (resource === "diets") {
-      requireRoles(principal, ["ADMIN"]);
-      const deleted = await db.dietPlan.deleteMany({ where: { id, gymId } });
+      requireRoles(principal, ["ADMIN", "TRAINER"]);
+      const deleted = await db.dietPlan.deleteMany({
+        where: { id, gymId, ...(principal.role === "TRAINER" ? { trainerId: principal.id } : {}) },
+      });
       if (!deleted.count) throw new ApiError("Record not found.", 404);
     } else if (resource === "fees") {
       const deleted = await db.feeStructure.deleteMany({ where: { id, gymId } });

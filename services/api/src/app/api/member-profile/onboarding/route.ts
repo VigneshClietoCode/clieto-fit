@@ -156,7 +156,14 @@ async function submitOnboardingStep(request: Request) {
               name: [nextFirstName, nextLastName].filter(Boolean).join(" "),
               ...(mobileNumber !== undefined ? { phone: mobileNumber } : {}),
             },
-            select: { id: true, email: true, phone: true },
+            select: {
+              id: true,
+              email: true,
+              phone: true,
+              role: true,
+              memberCode: true,
+              trainerCode: true,
+            },
           })
         : user;
       return { profile: savedProfile, user: savedUser };

@@ -58,7 +58,14 @@ async function completeAdminProfile(request: Request) {
           name: [fields.firstName, fields.lastName].filter(Boolean).join(" "),
           phone: fields.mobileNumber,
         },
-        select: { id: true, email: true, phone: true },
+        select: {
+          id: true,
+          email: true,
+          phone: true,
+          role: true,
+          memberCode: true,
+          trainerCode: true,
+        },
       });
       return { profile: savedProfile, user };
     });

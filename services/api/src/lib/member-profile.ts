@@ -126,18 +126,32 @@ function isScreeningStatus(value: string): value is ProfileScreeningStatus {
 export async function ensureMemberProfile(userId: string) {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, name: true, phone: true, role: true, gymId: true },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      phone: true,
+      role: true,
+      gymId: true,
+      memberCode: true,
+      trainerCode: true,
+    },
   });
   if (!user || !["USER", "ADMIN", "TRAINER"].includes(user.role)) {
     throw new ApiError("Profile account not found.", 404);
   }
+  if (user.role === "USER" && !user.memberCode) {
+    throw new ApiError("Member ID is not assigned to this account.", 409);
+  }
 
   const [firstName, ...lastNameParts] = user.name.trim().split(/\s+/);
+  const memberId = user.role === "USER" ? user.memberCode : undefined;
   const profile = await db.memberProfile.upsert({
     where: { userId },
     update: {},
     create: {
       userId,
+      ...(memberId ? { memberId } : {}),
       firstName: firstName || "Member",
       lastName: lastNameParts.join(" ") || null,
     },
@@ -147,16 +161,28 @@ export async function ensureMemberProfile(userId: string) {
 
 export function memberProfileResponse(
   profile: ProfileRecord,
-  user: { id: string; email: string; phone: string | null },
+  user: {
+    id: string;
+    email: string;
+    phone: string | null;
+    role?: string;
+    memberCode?: string | null;
+    trainerCode?: string | null;
+  },
   photoUserId?: string,
 ): MemberProfileResponse {
   const heightInMeters = profile.heightCm ? profile.heightCm / 100 : null;
   const bmi = heightInMeters && profile.currentWeightKg
     ? Number((profile.currentWeightKg / (heightInMeters * heightInMeters)).toFixed(1))
     : null;
+  const accountId = user.role === "USER"
+    ? user.memberCode
+    : user.role === "TRAINER"
+      ? user.trainerCode
+      : null;
   return {
     profile: {
-      memberId: profile.memberId,
+      memberId: accountId ?? profile.memberId,
       firstName: profile.firstName,
       lastName: profile.lastName,
       dateOfBirth: profile.dateOfBirth?.toISOString().slice(0, 10) ?? null,

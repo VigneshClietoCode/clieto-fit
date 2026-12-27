@@ -280,7 +280,7 @@ export const openApiDocument = {
         tags: ["Platform"],
         summary: "Create a gym, account, or setting",
         description:
-          "Available to super administrators. Select the payload by setting action to create-gym, create-account, or set-setting.",
+          "Available to super administrators. The server assigns immutable Gym IDs and gym-scoped Member/Trainer IDs; these IDs are not accepted in request payloads.",
         security: sessionSecurity,
         requestBody: jsonRequest(schemaRef("PlatformCreateRequest")),
         responses: {
@@ -531,6 +531,88 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/member/attendance": {
+      get: {
+        tags: ["Member Attendance"],
+        summary: "Read member attendance for a date range",
+        description:
+          "Returns only the signed-in Member's attendance for their gym and the selected date range.",
+        security: sessionSecurity,
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        responses: {
+          "200": jsonResponse("Member attendance history for the selected date range.", {
+            type: "object",
+            properties: {
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
+              today: { type: "string", format: "date" },
+              todayAttendance: { type: "object", nullable: true, additionalProperties: true },
+              openAttendance: { type: "object", nullable: true, additionalProperties: true },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Member Attendance"],
+        summary: "Check in for the gym-local day",
+        description: "Starts one attendance session for the authenticated Member in their gym.",
+        security: sessionSecurity,
+        responses: {
+          "201": jsonResponse("Member checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member/attendance/{attendanceId}": {
+      patch: {
+        tags: ["Member Attendance"],
+        summary: "Check out of an attendance session",
+        description: "Checks out only the authenticated Member's attendance for the current gym-local day.",
+        security: sessionSecurity,
+        parameters: [{
+          name: "attendanceId",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+        }],
+        responses: {
+          "200": jsonResponse("Member checked out.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/records/{resource}": {
       get: {
         tags: ["Records"],
@@ -565,7 +647,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Create a resource record",
         description:
-          "Gym Administrators can assign a training plan to a member and active Trainer; Trainers create plans assigned to themselves. Other resource creation requires a Gym Admin.",
+          "Gym Administrators can assign training and diet plans to gym members and active Trainers. Trainers create training and diet plans for gym members, assigned to themselves. Other resource creation requires a Gym Admin.",
         security: sessionSecurity,
         parameters: [{ $ref: "#/components/parameters/Resource" }],
         requestBody: jsonRequest(schemaRef("RecordCreateRequest")),
@@ -585,7 +667,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Update a resource record",
         description:
-          "Gym Administrators can update all training plans. Trainers can update only plans assigned to them. Other listed resources are managed by Gym Administrators.",
+          "Gym Administrators can update all training and diet plans. Trainers can update only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -611,7 +693,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Delete a resource record",
         description:
-          "Gym Administrators can delete all training plans. Trainers can delete only plans assigned to them. Other listed resources are managed by Gym Administrators.",
+          "Gym Administrators can delete all training and diet plans. Trainers can delete only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -813,6 +895,7 @@ export const openApiDocument = {
       },
       PlatformResponse: {
         type: "object",
+        description: "Platform data includes persisted Gym IDs and generated Member and Trainer account IDs.",
         required: ["gyms", "accounts", "settings", "audits"],
         properties: {
           gyms: { type: "array", items: { type: "object", additionalProperties: true } },
@@ -894,7 +977,7 @@ export const openApiDocument = {
       PlatformCreateResponse: {
         type: "object",
         description:
-          "Contains the created gym or account. Gym Admin and Trainer account creation include emailSent to report welcome-email delivery.",
+          "Contains the created gym or account, including any generated ID. Gym Admin and Trainer account creation include emailSent to report welcome-email delivery.",
         properties: {
           gym: { type: "object", additionalProperties: true },
           account: { type: "object", additionalProperties: true },
@@ -1031,8 +1114,18 @@ export const openApiDocument = {
               title: { type: "string", minLength: 2, maxLength: 120 },
               details: { type: "string", minLength: 1, maxLength: 10000 },
               memberId: { type: "string", description: "Member CUID." },
-              trainerId: { type: "string", description: "Active Trainer CUID. Required for Gym Administrators; Trainers are assigned automatically." },
+              trainerId: { type: "string", description: "Active Trainer CUID. Required for Gym Admin training plans; Trainers are assigned automatically." },
               schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
+            },
+          },
+          {
+            type: "object",
+            required: ["title", "details", "memberId"],
+            properties: {
+              title: { type: "string", minLength: 2, maxLength: 120 },
+              details: { type: "string", minLength: 1, maxLength: 10000 },
+              memberId: { type: "string", description: "Member CUID." },
+              trainerId: { type: "string", nullable: true, description: "Optional active Trainer CUID; Gym Administrators only." },
             },
           },
           {
@@ -1081,7 +1174,7 @@ export const openApiDocument = {
           },
         ],
         description:
-          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
+          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId, optional trainerId for Gym Administrators, and automatic trainer assignment for Trainers; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
       },
       RecordUpdateRequest: {
         anyOf: [
@@ -1104,6 +1197,16 @@ export const openApiDocument = {
               memberId: { type: "string" },
               trainerId: { type: "string", description: "Active Trainer CUID; Gym Administrators only." },
               schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
+            },
+            minProperties: 1,
+          },
+          {
+            type: "object",
+            properties: {
+              title: { type: "string", minLength: 2, maxLength: 120 },
+              details: { type: "string", minLength: 1, maxLength: 10000 },
+              memberId: { type: "string" },
+              trainerId: { type: "string", nullable: true, description: "Active Trainer CUID; Gym Administrators only." },
             },
             minProperties: 1,
           },
