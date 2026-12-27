@@ -21,6 +21,7 @@ import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
 import SmartMuscleExplorer from "./smart-muscle-explorer";
+import AttendanceQrManagement from "./attendance-qr-management";
 import { ThemeToggle } from "../theme-provider";
 
 type Module =
@@ -32,6 +33,7 @@ type Module =
   | "diets"
   | "smart-explorer"
   | "attendance"
+  | "attendance-qr"
   | "fees"
   | "payments"
   | "offers"
@@ -166,6 +168,10 @@ type Row = {
   user?: { id: string; name: string; memberCode?: string };
   localDate?: string;
   checkedAt?: string;
+  checkedOutAt?: string | null;
+  attendanceMethod?: string;
+  durationMinutes?: number | null;
+  locationVerified?: boolean | null;
   amountCents?: number;
   expectedCents?: number;
   billingMonth?: string;
@@ -242,6 +248,7 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "attendance", label: "Attendance", icon: "◷" },
+    { id: "attendance-qr", label: "Attendance QR & settings", icon: "▦" },
     { id: "payments", label: "Payments", icon: "▤" },
     { id: "offers", label: "Offers", icon: "✳" },
     { id: "equipment", label: "Equipment", icon: "◈" },
@@ -282,6 +289,7 @@ const titles: Record<Module, string> = {
   "smart-explorer": "Smart Muscle Explorer",
   diets: "Diet guidance",
   attendance: "Attendance",
+  "attendance-qr": "Attendance QR & settings",
   fees: "Fee structures",
   payments: "Payment records",
   offers: "Offers",
@@ -636,6 +644,25 @@ function SubscriptionPanel({
     }
   }
 
+  async function setPlanQrFeature(planId: string, enabled: boolean) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/platform/subscriptions", "POST", {
+        action: "set-feature",
+        planId,
+        featureCode: "attendance.static_qr",
+        enabled,
+      });
+      onNotice(enabled ? "Static QR attendance enabled for the plan." : "Static QR attendance disabled for the plan.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to update the plan feature.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function updatePlatformSubscription(action: string, subscriptionId: string) {
     setBusy(true);
     onError("");
@@ -843,6 +870,7 @@ function SubscriptionPanel({
                     ["gym.membership_plans", "Gym membership plans"],
                     ["gym.member_limit", "Configured client limit"],
                     ["gym.advanced_reports", "Advanced reports"],
+                    ["attendance.static_qr", "Static QR attendance"],
                   ].map(([code, label]) => (
                     <label className="check-field" key={code}>
                       <input type="checkbox" checked={selectedFeatures.includes(code)} onChange={(event) => setSelectedFeatures((current) => event.target.checked ? [...current, code] : current.filter((value) => value !== code))} />
@@ -853,6 +881,26 @@ function SubscriptionPanel({
               </fieldset>
               <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
             </form>
+          </section>
+          <section className="section-card settings-card">
+            <div className="panel-title-row"><div><span className="card-kicker">FEATURE ENTITLEMENTS</span><h2>Static QR attendance</h2></div></div>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>Plan</th><th>Status</th><th>Static QR attendance</th></tr></thead>
+                <tbody>
+                  {records.filter((plan) => typeof plan.billingCycle === "string").map((plan) => {
+                    const entitlements = Array.isArray(plan.entitlements) ? plan.entitlements as Array<Record<string, unknown>> : [];
+                    const enabled = entitlements.some((item) => item.featureCode === "attendance.static_qr" && item.enabled === true);
+                    return <tr key={String(plan.id)}>
+                      <td>{String(plan.name)}</td>
+                      <td>{plan.active ? "Active" : "Inactive"}</td>
+                      <td><label className="check-field"><input type="checkbox" checked={enabled} disabled={busy || !plan.active} onChange={(event) => void setPlanQrFeature(String(plan.id), event.target.checked)} /><span>{enabled ? "Included" : "Not included"}</span></label></td>
+                    </tr>;
+                  })}
+                  {records.filter((plan) => typeof plan.billingCycle === "string").length === 0 && <tr><td colSpan={3}>Create a platform plan to configure attendance features.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section className="section-card editor-card">
@@ -1543,6 +1591,9 @@ function DashboardWorkspace({
               </button>
             </div>
           )}
+          {principal.role === "ADMIN" && active === "attendance-qr" && (
+            <AttendanceQrManagement gymName={portal?.gym?.name ?? principal.gymName ?? "Your gym"} logoUrl={portal?.gym?.logoUrl ?? null} />
+          )}
           {principal.role === "USER" && active === "attendance" && (
             <MemberAttendancePanel principal={principal} />
           )}
@@ -2228,6 +2279,21 @@ function ResourcePanel({
   if (!resource) return null;
   const admin = role === "ADMIN";
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
+  const attendanceTotals = module === "attendance" && admin
+    ? {
+        visits: records.length,
+        members: new Set(records.map((row) => row.user?.id).filter(Boolean)).size,
+        present: records.filter((row) => !row.checkedOutAt).length,
+        averageMinutes: Math.round(
+          records
+            .filter((row) => typeof row.durationMinutes === "number")
+            .reduce((total, row) => total + (row.durationMinutes ?? 0), 0) /
+            Math.max(1, records.filter((row) => typeof row.durationMinutes === "number").length),
+        ),
+        qrVisits: records.filter((row) => row.attendanceMethod === "STATIC_QR").length,
+        manualVisits: records.filter((row) => row.attendanceMethod === "MANUAL").length,
+      }
+    : null;
   const emptyText: Record<string, string> = {
     members: "Your member list is ready for its first name.",
     "trainer-management": "Add a trainer to manage training at your gym.",
@@ -2241,7 +2307,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canManage && (
+      {canManage && module !== "attendance" && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -2289,6 +2355,16 @@ function ResourcePanel({
             </div>
           </form>
           <small className="field-hint">Attendance dates follow your gym’s local timezone.</small>
+        </section>
+      )}
+      {attendanceTotals && (
+        <section className="attendance-summary-grid" aria-label="Attendance summary for the selected dates">
+          <div className="section-card attendance-summary-card"><span>Visits</span><strong>{attendanceTotals.visits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Unique members</span><strong>{attendanceTotals.members}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Currently checked in</span><strong>{attendanceTotals.present}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Average completed visit</span><strong>{attendanceTotals.averageMinutes} min</strong></div>
+          <div className="section-card attendance-summary-card"><span>Static QR visits</span><strong>{attendanceTotals.qrVisits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Manual visits</span><strong>{attendanceTotals.manualVisits}</strong></div>
         </section>
       )}
       {module === "payments" && role === "ADMIN" && (
@@ -2629,24 +2705,6 @@ function PersonalAttendancePanel({
     }
   }
 
-  async function checkIn() {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await apiRequest(apiPath, "POST");
-      setNotice("You are checked in.");
-      setNow(Date.now());
-      setError("");
-      await refresh();
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to check in.");
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function checkOut() {
     if (!data?.openAttendance) return;
     setBusy(true);
@@ -2706,11 +2764,7 @@ function PersonalAttendancePanel({
             <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkOut()}>
               {busy ? "Checking out..." : "Check out"}
             </button>
-          ) : !data?.todayAttendance ? (
-            <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkIn()}>
-              {busy ? "Checking in..." : "Check in"}
-            </button>
-          ) : null}
+          ) : <p className="field-hint">To check in, scan the static attendance QR code displayed at your gym entrance.</p>}
           <button className="button button-outline" type="button" disabled={busy || loading} onClick={() => void refresh()}>
             Refresh attendance
           </button>
@@ -3204,7 +3258,9 @@ function tableHeaders(module: Module, role: Role): string[] {
       ...(admin ? ["Trainer"] : []),
       "Details",
     ],
-    attendance: [admin ? "Member" : "Check-in date", ...(admin ? ["Member ID", "Gym day"] : []), "Checked in"],
+    attendance: admin
+      ? ["Member", "Member ID", "Gym day", "Checked in", "Checked out", "Duration", "Method", "GPS"]
+      : ["Check-in date", "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
     payments: [...(admin ? ["Member"] : []), "Billing month", "Amount", "Status", "Due date"],
     offers: ["Offer", "Details", "Validity", "Status"],
@@ -3254,12 +3310,20 @@ function tableCells(
     </>;
   }
   if (module === "attendance") {
-    return <>
-      {nameCell(admin ? row.user?.name ?? "Member" : row.localDate ?? "Check-in")}
-      {admin && <td>{row.user?.memberCode ?? "—"}</td>}
-      {admin && <td>{row.localDate}</td>}
-      <td>{formatDate(row.checkedAt, timeZone)}</td>
-    </>;
+    if (admin) {
+      const duration = typeof row.durationMinutes === "number" ? `${row.durationMinutes} min` : "In progress";
+      return <>
+        {nameCell(row.user?.name ?? "Member")}
+        <td>{row.user?.memberCode ?? "—"}</td>
+        <td>{row.localDate}</td>
+        <td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td>
+        <td>{row.checkedOutAt ? formatDateTimeForTimeZone(row.checkedOutAt, timeZone) : "Open"}</td>
+        <td>{duration}</td>
+        <td>{row.attendanceMethod === "STATIC_QR" ? "Static QR" : "Manual"}</td>
+        <td>{row.locationVerified === true ? "Verified" : row.locationVerified === false ? "Not verified" : "—"}</td>
+      </>;
+    }
+    return <>{nameCell(row.localDate ?? "Check-in")}<td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td></>;
   }
   if (module === "fees") {
     return <>{nameCell(row.name ?? "Membership")}{<td className="amount-cell">{money(row.amountCents)}<small> / month</small></td>}<td className="details-cell">{row.description || "—"}</td><td>{status(row.active ? "ACTIVE" : "INACTIVE")}</td></>;

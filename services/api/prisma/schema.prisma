@@ -34,6 +34,8 @@ model Gym {
   paymentTransactions PaymentTransaction[]
   discounts DiscountOffer[]
   accountSequences GymAccountSequence[]
+  attendanceSettings AttendanceSettings?
+  attendanceQrCodes GymAttendanceQrCode[]
 }
 
 model GymCodeSequence {
@@ -77,6 +79,9 @@ model User {
   paymentTransactions PaymentTransaction[]
   subscriptionHistories SubscriptionHistory[]
   notifications NotificationRecord[]
+  createdAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrCreator")
+  revokedAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrRevoker")
+  recordedAttendance Attendance[] @relation("AttendanceRecorder")
 
   @@index([gymId, role, status])
 }
@@ -194,17 +199,70 @@ model DietPlan {
 }
 
 model Attendance {
-  id        String   @id @default(cuid())
-  gymId     String
-  userId    String
-  localDate String
-  checkedAt DateTime @default(now())
-  checkedOutAt DateTime?
-  gym       Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                       String   @id @default(cuid())
+  gymId                    String
+  userId                   String
+  localDate                String
+  checkedAt                DateTime @default(now())
+  checkedOutAt             DateTime?
+  attendanceMethod         String   @default("MANUAL")
+  qrCodeId                 String?
+  locationVerified         Boolean?
+  distanceFromGymMeters    Float?
+  locationAccuracyMeters   Float?
+  durationMinutes          Int?
+  remarks                  String?
+  recordedById             String?
+  checkInIdempotencyKey    String?  @unique
+  checkOutIdempotencyKey   String?  @unique
+  gym                      Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordedBy               User?    @relation("AttendanceRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  qrCode                   GymAttendanceQrCode? @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
 
-  @@unique([gymId, userId, localDate])
   @@index([gymId, localDate])
+  @@index([gymId, userId, localDate])
+}
+
+model AttendanceSettings {
+  id                            String   @id @default(cuid())
+  gymId                         String   @unique
+  staticQrEnabled               Boolean  @default(true)
+  gpsValidationEnabled          Boolean  @default(false)
+  gymLatitude                   Float?
+  gymLongitude                  Float?
+  allowedRadiusMeters           Int      @default(100)
+  checkoutEnabled               Boolean  @default(true)
+  restrictExpiredMemberships    Boolean  @default(true)
+  restrictSuspendedMemberships  Boolean  @default(true)
+  restrictFrozenMemberships    Boolean  @default(true)
+  allowMultipleVisits           Boolean  @default(true)
+  manualAttendanceEnabled       Boolean  @default(true)
+  attendanceNotificationsEnabled Boolean @default(false)
+  createdAt                     DateTime @default(now())
+  updatedAt                     DateTime @updatedAt
+  gym                           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+}
+
+model GymAttendanceQrCode {
+  id              String   @id @default(cuid())
+  gymId           String
+  tokenHash       String   @unique
+  tokenCiphertext String
+  isActive        Boolean  @default(true)
+  createdById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  revokedById     String?
+  gym             Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  createdBy       User     @relation("AttendanceQrCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  revokedBy       User?    @relation("AttendanceQrRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  attendance      Attendance[]
+
+  @@index([gymId, createdAt])
+  @@index([gymId, isActive])
 }
 
 model TrainerAttendance {

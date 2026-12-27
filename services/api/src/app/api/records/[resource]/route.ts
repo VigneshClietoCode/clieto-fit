@@ -245,7 +245,6 @@ const trainingPlanSchema = assignedPlanSchema.extend({
 const dietPlanSchema = assignedPlanSchema.extend({
   trainerId: z.string().cuid().nullable().optional(),
 });
-const attendanceSchema = z.object({ memberId: z.string().cuid().optional() });
 const feeSchema = z.object({
   name: z.string().trim().min(2).max(100),
   amountCents: z.number().int().positive().max(100_000_000),
@@ -317,18 +316,7 @@ async function createRecord(request: Request, context: RouteContext) {
     let emailSent: boolean | undefined;
 
     if (resource === "attendance") {
-      requireRoles(principal, ["ADMIN", "USER"]);
-      const input = attendanceSchema.parse(body);
-      const memberId = principal.role === "USER" ? principal.id : input.memberId;
-      if (!memberId) throw new ApiError("Select a member to record attendance.", 400);
-      await assertMemberInGym(memberId, gymId);
-      const localDate = localDateForTimeZone(
-        new Date(),
-        principal.gymTimezone ?? DEFAULT_TIME_ZONE,
-      );
-      record = await db.attendance.create({
-        data: { gymId, userId: memberId, localDate },
-      });
+      throw new ApiError("Use the authenticated attendance workflow to record a visit.", 400);
     } else {
       if (resource === "members") {
         requireRoles(principal, ["ADMIN"]);

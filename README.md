@@ -86,6 +86,23 @@ For production Gym Admin and member emails, set `RESEND_API_KEY` as an API Worke
 - `PUT|DELETE /api/branding`, `GET /api/branding/{gymId}`
 - `PATCH /api/account` (the signed-in account only)
 
+## Static QR attendance
+
+The web portal supports gym-level static QR attendance using the existing `Attendance` records. A member scans a printed code with the phone's camera, signs in if needed, and confirms check-in or check-out; opening the scan URL never records a visit by itself.
+
+To enable it:
+
+1. Apply the new database migration with `npm run db:deploy` and deploy the API and web Workers.
+2. In **Platform Administrator → Subscriptions & billing**, enable **Static QR attendance** for the gym's platform plan.
+3. In the gym portal, open **Attendance QR & settings**, generate the QR code, and print it or save the print dialog as PDF. Regeneration revokes old copies. The QR image is generated locally in the browser; no QR-code service is used.
+4. Configure the attendance rules and, optionally, the gym coordinates and GPS radius before enabling GPS verification. Browser geolocation requires HTTPS and member permission.
+
+QR tokens are random 256-bit values; the database stores a SHA-256 digest and an AES-GCM-encrypted copy so authorized gym administrators can reopen and print the current code. The token is placed in the scan URL fragment (for example, `/attendance/scan#...`) so it is not sent in the HTTP request path or referrer. The encryption key is derived from `SESSION_SECRET`; after rotating that secret, regenerate the QR code. Attendance writes require authenticated sessions and UUID `Idempotency-Key` headers. Check-in validates the token, the gym's subscription entitlement, the member's gym, the latest membership subscription when one exists, daily-visit policy, and GPS data when enabled. GPS coordinates are not persisted; only the verification result, distance, and accuracy are stored. Staff manual check-in/check-out requires an active gym member, a reason, and a signed-in Gym Administrator; actions are audit logged.
+
+Attendance endpoints include `GET|POST /api/attendance/qr`, `POST /api/attendance/qr/regenerate`, `PATCH /api/attendance/qr/status`, `POST /api/attendance/qr/validate`, `GET|PUT /api/attendance/settings`, `POST /api/attendance/check-in`, `POST /api/attendance/check-out`, `POST /api/attendance/manual`, and `GET /api/attendance/current-status`. Member history remains available at `/api/member/attendance`; direct member check-in without a QR code is disabled.
+
+**Current scope:** the data model has no gym-branch entity, so QR codes and settings are gym-wide and GPS has one gym location. Branch overrides, attendance reports/CSV/Excel/PDF export, hourly or monthly trend charts, notification delivery, rejected-attempt analytics, and editing past attendance records are not implemented. The manual workflow can close an open visit with an audited reason but is not a general historical correction tool. Static QR codes can be copied; authentication and optional GPS reduce misuse but cannot prove physical presence.
+
 ## Subscription and billing module
 
 The billing module has two independent domains:

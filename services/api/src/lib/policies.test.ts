@@ -4,6 +4,7 @@ import { ApiError, requireRoles } from "./api";
 import {
   currentBillingMonth,
   billingMonthForTimeZone,
+  attendanceGpsDistanceMeters,
   canTransitionTicketStatus,
   isValidLocalDate,
   isPaymentFullyPaid,
@@ -23,6 +24,24 @@ test("attendance date filters accept real calendar dates only", () => {
   assert.equal(isValidLocalDate("2026-12-25"), true);
   assert.equal(isValidLocalDate("2026-02-29"), false);
   assert.equal(isValidLocalDate("12/25/2026"), false);
+});
+
+test("attendance GPS distance uses the Haversine formula", () => {
+  assert.equal(
+    attendanceGpsDistanceMeters(
+      { latitude: 12.9716, longitude: 77.5946 },
+      { latitude: 12.9716, longitude: 77.5946 },
+    ),
+    0,
+  );
+  assert.ok(
+    Math.abs(
+      attendanceGpsDistanceMeters(
+        { latitude: 0, longitude: 0 },
+        { latitude: 0, longitude: 1 },
+      ) - 111_195,
+    ) < 100,
+  );
 });
 
 test("trainer attendance summaries count completed and active shift hours", () => {

@@ -19,12 +19,14 @@ function attendanceSession(record: {
   localDate: string;
   checkedAt: Date;
   checkedOutAt: Date | null;
+  durationMinutes?: number | null;
 }) {
   return {
     id: record.id,
     localDate: record.localDate,
     checkedInAt: record.checkedAt,
     checkedOutAt: record.checkedOutAt,
+    durationMinutes: record.durationMinutes ?? null,
   };
 }
 
@@ -49,19 +51,14 @@ async function getMemberAttendance(request: Request) {
         orderBy: [{ localDate: "desc" }, { checkedAt: "desc" }],
       }),
       db.attendance.findFirst({
-        where: { gymId, userId: principal.id, localDate: today, checkedOutAt: null },
-        select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true },
+        where: { gymId, userId: principal.id, checkedOutAt: null },
+        select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true, durationMinutes: true },
         orderBy: { checkedAt: "desc" },
       }),
-      db.attendance.findUnique({
-        where: {
-          gymId_userId_localDate: {
-            gymId,
-            userId: principal.id,
-            localDate: today,
-          },
-        },
-        select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true },
+      db.attendance.findFirst({
+        where: { gymId, userId: principal.id, localDate: today },
+        select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true, durationMinutes: true },
+        orderBy: { checkedAt: "desc" },
       }),
     ]);
 
@@ -80,45 +77,7 @@ async function getMemberAttendance(request: Request) {
 
 async function checkInMember() {
   try {
-    const principal = await requirePrincipal();
-    requireRoles(principal, ["USER"]);
-    const gymId = requireGymId(principal.gymId);
-    const checkedAt = new Date();
-    const localDate = localDateForTimeZone(
-      checkedAt,
-      principal.gymTimezone ?? DEFAULT_TIME_ZONE,
-    );
-
-    const attendance = await db.$transaction(async (transaction) => {
-      const openAttendance = await transaction.attendance.findFirst({
-        where: { gymId, userId: principal.id, localDate, checkedOutAt: null },
-        select: { id: true },
-      });
-      if (openAttendance) {
-        throw new ApiError("Check out of your previous attendance before checking in again.", 409);
-      }
-
-      const todayAttendance = await transaction.attendance.findUnique({
-        where: {
-          gymId_userId_localDate: {
-            gymId,
-            userId: principal.id,
-            localDate,
-          },
-        },
-        select: { id: true },
-      });
-      if (todayAttendance) {
-        throw new ApiError("You have already recorded attendance for today.", 409);
-      }
-
-      return transaction.attendance.create({
-        data: { gymId, userId: principal.id, localDate, checkedAt },
-        select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true },
-      });
-    }, { isolationLevel: "Serializable" });
-
-    return NextResponse.json({ attendance: attendanceSession(attendance) }, { status: 201 });
+    throw new ApiError("Scan your gym's static attendance QR code to check in.", 403);
   } catch (error) {
     return handleApiError(error);
   }
