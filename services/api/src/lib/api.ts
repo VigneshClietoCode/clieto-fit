@@ -31,7 +31,7 @@ export async function handleApiError(error: unknown): Promise<NextResponse> {
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    error.code === "P2002"
+    (error.code === "P2002" || error.code === "23505")
   ) {
     return NextResponse.json(
       { error: "That record already exists." },

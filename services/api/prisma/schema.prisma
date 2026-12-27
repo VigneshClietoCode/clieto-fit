@@ -11,6 +11,7 @@ datasource db {
 model Gym {
   id          String     @id @default(cuid())
   name        String
+  code        String     @unique
   slug        String     @unique
   timezone    String     @default("Asia/Kolkata")
   logoUrl     String?
@@ -32,6 +33,12 @@ model Gym {
   clientSubscriptions ClientSubscription[]
   paymentTransactions PaymentTransaction[]
   discounts DiscountOffer[]
+  accountSequences GymAccountSequence[]
+}
+
+model GymCodeSequence {
+  prefix     String   @id
+  lastNumber BigInt   @default(0)
 }
 
 model User {
@@ -43,6 +50,8 @@ model User {
   role         String     @default("USER")
   status       String     @default("ACTIVE")
   gymId        String?
+  memberCode   String?    @unique
+  trainerCode  String?    @unique
   feeId        String?
   phone        String?
   createdAt    DateTime   @default(now())
@@ -55,6 +64,7 @@ model User {
   assignedTraining TrainingPlan[] @relation("TrainingCreator")
   coachedTraining TrainingPlan[] @relation("TrainingCoach")
   diets        DietPlan[] @relation("DietMember")
+  coachedDiets  DietPlan[] @relation("DietCoach")
   assignedDiets DietPlan[] @relation("DietCreator")
   attendance   Attendance[]
   trainerAttendance TrainerAttendance[]
@@ -69,6 +79,15 @@ model User {
   notifications NotificationRecord[]
 
   @@index([gymId, role, status])
+}
+
+model GymAccountSequence {
+  gymId      String
+  category   String
+  lastNumber BigInt   @default(0)
+  gym        Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@id([gymId, category])
 }
 
 model MemberProfile {
@@ -159,6 +178,7 @@ model DietPlan {
   id          String   @id @default(cuid())
   gymId       String
   memberId    String
+  trainerId   String?
   createdById String
   title       String
   details     String
@@ -166,9 +186,11 @@ model DietPlan {
   updatedAt   DateTime @updatedAt
   gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
   member      User     @relation("DietMember", fields: [memberId], references: [id], onDelete: Cascade)
+  trainer     User?    @relation("DietCoach", fields: [trainerId], references: [id], onDelete: SetNull)
   createdBy   User     @relation("DietCreator", fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([gymId, memberId])
+  @@index([gymId, trainerId])
 }
 
 model Attendance {
@@ -177,6 +199,7 @@ model Attendance {
   userId    String
   localDate String
   checkedAt DateTime @default(now())
+  checkedOutAt DateTime?
   gym       Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

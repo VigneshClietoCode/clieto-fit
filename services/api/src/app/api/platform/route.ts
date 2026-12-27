@@ -8,6 +8,7 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { nextGymAccountCode, nextGymCode } from "@/lib/account-ids";
 import {
   assertWelcomeEmailConfigured,
   EmailConfigurationError,
@@ -64,6 +65,7 @@ async function getPlatform() {
         select: {
           id: true,
           name: true,
+          code: true,
           slug: true,
           timezone: true,
           status: true,
@@ -81,7 +83,9 @@ async function getPlatform() {
           role: true,
           status: true,
           gymId: true,
-          gym: { select: { name: true } },
+          memberCode: true,
+          trainerCode: true,
+          gym: { select: { name: true, code: true } },
           createdAt: true,
         },
         orderBy: [{ role: "asc" }, { name: "asc" }],
@@ -125,7 +129,12 @@ async function createPlatformResource(request: Request) {
       }
       const gym = await db.$transaction(async (transaction) => {
         const created = await transaction.gym.create({
-          data: { name: input.name, slug: input.slug, timezone: input.timezone },
+          data: {
+            name: input.name,
+            code: await nextGymCode(transaction, input.name),
+            slug: input.slug,
+            timezone: input.timezone,
+          },
         });
         await transaction.auditLog.create({
           data: {
@@ -161,6 +170,12 @@ async function createPlatformResource(request: Request) {
         }
       }
       const user = await db.$transaction(async (transaction) => {
+        const generatedCodes =
+          input.role === "USER"
+            ? { memberCode: await nextGymAccountCode(transaction, input.gymId!, "MEMBER") }
+            : input.role === "TRAINER"
+              ? { trainerCode: await nextGymAccountCode(transaction, input.gymId!, "TRAINER") }
+              : {};
         const created = await transaction.user.create({
           data: {
             name: input.name,
@@ -170,8 +185,18 @@ async function createPlatformResource(request: Request) {
             passwordHash: await bcrypt.hash(input.password, 12),
             role: input.role,
             gymId: input.role === "PLATFORM_ADMIN" ? null : input.gymId!,
+            ...generatedCodes,
           },
-          select: { id: true, name: true, email: true, role: true, status: true, gymId: true },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
+            gymId: true,
+            memberCode: true,
+            trainerCode: true,
+          },
         });
         await transaction.auditLog.create({
           data: {

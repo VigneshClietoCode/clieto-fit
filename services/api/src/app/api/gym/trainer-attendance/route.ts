@@ -29,7 +29,7 @@ async function getGymTrainerAttendance(request: Request) {
         localDate: { gte: from, lte: to },
       },
       include: {
-        trainer: { select: { id: true, name: true, email: true } },
+        trainer: { select: { id: true, name: true, email: true, trainerCode: true } },
       },
       orderBy: [{ localDate: "desc" }, { checkedInAt: "desc" }],
       take: 501,

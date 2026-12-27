@@ -96,8 +96,11 @@ export async function getPrincipal(): Promise<Principal | null> {
     phone: user.phone,
     role: user.role as Role,
     gymId: user.gymId,
+    gymCode: user.gym?.code ?? null,
     gymName: user.gym?.name ?? null,
     gymTimezone: user.gym?.timezone ?? null,
+    memberCode: user.memberCode,
+    trainerCode: user.trainerCode,
     feeId: user.feeId,
   };
 }

@@ -24,7 +24,7 @@ async function getPortal() {
     if (!gymId) return NextResponse.json({ error: "Gym access is required." }, { status: 403 });
     const gym = await db.gym.findUnique({
       where: { id: gymId },
-      select: { id: true, name: true, slug: true, timezone: true, logoUrl: true },
+      select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
     if (!gym) return NextResponse.json({ error: "Gym not found." }, { status: 404 });
 
