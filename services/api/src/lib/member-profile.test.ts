@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import {
+  assertMemberDeclarationAccepted,
   gymAdminProfileOnboardingSchema,
   isMemberProfileComplete,
   memberProfileUpdateSchema,
@@ -12,12 +13,20 @@ test("profile completion requires a name, valid birth date, and valid phone", ()
   const member = {
     firstName: " Amara ",
     dateOfBirth: new Date("2000-04-12T00:00:00.000Z"),
+    fitnessGoals: ["STRENGTH_IMPROVEMENT"],
   };
 
   assert.equal(isMemberProfileComplete(member, "+1 555 123 4567"), true);
   assert.equal(isMemberProfileComplete({ ...member, firstName: " " }, "+1 555 123 4567"), false);
   assert.equal(isMemberProfileComplete({ ...member, dateOfBirth: null }, "+1 555 123 4567"), false);
+  assert.equal(isMemberProfileComplete({ ...member, fitnessGoals: [] }, "+1 555 123 4567"), false);
   assert.equal(isMemberProfileComplete(member, "not a phone"), false);
+});
+
+test("member declaration checkbox requires explicit acceptance", () => {
+  assert.throws(() => assertMemberDeclarationAccepted(undefined), /Accept the member declaration/);
+  assert.throws(() => assertMemberDeclarationAccepted(false), /Accept the member declaration/);
+  assert.doesNotThrow(() => assertMemberDeclarationAccepted(true));
 });
 
 test("profile updates allow optional disclosures and valid multi-select goals", () => {
@@ -39,6 +48,7 @@ test("profile updates reject future birth dates, invalid goals, and non-positive
 
   assert.equal(memberProfileUpdateSchema.safeParse({ dateOfBirth: futureDate }).success, false);
   assert.equal(memberProfileUpdateSchema.safeParse({ fitnessGoals: ["INVALID_GOAL"] }).success, false);
+  assert.equal(memberProfileUpdateSchema.safeParse({ fitnessGoals: [] }).success, false);
   assert.equal(memberProfileUpdateSchema.safeParse({ heightCm: 0 }).success, false);
 });
 
