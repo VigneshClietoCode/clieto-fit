@@ -33,7 +33,9 @@ async function getQrCodes() {
         lastUsedAt: qrCode.lastUsedAt,
         revokedAt: qrCode.revokedAt,
         createdBy: qrCode.createdBy.name,
-        token: qrCode.revokedAt ? null : decryptAttendanceQrToken(qrCode.tokenCiphertext),
+        token: qrCode.revokedAt || !qrCode.isActive
+          ? null
+          : decryptAttendanceQrToken(qrCode.tokenCiphertext),
       })),
     });
   } catch (error) {

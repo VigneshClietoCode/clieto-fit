@@ -23,8 +23,11 @@ async function validateQrCode(request: Request) {
         gym: { select: { id: true, name: true, logoUrl: true, timezone: true } },
       },
     });
-    if (!qrCode || qrCode.revokedAt || !qrCode.isActive) {
-      throw new ApiError("This attendance QR code is invalid or inactive.", 404);
+    if (!qrCode) {
+      throw new ApiError("This QR code is not recognized. Scan the current attendance QR code from your gym.", 404);
+    }
+    if (qrCode.revokedAt || !qrCode.isActive) {
+      throw new ApiError("This QR code was disabled or replaced. Ask reception to display the current code.", 410);
     }
     await requirePlatformFeature(qrCode.gymId, STATIC_QR_FEATURE);
     const settings = await getAttendanceSettings(qrCode.gymId);

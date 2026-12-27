@@ -231,6 +231,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .attendance-summary-card span { color: var(--muted); font-size: 10px; }
 .attendance-summary-card strong { font: 700 20px Manrope, "Segoe UI", sans-serif; }
 .attendance-qr-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.member-attendance-scan-launch { display: flex; justify-content: flex-end; }
+.member-attendance-scan-launch button { display: inline-flex; align-items: center; gap: 8px; }
+.member-qr-scanner-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 18px; background: rgba(17, 24, 39, .62); }
+.member-qr-scanner { width: min(100%, 520px); max-height: calc(100svh - 36px); overflow: auto; padding: 22px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.member-qr-scanner-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.member-qr-scanner-heading h2 { margin: 5px 0 0; font: 700 18px Manrope, "Segoe UI", sans-serif; }
+.member-qr-scanner > .muted { margin: 10px 0 15px; font-size: 12px; }
+.member-qr-scanner-camera { width: 100%; min-height: 260px; overflow: hidden; border-radius: 10px; }
+.member-qr-scanner-camera video { max-width: 100%; border-radius: 10px; }
+.member-qr-scanner-camera #qr-shaded-region { border-color: var(--orange) !important; }
+.member-qr-scanner .alert { margin-top: 12px; }
 .attendance-qr-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 20px; margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 9px; }
 .attendance-qr-preview img { width: min(280px, 100%); height: auto; }
 .attendance-qr-preview p { color: var(--muted); font-size: 11px; }

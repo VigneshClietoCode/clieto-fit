@@ -22,6 +22,7 @@ import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
 import SmartMuscleExplorer from "./smart-muscle-explorer";
 import AttendanceQrManagement from "./attendance-qr-management";
+import MemberQrScanner from "./member-qr-scanner";
 import { ThemeToggle } from "../theme-provider";
 
 type Module =
@@ -32,6 +33,7 @@ type Module =
   | "training"
   | "diets"
   | "smart-explorer"
+  | "scan-qr"
   | "attendance"
   | "attendance-qr"
   | "fees"
@@ -263,6 +265,7 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "training", label: "My training", icon: "↗" },
     { id: "smart-explorer", label: "Smart Muscle Explorer", icon: "◎" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
+    { id: "scan-qr", label: "Scan QR", icon: "▦" },
     { id: "attendance", label: "My attendance", icon: "◷" },
     { id: "fees", label: "Membership fee", icon: "＄" },
     { id: "payments", label: "Payment history", icon: "▤" },
@@ -287,6 +290,7 @@ const titles: Record<Module, string> = {
   "trainer-attendance": "My Attendance",
   training: "Training plans",
   "smart-explorer": "Smart Muscle Explorer",
+  "scan-qr": "Scan attendance QR",
   diets: "Diet guidance",
   attendance: "Attendance",
   "attendance-qr": "Attendance QR & settings",
@@ -1597,6 +1601,12 @@ function DashboardWorkspace({
           {principal.role === "USER" && active === "attendance" && (
             <MemberAttendancePanel principal={principal} />
           )}
+          {principal.role === "USER" && active === "scan-qr" && (
+            <MemberQrScanner
+              onScan={(token) => router.push(`/attendance/scan#${encodeURIComponent(token)}`)}
+              onClose={() => navigate("attendance")}
+            />
+          )}
           {moduleForResource(active) &&
             !(principal.role === "USER" && active === "attendance") && (
             principal.role === "ADMIN" && active === "attendance" && adminAttendanceView === "trainers" ? (
@@ -2619,7 +2629,31 @@ function TrainerAttendancePanel({ principal }: { principal: Principal }) {
 }
 
 function MemberAttendancePanel({ principal }: { principal: Principal }) {
-  return <PersonalAttendancePanel principal={principal} apiPath="/api/member/attendance" />;
+  const router = useRouter();
+  const [scannerOpen, setScannerOpen] = useState(false);
+  return (
+    <>
+      <div className="member-attendance-scan-launch">
+        <button className="button button-primary" type="button" onClick={() => setScannerOpen(true)}>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+            <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h2v2H8zM14 9h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M18 13v3M13 18h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          </svg>
+          <span>Scan QR to check in</span>
+        </button>
+      </div>
+      <PersonalAttendancePanel principal={principal} apiPath="/api/member/attendance" />
+      {scannerOpen && (
+        <MemberQrScanner
+          onScan={(token) => {
+            setScannerOpen(false);
+            router.push(`/attendance/scan#${encodeURIComponent(token)}`);
+          }}
+          onClose={() => setScannerOpen(false)}
+        />
+      )}
+    </>
+  );
 }
 
 function PersonalAttendancePanel({
@@ -4285,6 +4319,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
   if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : role === "ADMIN" ? "Switch between member and trainer attendance to monitor your gym." : "A quick view of gym check-ins and daily momentum.";
+  if (module === "scan-qr") return "Scan your gym’s attendance QR code with your camera.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
