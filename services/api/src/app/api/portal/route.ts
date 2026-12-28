@@ -2,6 +2,10 @@ import { handleApiError, requirePrincipal } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { billingMonthForTimeZone, isPaymentFullyPaid, localDateForTimeZone } from "@/lib/policies";
 import { NextResponse } from "next/server";
+import {
+  DISABLED_ROLE_MENUS_SETTING,
+  parseDisabledRoleMenus,
+} from "@clieto-fit/shared/role-menus";
 
 async function getPortal() {
   try {
@@ -17,6 +21,7 @@ async function getPortal() {
       return NextResponse.json({
         user: principal,
         metrics: { gyms, admins, members, activeGyms },
+        disabledMenus: [],
       });
     }
 
@@ -27,6 +32,11 @@ async function getPortal() {
       select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
     if (!gym) return NextResponse.json({ error: "Gym not found." }, { status: 404 });
+    const menuSetting = await db.systemSetting.findUnique({
+      where: { key: DISABLED_ROLE_MENUS_SETTING },
+      select: { value: true },
+    });
+    const disabledMenus = parseDisabledRoleMenus(menuSetting?.value);
 
     const today = localDateForTimeZone(new Date(), gym.timezone);
     const billingMonth = billingMonthForTimeZone(new Date(), gym.timezone);
@@ -72,6 +82,7 @@ async function getPortal() {
       return NextResponse.json({
         user: principal,
         gym,
+        disabledMenus,
         metrics: {
           members,
           attendanceToday,
@@ -91,6 +102,7 @@ async function getPortal() {
       return NextResponse.json({
         user: principal,
         gym,
+        disabledMenus,
         metrics: { members, trainingPlans },
       });
     }
@@ -116,6 +128,7 @@ async function getPortal() {
     return NextResponse.json({
       user: principal,
       gym,
+      disabledMenus,
       metrics: {
         billingMonth,
         fee,

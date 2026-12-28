@@ -224,6 +224,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .policy-callout p { margin: 0; font-size: 10px; line-height: 1.6; }
 .policy-callout strong { color: #66573b; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 15px; }
+.role-menu-management { display: grid; gap: 15px; }
+.role-menu-intro h2 { margin: 6px 0 0; font: 700 17px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
+.role-menu-intro > .muted { margin: 8px 0 0; font-size: 11px; }
+.role-menu-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 15px; }
+.role-menu-group { min-width: 0; }
+.role-menu-group-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.role-menu-group-heading h2 { margin: 0; font: 700 14px Manrope, "Segoe UI", sans-serif; letter-spacing: -.3px; }
+.role-menu-group-heading > span { color: var(--muted); font-size: 9px; white-space: nowrap; }
+.role-menu-list { display: grid; }
+.role-menu-row { min-height: 42px; display: grid; grid-template-columns: 16px 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; border-top: 1px solid var(--line); cursor: pointer; }
+.role-menu-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--orange); }
+.role-menu-icon { color: var(--muted); text-align: center; }
+.role-menu-label { min-width: 0; color: var(--ink); font-size: 10px; font-weight: 600; }
+.role-menu-state { color: var(--muted); font-size: 9px; }
+.role-menu-enabled { color: #15803d; }
 .settings-card > .muted { margin: 8px 0 18px; font-size: 11px; }
 .attendance-qr-layout { gap: 16px; }
 .attendance-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -424,6 +439,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .topbar { padding-right: 25px; padding-left: 25px; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .editor-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .role-menu-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -486,6 +502,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .attendance-range-fields label { flex: 1; min-width: 120px; }
   .attendance-range-fields > .button { width: 100%; }
   .editor-form { grid-template-columns: 1fr; gap: 12px; }
+  .role-menu-groups { grid-template-columns: 1fr; }
   .editor-form .field-span, .editor-form .check-field { grid-column: auto; }
   .editor-form > .button { width: 100%; }
   .records-card > .panel-title-row { padding: 15px 14px 0; }
@@ -700,6 +717,7 @@ html[data-theme="dark"] .page-heading h1,
 html[data-theme="dark"] .section-heading h2,
 html[data-theme="dark"] .panel-title-row h2,
 html[data-theme="dark"] .settings-card h2,
+html[data-theme="dark"] .role-menu-group-heading h2,
 html[data-theme="dark"] .profile-section-card h2 { color: #f4f4f5; }
 html[data-theme="dark"] .field > span,
 html[data-theme="dark"] .field-label { color: #d4d4d8; }
@@ -781,6 +799,8 @@ html[data-theme="dark"] .exercise-card {
   border-color: #303036;
   box-shadow: none;
 }
+html[data-theme="dark"] .role-menu-row { border-color: #303036; }
+html[data-theme="dark"] .role-menu-label { color: #e4e4e7; }
 html[data-theme="dark"] .quick-card:hover,
 html[data-theme="dark"] .exercise-card:hover { border-color: #7c2d12; }
 html[data-theme="dark"] .quick-card strong,
@@ -808,6 +828,9 @@ html[data-theme="dark"] .amount-cell small,
 html[data-theme="dark"] .empty-state p,
 html[data-theme="dark"] .checkin-card p,
 html[data-theme="dark"] .field-hint,
+html[data-theme="dark"] .role-menu-group-heading > span,
+html[data-theme="dark"] .role-menu-icon,
+html[data-theme="dark"] .role-menu-state,
 html[data-theme="dark"] .ticket-intro,
 html[data-theme="dark"] .activity-item p,
 html[data-theme="dark"] .activity-item time,

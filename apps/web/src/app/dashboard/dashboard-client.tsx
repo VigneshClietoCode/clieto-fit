@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
+import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
 import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
@@ -41,6 +42,7 @@ type Module =
   | "equipment"
   | "gym-settings"
   | "platform"
+  | "menu-management"
   | "system-settings"
   | "activity"
   | "tickets"
@@ -112,7 +114,7 @@ type Metrics = {
   dietPlans?: number;
   attendanceCount?: number;
 };
-type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics };
+type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics; disabledMenus: string[] };
 type AttendanceSessionRecord = {
   id: string;
   localDate: string;
@@ -209,6 +211,7 @@ type PlatformData = {
     createdAt: string;
   }>;
   settings: Array<{ key: string; value: string }>;
+  disabledMenus: string[];
   audits: Array<{
     id: string;
     action: string;
@@ -234,51 +237,14 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "overview", label: "Platform Overview", icon: "⌂" },
     { id: "platform", label: "Gyms & accounts", icon: "▦" },
     { id: "platform-subscriptions", label: "Subscriptions & billing", icon: "▤" },
+    { id: "menu-management", label: "Menu management", icon: "☷" },
     { id: "system-settings", label: "System settings", icon: "⚙" },
     { id: "activity", label: "Audit activity", icon: "◷" },
     { id: "tickets", label: "Incident tickets", icon: "▣" },
   ],
-  ADMIN: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "members", label: "Member Management", icon: "◎" },
-    { id: "trainer-management", label: "Trainer Management", icon: "♟" },
-    { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
-    { id: "membership-plans", label: "Membership plans", icon: "▦" },
-    { id: "client-subscriptions", label: "Membership subscriptions", icon: "▤" },
-    { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
-    { id: "training", label: "Training plans", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "Attendance", icon: "◷" },
-    { id: "attendance-qr", label: "Attendance QR & settings", icon: "▦" },
-    { id: "payments", label: "Payments", icon: "▤" },
-    { id: "offers", label: "Offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "admin-profile", label: "My profile", icon: "○" },
-    { id: "gym-settings", label: "Gym settings", icon: "⚙" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
-  USER: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "available-memberships", label: "Available memberships", icon: "▦" },
-    { id: "my-subscription", label: "My subscription", icon: "▤" },
-    { id: "training", label: "My training", icon: "↗" },
-    { id: "smart-explorer", label: "Smart Muscle Explorer", icon: "◎" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "My attendance", icon: "◷" },
-    { id: "fees", label: "Membership fee", icon: "＄" },
-    { id: "payments", label: "Payment history", icon: "▤" },
-    { id: "offers", label: "Gym offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "profile", label: "My account", icon: "○" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
-  TRAINER: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "training", label: "Training plans", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "trainer-attendance", label: "My Attendance", icon: "◷" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
+  ADMIN: [...ROLE_MENUS.ADMIN],
+  USER: [...ROLE_MENUS.USER],
+  TRAINER: [...ROLE_MENUS.TRAINER],
 };
 
 const titles: Record<Module, string> = {
@@ -297,6 +263,7 @@ const titles: Record<Module, string> = {
   equipment: "Equipment",
   "gym-settings": "Gym settings",
   platform: "Gyms & accounts",
+  "menu-management": "Menu management",
   "system-settings": "System settings",
   activity: "Audit activity",
   tickets: "Incident tickets",
@@ -1117,9 +1084,16 @@ function DashboardWorkspace({
   initialAdminProfile: GymAdminProfileResponse | null;
 }) {
   const router = useRouter();
-  const [active, setActive] = useState<Module>(
-    principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview",
-  );
+  const [active, setActive] = useState<Module>(() => {
+    const defaultModule =
+      principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview";
+    if (!initialPortal.disabledMenus.includes(`${principal.role}:${defaultModule}`)) {
+      return defaultModule;
+    }
+    return navigation[principal.role].find(
+      (item) => !initialPortal.disabledMenus.includes(`${principal.role}:${item.id}`),
+    )?.id ?? defaultModule;
+  });
   const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
@@ -1169,8 +1143,17 @@ function DashboardWorkspace({
   const loadPortal = useCallback(async () => {
     const data = await apiRequest<PortalData>("/api/portal");
     setPortal(data);
+    setActive((current) => {
+      const visible = navigation[principal.role].filter(
+        (item) => !data.disabledMenus.includes(`${principal.role}:${item.id}`),
+      );
+      const available = principal.role === "USER" && !onboardingComplete
+        ? visible.filter((item) => item.id === "profile")
+        : visible;
+      return available.some((item) => item.id === current) ? current : available[0]?.id ?? current;
+    });
     if (data.gym) setGymSettings(data.gym);
-  }, []);
+  }, [onboardingComplete, principal.role]);
 
   const loadPlatform = useCallback(async () => {
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
@@ -1262,7 +1245,7 @@ function DashboardWorkspace({
     try {
       await loadPortal();
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
+      if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
         await loadPlatform();
       }
       await loadRecords(active);
@@ -1340,11 +1323,18 @@ function DashboardWorkspace({
   }, [ticketNotificationStorageKey]);
 
   const activeFees = useMemo(() => feeOptions.filter((fee) => fee.active), [feeOptions]);
+  const visibleNavigation = navigation[principal.role].filter(
+    (item) => !portal?.disabledMenus.includes(`${principal.role}:${item.id}`),
+  );
   const nav = principal.role === "USER" && !onboardingComplete
-    ? navigation.USER.filter((item) => item.id === "profile")
-    : navigation[principal.role];
+    ? visibleNavigation.filter((item) => item.id === "profile")
+    : visibleNavigation;
 
   function navigate(module: Module) {
+    if (
+      principal.role !== "PLATFORM_ADMIN" &&
+      portal?.disabledMenus.includes(`${principal.role}:${module}`)
+    ) return;
     if (["ADMIN", "TRAINER"].includes(principal.role) && !adminOnboardingComplete) return;
     if (principal.role === "USER" && !onboardingComplete && module !== "profile") return;
     if (module === "tickets") markTicketNotificationsSeen();
@@ -1361,7 +1351,7 @@ function DashboardWorkspace({
       void loadRecords(module).catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load records.");
       });
-    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
+    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(module)) {
       void loadPlatform().catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load platform data.");
       });
@@ -1562,7 +1552,7 @@ function DashboardWorkspace({
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
             {active === "overview" && principal.role === "ADMIN" && (
-              <button className="button button-primary" onClick={() => setActive("members")}>＋ Add a member</button>
+              <button className="button button-primary" onClick={() => navigate("members")}>＋ Add a member</button>
             )}
             {active === "overview" && principal.role === "USER" && onboardingComplete && (
               <button
@@ -1709,6 +1699,9 @@ function DashboardWorkspace({
           )}
           {principal.role === "PLATFORM_ADMIN" && active === "platform" && platform && (
             <PlatformPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
+          )}
+          {principal.role === "PLATFORM_ADMIN" && active === "menu-management" && platform && (
+            <MenuManagementPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "PLATFORM_ADMIN" && active === "system-settings" && platform && (
             <SystemSettings data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
@@ -3750,6 +3743,85 @@ function SystemSettings({ data, onReload, onNotice, onError }: { data: PlatformD
     }
   }
   return <section className="section-card settings-card narrow-settings"><span className="card-kicker">PLATFORM CONFIGURATION</span><h2>Set the tone</h2><p className="muted">Only known, non-secret settings can be managed here. Sensitive actions are recorded.</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Platform name</span><input required maxLength={80} value={draft.platform_name} onChange={(event) => setDraft({ ...draft, platform_name: event.target.value })} /></label><label className="field"><span>Support email</span><input type="email" value={draft.support_email} onChange={(event) => setDraft({ ...draft, support_email: event.target.value })} placeholder="help@example.com" /></label><label className="field"><span>Maintenance mode</span><select value={draft.maintenance_mode} onChange={(event) => setDraft({ ...draft, maintenance_mode: event.target.value })}><option value="false">Off</option><option value="true">On</option></select><small className="field-hint">This setting is informational; it does not block sign-in.</small></label><button className="button button-primary">Save settings</button></form></section>;
+}
+
+function MenuManagementPanel({
+  data,
+  onReload,
+  onNotice,
+  onError,
+}: {
+  data: PlatformData;
+  onReload: () => Promise<void>;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const roles: Array<{ id: ManagedRole; label: string }> = [
+    { id: "ADMIN", label: "Gym Admin menus" },
+    { id: "TRAINER", label: "Trainer menus" },
+    { id: "USER", label: "Member menus" },
+  ];
+
+  async function setMenuVisibility(role: ManagedRole, menuId: string, enabled: boolean) {
+    const key = roleMenuKey(role, menuId);
+    setSavingKey(key);
+    try {
+      await apiRequest("/api/platform", "POST", {
+        action: "set-menu-visibility",
+        role,
+        menuId,
+        enabled,
+      });
+      await onReload();
+      onNotice(`${enabled ? "Enabled" : "Hidden"} ${menuId} for ${role === "ADMIN" ? "Gym Admins" : role === "TRAINER" ? "Trainers" : "Members"}.`);
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to update menu visibility.");
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  return (
+    <section className="role-menu-management">
+      <div className="section-card settings-card role-menu-intro">
+        <span className="card-kicker">ROLE MENU VISIBILITY</span>
+        <h2>Choose what each role can see</h2>
+        <p className="muted">Hide incomplete features from a role without changing their visibility for other roles. Gym Admin, Trainer, and Member settings are independent.</p>
+      </div>
+      <div className="role-menu-groups">
+        {roles.map(({ id: role, label }) => (
+          <section className="section-card settings-card role-menu-group" key={role}>
+            <div className="role-menu-group-heading">
+              <h2>{label}</h2>
+              <span>{ROLE_MENUS[role].length} menus</span>
+            </div>
+            <div className="role-menu-list">
+              {ROLE_MENUS[role].map((item) => {
+                const key = roleMenuKey(role, item.id);
+                const enabled = !data.disabledMenus.includes(key);
+                return (
+                  <label className="role-menu-row" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={savingKey !== null}
+                      onChange={(event) => void setMenuVisibility(role, item.id, event.target.checked)}
+                    />
+                    <span className="role-menu-icon" aria-hidden="true">{item.icon}</span>
+                    <span className="role-menu-label">{item.label}</span>
+                    <span className={`role-menu-state${enabled ? " role-menu-enabled" : ""}`}>
+                      {savingKey === key ? "Saving…" : enabled ? "Visible" : "Hidden"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function ActivityPanel({ audits }: { audits: PlatformData["audits"] }) {

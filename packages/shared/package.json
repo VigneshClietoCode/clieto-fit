@@ -8,6 +8,7 @@
     "./session-constants": "./src/session-constants.ts",
     "./ticket-types": "./src/ticket-types.ts",
     "./member-profile": "./src/member-profile.ts",
+    "./role-menus": "./src/role-menus.ts",
     "./timezone": "./src/timezone.ts"
   }
 }

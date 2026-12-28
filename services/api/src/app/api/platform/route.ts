@@ -18,6 +18,12 @@ import {
 } from "@/lib/email";
 import { contactPhoneSchema } from "@/lib/validation";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import {
+  DISABLED_ROLE_MENUS_SETTING,
+  isManagedRoleMenu,
+  parseDisabledRoleMenus,
+  roleMenuKey,
+} from "@clieto-fit/shared/role-menus";
 import { NextResponse } from "next/server";
 
 const createGymSchema = z.object({
@@ -105,7 +111,10 @@ async function getPlatform() {
         take: 50,
       }),
     ]);
-    return NextResponse.json({ gyms, accounts, settings, audits });
+    const disabledMenus = parseDisabledRoleMenus(
+      settings.find((setting) => setting.key === DISABLED_ROLE_MENUS_SETTING)?.value,
+    );
+    return NextResponse.json({ gyms, accounts, settings, audits, disabledMenus });
   } catch (error) {
     return handleApiError(error);
   }
@@ -250,6 +259,45 @@ async function createPlatformResource(request: Request) {
         return saved;
       });
       return NextResponse.json({ setting });
+    }
+
+    if (body.action === "set-menu-visibility") {
+      const input = z.object({
+        action: z.literal("set-menu-visibility"),
+        role: z.enum(["ADMIN", "TRAINER", "USER"]),
+        menuId: z.string().min(1).max(80),
+        enabled: z.boolean(),
+      }).parse(body);
+      if (!isManagedRoleMenu(input.role, input.menuId)) {
+        throw new ApiError("Choose a menu that belongs to the selected role.", 400);
+      }
+
+      const disabledMenus = await db.$transaction(async (transaction) => {
+        const current = await transaction.systemSetting.findUnique({
+          where: { key: DISABLED_ROLE_MENUS_SETTING },
+          select: { value: true },
+        });
+        const keys = new Set(parseDisabledRoleMenus(current?.value));
+        const key = roleMenuKey(input.role, input.menuId);
+        if (input.enabled) keys.delete(key);
+        else keys.add(key);
+        const updated = [...keys].sort();
+        await transaction.systemSetting.upsert({
+          where: { key: DISABLED_ROLE_MENUS_SETTING },
+          update: { value: JSON.stringify(updated) },
+          create: { key: DISABLED_ROLE_MENUS_SETTING, value: JSON.stringify(updated) },
+        });
+        await transaction.auditLog.create({
+          data: {
+            actorId: principal.id,
+            action: input.enabled ? "role_menu.enabled" : "role_menu.disabled",
+            entityType: "RoleMenu",
+            entityId: key,
+          },
+        });
+        return updated;
+      }, { isolationLevel: "Serializable" });
+      return NextResponse.json({ disabledMenus });
     }
 
     throw new ApiError("Unknown platform action.", 400);

@@ -40,6 +40,7 @@ export type PortalResponse = {
     logoUrl: string | null;
   };
   metrics: PortalMetrics;
+  disabledMenus: string[];
 };
 
 export type RecordSummary = {
