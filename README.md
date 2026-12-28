@@ -88,7 +88,7 @@ For production Gym Admin and member emails, set `RESEND_API_KEY` as an API Worke
 
 ## Static QR attendance
 
-The web portal supports gym-level static QR attendance using the existing `Attendance` records. A member can scan a printed code with the phone's camera or open **Scan QR** in the Member portal or **Scan QR to check in** in the attendance panel, then signs in if needed and confirms check-in or check-out; opening the scan URL never records a visit by itself. The in-app camera scanner requires HTTPS and camera permission.
+The web portal supports gym-level static QR attendance using the existing `Attendance` records. A signed-in member can select the scanner icon on the Member home page to scan the printed gym code; the app validates the gym, requests location when required, and automatically records check-in. Camera access requires HTTPS and permission. Scanning a QR code does not check in members who open the QR directly outside the Member portal; those visits continue through the confirmation page.
 
 To enable it:
 

@@ -71,77 +71,28 @@ export default function AttendanceScan({ initialToken }: { initialToken?: string
   const [completedAction, setCompletedAction] = useState<"check-in" | "check-out" | null>(null);
   const [completedAttendance, setCompletedAttendance] = useState<Attendance | null>(null);
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (): Promise<CurrentStatus> => {
     const current = await requestJson<CurrentStatus>("/api/attendance/current-status");
     const subscriptions = await requestJson<MemberSubscriptions>("/api/member/subscriptions");
     setStatus(current);
     const eligible = subscriptions.subscriptions.find((item) => ["ACTIVE", "TRIAL", "GRACE_PERIOD"].includes(item.status));
     setMembership(eligible ?? subscriptions.subscriptions[0] ?? null);
+    return current;
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    async function initialize() {
-      try {
-        const fragmentToken = window.location.hash.slice(1);
-        const resolvedToken =
-          initialToken ||
-          fragmentToken ||
-          window.sessionStorage.getItem(SCAN_TOKEN_STORAGE_KEY) ||
-          "";
-        if (!/^[A-Za-z0-9_-]{43}$/.test(resolvedToken)) {
-          throw new Error("This attendance QR code is invalid. Please contact reception.");
-        }
-        if (fragmentToken) {
-          window.history.replaceState(
-            window.history.state,
-            "",
-            `${window.location.pathname}${window.location.search}`,
-          );
-        }
-        window.sessionStorage.setItem(SCAN_TOKEN_STORAGE_KEY, resolvedToken);
-        setToken(resolvedToken);
-        const validation = await requestJson<{ gym: Gym; gpsValidationEnabled: boolean }>(
-          "/api/attendance/qr/validate",
-          "POST",
-          { token: resolvedToken },
-        );
-        if (!active) return;
-        setGym(validation.gym);
-        setGpsEnabled(validation.gpsValidationEnabled);
-        const session = await requestJson<{ user: Principal | null }>("/api/auth/me");
-        if (!active) return;
-        if (!session.user) {
-          router.replace(`/login?returnTo=${encodeURIComponent("/attendance/scan")}`);
-          return;
-        }
-        if (session.user.role !== "USER" || session.user.gymId !== validation.gym.id) {
-          setError("This QR code is for a different gym account. Sign in with a member account for this gym.");
-          return;
-        }
-        setMember(session.user);
-        await loadStatus();
-      } catch (requestError) {
-        if (active) setError(requestError instanceof Error ? requestError.message : "Unable to validate this attendance QR code.");
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void initialize();
-    return () => {
-      active = false;
-    };
-  }, [initialToken, loadStatus, router]);
-
-  const submitAttendance = useCallback(async (action: "check-in" | "check-out") => {
+  const submitAttendance = useCallback(async (
+    action: "check-in" | "check-out",
+    attendanceToken = token,
+    requireGps = gpsEnabled,
+  ) => {
     setBusy(true);
     setError("");
     setCompletedAction(null);
     try {
       let body: Record<string, unknown> | undefined;
       if (action === "check-in") {
-        body = { token };
-        if (gpsEnabled) {
+        body = { token: attendanceToken };
+        if (requireGps) {
           if (!navigator.geolocation) {
             throw new Error("Location services are unavailable. Ask reception for help.");
           }
@@ -186,6 +137,71 @@ export default function AttendanceScan({ initialToken }: { initialToken?: string
       setBusy(false);
     }
   }, [gpsEnabled, loadStatus, token]);
+
+  useEffect(() => {
+    let active = true;
+    async function initialize() {
+      try {
+        const automaticCheckIn = new URLSearchParams(window.location.search).get("autoCheckIn") === "1";
+        const fragmentToken = window.location.hash.slice(1);
+        const resolvedToken =
+          initialToken ||
+          fragmentToken ||
+          window.sessionStorage.getItem(SCAN_TOKEN_STORAGE_KEY) ||
+          "";
+        if (!/^[A-Za-z0-9_-]{43}$/.test(resolvedToken)) {
+          throw new Error("This attendance QR code is invalid. Please contact reception.");
+        }
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.hash = "";
+        cleanUrl.searchParams.delete("autoCheckIn");
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${cleanUrl.pathname}${cleanUrl.search}`,
+        );
+        window.sessionStorage.setItem(SCAN_TOKEN_STORAGE_KEY, resolvedToken);
+        setToken(resolvedToken);
+        const validation = await requestJson<{ gym: Gym; gpsValidationEnabled: boolean }>(
+          "/api/attendance/qr/validate",
+          "POST",
+          { token: resolvedToken },
+        );
+        if (!active) return;
+        setGym(validation.gym);
+        setGpsEnabled(validation.gpsValidationEnabled);
+        const session = await requestJson<{ user: Principal | null }>("/api/auth/me");
+        if (!active) return;
+        if (!session.user) {
+          const returnTo = automaticCheckIn ? "/attendance/scan?autoCheckIn=1" : "/attendance/scan";
+          router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+          return;
+        }
+        if (session.user.role !== "USER" || session.user.gymId !== validation.gym.id) {
+          setError("This QR code is for a different gym account. Sign in with a member account for this gym.");
+          return;
+        }
+        setMember(session.user);
+        const currentStatus = await loadStatus();
+        if (!active) return;
+        if (automaticCheckIn) {
+          if (currentStatus.openAttendance) {
+            setError("You are already checked in. Your attendance is already recorded.");
+          } else {
+            await submitAttendance("check-in", resolvedToken, validation.gpsValidationEnabled);
+          }
+        }
+      } catch (requestError) {
+        if (active) setError(requestError instanceof Error ? requestError.message : "Unable to validate this attendance QR code.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void initialize();
+    return () => {
+      active = false;
+    };
+  }, [initialToken, loadStatus, router, submitAttendance]);
 
   const activeAttendance = status?.openAttendance;
   const shouldShowCheckout = Boolean(activeAttendance && status?.checkoutEnabled);
