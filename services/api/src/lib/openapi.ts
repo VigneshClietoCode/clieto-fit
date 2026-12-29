@@ -31,6 +31,7 @@ export const openApiDocument = {
     { name: "Platform", description: "Super-admin operations" },
     { name: "Records", description: "Gym members and operational records" },
     { name: "Trainer Attendance", description: "Trainer check-in, checkout, and work-hour summaries" },
+    { name: "Shifts", description: "Trainer shifts and member assignments" },
     { name: "Tickets", description: "Support incident reporting and resolution" },
   ],
   paths: {
@@ -384,6 +385,286 @@ export const openApiDocument = {
           "403": responseRef,
           "404": responseRef,
           "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/shifts": {
+      get: {
+        tags: ["Shifts"],
+        summary: "List shifts available to the signed-in role",
+        description:
+          "Gym Administrators can view all shifts for their gym. Trainers can view only shifts assigned to themselves. Members can view only shifts they are assigned to, without seeing other member assignments.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Shifts visible to the current user.", {
+            type: "object",
+            properties: {
+              shifts: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Shifts"],
+        summary: "Create a shift and assign it to a Trainer",
+        description:
+          "Gym Administrators only. The Trainer must be active and belong to the current gym. Times use the gym-local timezone; a shift may include a specific date, recurring weekdays, or both.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["name", "trainerId", "startTime", "endTime"],
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            trainerId: { type: "string", description: "Active Trainer CUID." },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+          },
+        }),
+        responses: {
+          "201": jsonResponse("Shift created.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/shifts/{shiftId}": {
+      patch: {
+        tags: ["Shifts"],
+        summary: "Update or activate a shift",
+        description: "Gym Administrators only. Shift definitions and Trainer assignments are editable; active state can be toggled.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            trainerId: { type: "string" },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+            active: { type: "boolean" },
+          },
+        }),
+        responses: {
+          "200": jsonResponse("Shift updated.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/shifts/{shiftId}/members": {
+      post: {
+        tags: ["Shifts"],
+        summary: "Assign an active Member to a shift",
+        description:
+          "Gym Administrators can assign members to any gym shift. Trainers can assign members only to shifts assigned to themselves. The shift and Member must be active and belong to the current gym.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Active Member CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Member assigned to shift.", { type: "object", properties: { assignment: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+      delete: {
+        tags: ["Shifts"],
+        summary: "Remove a Member from a shift",
+        description:
+          "Gym Administrators can remove members from any gym shift. Trainers can remove members only from shifts assigned to themselves.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Member CUID." } },
+        }),
+        responses: {
+          "200": jsonResponse("Member removed from shift.", {
+            type: "object",
+            properties: { removed: { type: "boolean" } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts": {
+      get: {
+        tags: ["Shifts"],
+        summary: "List member shifts visible to the current role",
+        description:
+          "Gym Administrators can view all member shifts in their gym. Trainers can view shifts they created. Members can view only shifts assigned to them.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Member shifts visible to the current user.", {
+            type: "object",
+            properties: {
+              shifts: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Shifts"],
+        summary: "Create a member shift",
+        description:
+          "Gym Administrators and Trainers can create member shifts for their gym. Trainers can manage only shifts they created. Times use the gym-local timezone.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["name", "startTime", "endTime"],
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+          },
+        }),
+        responses: {
+          "201": jsonResponse("Member shift created.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts/{shiftId}": {
+      patch: {
+        tags: ["Shifts"],
+        summary: "Update or activate a member shift",
+        description:
+          "Gym Administrators can update any member shift in their gym. Trainers can update only shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+            active: { type: "boolean" },
+          },
+        }),
+        responses: {
+          "200": jsonResponse("Member shift updated.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts/{shiftId}/members": {
+      post: {
+        tags: ["Shifts"],
+        summary: "Assign an active Member to a member shift",
+        description:
+          "Gym Administrators can assign any active Member in their gym. Trainers can assign any active Member in their gym to shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Active Member CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Member assigned to the member shift.", { type: "object", properties: { assignment: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+      delete: {
+        tags: ["Shifts"],
+        summary: "Remove a Member from a member shift",
+        description:
+          "Gym Administrators can remove Members from any member shift in their gym. Trainers can remove Members only from shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Member CUID." } },
+        }),
+        responses: {
+          "200": jsonResponse("Member removed from the member shift.", {
+            type: "object",
+            properties: { removed: { type: "boolean" } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
           "500": responseRef,
         },
       },
