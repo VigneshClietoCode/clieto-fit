@@ -13,6 +13,7 @@
   "dependencies": {
     "@clieto-fit/shared": "1.0.0",
     "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
     "html5-qrcode": "^2.3.9",
     "next": "^16.0.0",
     "qrcode": "^1.5.4",

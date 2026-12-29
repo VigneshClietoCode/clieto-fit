@@ -87,7 +87,7 @@ async function listResource(
   const isAdmin = principal.role === "ADMIN";
   const isTrainer = principal.role === "TRAINER";
 
-  if (isTrainer && !["members", "training", "diets"].includes(resource)) {
+  if (isTrainer && !["members", "fees", "training", "diets"].includes(resource)) {
     throw new ApiError("You cannot access this resource.", 403);
   }
 
@@ -182,7 +182,11 @@ async function listResource(
   }
   if (resource === "fees") {
     return db.feeStructure.findMany({
-      where: isAdmin ? { gymId } : { id: principal.feeId ?? "__unassigned__", gymId, active: true },
+      where: isAdmin
+        ? { gymId }
+        : isTrainer
+          ? { gymId, active: true }
+          : { id: principal.feeId ?? "__unassigned__", gymId, active: true },
       orderBy: { amountCents: "asc" },
     });
   }
@@ -319,7 +323,7 @@ async function createRecord(request: Request, context: RouteContext) {
       throw new ApiError("Use the authenticated attendance workflow to record a visit.", 400);
     } else {
       if (resource === "members") {
-        requireRoles(principal, ["ADMIN"]);
+        requireRoles(principal, ["ADMIN", "TRAINER"]);
         const input = memberSchema.parse(body);
         if (input.feeId) {
           const fee = await db.feeStructure.findFirst({

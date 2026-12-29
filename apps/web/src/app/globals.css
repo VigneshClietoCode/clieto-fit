@@ -216,6 +216,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .editor-form > .button { justify-self: start; min-width: 125px; }
 .check-field { min-height: 44px; display: flex; align-items: center; gap: 9px; color: #657369; font-size: 11px; cursor: pointer; }
 .check-field input { width: 16px; height: 16px; accent-color: var(--orange); }
+.shift-management-layout, .shift-list { display: grid; gap: 15px; }
+.shift-card { padding: 20px; }
+.member-shift-panel { margin-bottom: 15px; }
+.member-shift-panel .shift-card h3 { margin: 6px 0 0; font: 700 15px Manrope, "Segoe UI", sans-serif; }
+.member-shift-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 12px; }
+.member-shift-details div { display: grid; gap: 4px; }
+.member-shift-details dt { color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.member-shift-details dd { margin: 0; color: var(--ink); font-size: 12px; }
+.shift-management-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.shift-weekday-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
+.shift-assignment-heading { margin: 18px 0 10px; }
+.shift-assignment-heading > div { display: grid; gap: 5px; }
+.shift-assignment-heading strong { color: var(--ink); font-size: 12px; }
+.shift-assignment-controls { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 12px; }
+.shift-assignment-controls .field { flex: 1; min-width: 0; }
+.shift-assignment-list { display: grid; gap: 0; padding: 0; margin: 0; list-style: none; }
+.shift-assignment-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #f0f2ef; }
+.shift-assignment-list li > span { display: grid; gap: 3px; color: var(--ink); font-size: 11px; }
+.shift-assignment-list small { color: var(--muted); font-size: 10px; }
+.shift-assignment-list .status-muted-text { color: #b45309; }
+.shift-notes { margin: 0; color: var(--muted); font-size: 11px; white-space: pre-wrap; }
 .records-card { overflow: hidden; }
 .records-card > .panel-title-row { padding: 19px 20px 0; }
 .record-count { padding: 5px 9px; color: #849087; background: #f4f6f3; border-radius: 20px; font-size: 10px; }
@@ -357,6 +378,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .platform-layout { display: grid; gap: 16px; }
 .platform-create-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .platform-table-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 20px 14px; }
+.record-export-tools { flex-wrap: wrap; }
+.record-export-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.record-export-actions .record-count { white-space: nowrap; }
 .platform-search-input { width: min(100%, 360px); min-width: 0; min-height: 36px; padding: 8px 11px; color: var(--ink); background: #fff; border: 1px solid #e0e6e1; border-radius: 8px; font: inherit; font-size: 11px; }
 .platform-search-input:focus { border-color: #f97316; outline: none; box-shadow: 0 0 0 3px rgba(249, 115, 22, .12); }
 .platform-search-input::placeholder { color: #a7b0aa; }
@@ -552,6 +576,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .role-menu-groups { grid-template-columns: 1fr; }
   .editor-form .field-span, .editor-form .check-field { grid-column: auto; }
   .editor-form > .button { width: 100%; }
+  .shift-card { padding: 15px; }
+  .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-assignment-controls { align-items: stretch; flex-direction: column; }
+  .shift-assignment-controls .button { width: 100%; }
+  .shift-management-actions { justify-content: flex-start; }
   .records-card > .panel-title-row { padding: 15px 14px 0; }
   .data-table { min-width: 620px; }
   .data-table td { padding: 12px 11px; }
