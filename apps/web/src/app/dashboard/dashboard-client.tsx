@@ -54,6 +54,7 @@ type Module =
   | "gym-payments"
   | "gym-platform-plan"
   | "available-memberships"
+  | "expenditure-management"
   | "my-subscription";
 const trainingTitleOptions = [
   "Weight Loss & Fat Burning",
@@ -276,6 +277,7 @@ const titles: Record<Module, string> = {
   "gym-payments": "Payments & receipts",
   "gym-platform-plan": "Gym platform subscription",
   "available-memberships": "Available memberships",
+  "expenditure-management": "Expenditure Management",
   "my-subscription": "My subscription",
 };
 
@@ -1710,6 +1712,9 @@ function DashboardWorkspace({
           {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
           )}
+          {principal.role === "ADMIN" && active === "expenditure-management" && (
+            <ExpenditurePanel onNotice={setNotice} onError={setError} />
+          )}
           {principal.role === "USER" && active === "smart-explorer" && (
             <SmartMuscleExplorer
               timeZone={timeZone}
@@ -2128,6 +2133,345 @@ function StaffOnboardingDialog({
         </button>
       </form>
     </dialog>
+  );
+}
+
+type ExpenditureData = {
+  categories: Array<{ id: string; name: string; subcategories: Array<{ id: string; name: string }> }>;
+  vendors: Array<{ id: string; name: string; mobile?: string | null; gstin?: string | null; active: boolean }>;
+  expenses: Array<Record<string, unknown>>;
+  recurring: Array<Record<string, unknown>>;
+  budgets: Array<Record<string, unknown>>;
+  payments: Array<Record<string, unknown>>;
+  dashboard: {
+    totalExpensesMinor: number;
+    paidExpensesMinor: number;
+    outstandingMinor: number;
+    overdueMinor: number;
+    upcomingMinor: number;
+    recurringMinor: number;
+    totalRevenueMinor: number;
+    netOperatingProfitMinor: number;
+    expenseToRevenuePercent: number;
+    capitalExpenditureMinor: number;
+    categoryTotals: Array<{ name: string; amountMinor: number }>;
+  };
+};
+
+function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) => void; onError: (message: string) => void }) {
+  const [data, setData] = useState<ExpenditureData | null>(null);
+  const [tab, setTab] = useState("dashboard");
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [paymentExpense, setPaymentExpense] = useState<Record<string, unknown> | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      const params = search ? `?search=${encodeURIComponent(search)}` : "";
+      setData(await apiRequest<ExpenditureData>(`/api/gym/expenditures${params}`));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to load expenditure data.");
+    } finally {
+      setBusy(false);
+    }
+  }, [onError, search]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  async function submitAction(action: string, payload: Record<string, unknown>) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/gym/expenditures", "POST", { action, ...payload });
+      onNotice(action === "record-payment" ? "Payment recorded." : "Expenditure record saved.");
+      setDraft({});
+      setExpenseOpen(false);
+      setPaymentExpense(null);
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to save expenditure record.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveExpense(event: React.FormEvent) {
+    event.preventDefault();
+    const categoryId = draft.categoryId;
+    if (!categoryId) return;
+    void submitAction("create-expense", {
+      title: draft.title,
+      categoryId,
+      subcategoryId: draft.subcategoryId || null,
+      vendorId: draft.vendorId || null,
+      expenseDate: draft.expenseDate,
+      branchId: draft.branchId || null,
+      classification: draft.classification || "OPERATING",
+      nature: draft.nature || "VARIABLE",
+      invoiceNumber: draft.invoiceNumber || null,
+      baseAmount: Number(draft.baseAmount),
+      discountAmount: Number(draft.discountAmount || 0),
+      taxApplicable: draft.taxApplicable === "true",
+      taxType: draft.taxType || "NONE",
+      taxRatePercent: Number(draft.taxRatePercent || 0),
+      paidAmount: Number(draft.paidAmount || 0),
+      paymentMethod: draft.paidAmount && Number(draft.paidAmount) > 0 ? draft.paymentMethod || "CASH" : null,
+      paymentDate: draft.paymentDate || null,
+      dueDate: draft.dueDate || null,
+      transactionRef: draft.transactionRef || null,
+      description: draft.description || null,
+      notes: draft.notes || null,
+      recurring: draft.recurring === "true",
+    });
+  }
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.expenses.map((expense) => [
+      expense.expenseNumber,
+      expense.expenseDate,
+      expense.title,
+      (expense.category as { name?: string } | undefined)?.name ?? "",
+      (expense.vendor as { name?: string } | undefined)?.name ?? "",
+      expense.totalAmountMinor,
+      expense.paidAmountMinor,
+      expense.outstandingMinor,
+      expense.paymentStatus,
+    ]);
+    const csv = [
+      ["Expense ID", "Expense Date", "Title", "Category", "Vendor", "Total (minor)", "Paid (minor)", "Outstanding (minor)", "Status"],
+      ...rows,
+    ].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "gym-expenses.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!data) return <div className="empty-state">{busy ? "Loading expenditure records..." : "Expenditure information is unavailable."}</div>;
+
+  const dashboard = data.dashboard;
+  const categoryTotals = dashboard.categoryTotals.slice(0, 5);
+  const selectedCategory = data.categories.find((category) => category.id === draft.categoryId);
+
+  return (
+    <div className="expenditure-layout">
+      <div className="expenditure-toolbar">
+        <div className="expenditure-tabs" role="tablist" aria-label="Expenditure sections">
+          {[
+            ["dashboard", "Expense Dashboard"],
+            ["expenses", "All Expenses"],
+            ["recurring", "Recurring Expenses"],
+            ["upcoming", "Upcoming Payments"],
+            ["categories", "Categories"],
+            ["vendors", "Vendors & Suppliers"],
+            ["budgets", "Budgets"],
+            ["reports", "Reports"],
+          ].map(([id, label]) => (
+            <button type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} key={id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+        <button type="button" className="button button-primary" onClick={() => { setDraft({ expenseDate: new Date().toISOString().slice(0, 10), taxApplicable: "false", recurring: "false", classification: "OPERATING", nature: "VARIABLE", paymentMethod: "CASH" }); setExpenseOpen(true); }}>+ Add Expense</button>
+      </div>
+
+      {tab === "dashboard" && (
+        <>
+          <div className="stat-grid stat-grid-five expenditure-summary">
+            <StatCard label="Total expenses" value={money(dashboard.totalExpensesMinor)} note="Management total" icon="＄" tone="green" />
+            <StatCard label="Paid expenses" value={money(dashboard.paidExpensesMinor)} note="Recorded payments" icon="✓" tone="blue" />
+            <StatCard label="Outstanding" value={money(dashboard.outstandingMinor)} note="Unsettled liabilities" icon="!" tone="orange" />
+            <StatCard label="Overdue" value={money(dashboard.overdueMinor)} note="Past due amount" icon="!" tone="orange" />
+            <StatCard label="Upcoming" value={money(dashboard.upcomingMinor)} note="Scheduled payments" icon="◷" tone="purple" />
+            <StatCard label="Recurring monthly" value={money(dashboard.recurringMinor)} note="Active schedules" icon="↻" tone="purple" />
+            <StatCard label="Total revenue" value={money(dashboard.totalRevenueMinor)} note="Recognized payments" icon="↗" tone="green" />
+            <StatCard label="Net operating profit" value={money(dashboard.netOperatingProfitMinor)} note="Management estimate" icon="◎" tone="blue" />
+            <StatCard label="Expense / revenue" value={`${dashboard.expenseToRevenuePercent}%`} note="Operating ratio" icon="%" tone="orange" />
+            <StatCard label="Capital expenditure" value={money(dashboard.capitalExpenditureMinor)} note="Capital classification" icon="▦" tone="purple" />
+          </div>
+          <div className="expenditure-analytics">
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">CATEGORY DISTRIBUTION</span><h3>Top expense categories</h3></div></div>
+              {categoryTotals.length ? <div className="expenditure-bars">
+                {categoryTotals.map((item) => {
+                  const max = categoryTotals[0]?.amountMinor || 1;
+                  return <div className="expenditure-bar-row" key={item.name}><span>{item.name}</span><div><i style={{ width: `${Math.max(3, (item.amountMinor / max) * 100)}%` }} /></div><strong>{money(item.amountMinor)}</strong></div>;
+                })}
+              </div> : <div className="empty-state">No expense activity for this view.</div>}
+            </section>
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">FINANCIAL SUMMARY</span><h3>Revenue vs expenditure</h3></div></div>
+              <div className="revenue-chart">
+                <div><span>Revenue</span><strong>{money(dashboard.totalRevenueMinor)}</strong></div>
+                <div><span>Operating expenses</span><strong>{money(dashboard.totalExpensesMinor)}</strong></div>
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
+      {tab === "expenses" && (
+        <section className="section-card records-card expenditure-records">
+          <div className="panel-title-row">
+            <div><span className="card-kicker">ALL EXPENSES</span><h2>Expense transactions</h2></div>
+            <div className="expenditure-search"><input aria-label="Search expenses" placeholder="Search expenses..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+          </div>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Expense</th><th>Date</th><th>Category</th><th>Vendor</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {data.expenses.map((expense) => (
+                  <tr key={String(expense.id)}>
+                    <td><strong className="cell-title">{String(expense.title)}</strong><small className="cell-subtitle">{String(expense.expenseNumber)}</small></td>
+                    <td>{String(expense.expenseDate).slice(0, 10)}</td>
+                    <td>{(expense.category as { name?: string })?.name ?? "—"}</td>
+                    <td>{(expense.vendor as { name?: string } | null)?.name ?? "—"}</td>
+                    <td className="amount-cell">{money(Number(expense.totalAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.paidAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.outstandingMinor))}</td>
+                    <td><span className={`status-pill ${expense.paymentStatus === "PAID" ? "status-good" : "status-muted"}`}><i />{humanize(String(expense.paymentStatus))}</span></td>
+                    <td className="row-actions">
+                      {expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0 && <button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button>}
+                      {expense.recordStatus === "ACTIVE" && <button type="button" className="action-button action-warn" onClick={() => { const reason = window.prompt("Reason for cancelling this expense"); if (reason) void submitAction("cancel-expense", { expenseId: expense.id, reason }); }}>Cancel</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!data.expenses.length && <div className="empty-state">No expenses match this view.</div>}
+          </div>
+        </section>
+      )}
+
+      {tab === "recurring" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SCHEDULES</span><h2>Recurring expenses</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Schedule title</span><input value={draft.recurringTitle || ""} onChange={(event) => setDraft({ ...draft, recurringTitle: event.target.value })} /></label>
+            <label className="field"><span>Category</span><select value={draft.recurringCategoryId || ""} onChange={(event) => setDraft({ ...draft, recurringCategoryId: event.target.value })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+            <label className="field"><span>Expected amount</span><input type="number" min="0.01" step="0.01" value={draft.recurringAmount || ""} onChange={(event) => setDraft({ ...draft, recurringAmount: event.target.value })} /></label>
+            <label className="field"><span>Frequency</span><select value={draft.recurringFrequency || "MONTHLY"} onChange={(event) => setDraft({ ...draft, recurringFrequency: event.target.value })}>{["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "HALF_YEARLY", "ANNUALLY", "CUSTOM"].map((frequency) => <option key={frequency} value={frequency}>{humanize(frequency)}</option>)}</select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.recurringStart || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringStart: event.target.value })} /></label>
+            <label className="field"><span>Next due date</span><input type="date" value={draft.recurringDue || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringDue: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.recurringTitle || !draft.recurringCategoryId || !draft.recurringAmount || busy} onClick={() => void submitAction("create-recurring", { title: draft.recurringTitle, categoryId: draft.recurringCategoryId, expectedAmount: Number(draft.recurringAmount), fixedAmount: true, startDate: draft.recurringStart || new Date().toISOString().slice(0, 10), nextDueDate: draft.recurringDue || new Date().toISOString().slice(0, 10), frequency: draft.recurringFrequency || "MONTHLY", autoGenerate: true, reminderDays: 3 })}>Create schedule</button>
+          </form>
+          {data.recurring.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Title</th><th>Frequency</th><th>Next due</th><th>Expected amount</th><th>Status</th></tr></thead><tbody>{data.recurring.map((item) => <tr key={String(item.id)}><td><strong>{String(item.title)}</strong></td><td>{humanize(String(item.frequency))}</td><td>{String(item.nextDueDate).slice(0, 10)}</td><td className="amount-cell">{money(Number(item.expectedAmountMinor))}</td><td><span className={`status-pill ${item.active ? "status-good" : "status-muted"}`}><i />{item.active ? "Active" : "Paused"}</span></td></tr>)}</tbody></table></div> : <div className="empty-state">No recurring expense schedules configured.</div>}
+        </section>
+      )}
+
+      {tab === "upcoming" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">PAYMENT DUE</span><h2>Upcoming and overdue payments</h2></div></div>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Expense</th><th>Due date</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.expenses.filter((expense) => expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0).map((expense) => <tr key={String(expense.id)}><td><strong>{String(expense.title)}</strong></td><td>{expense.dueDate ? String(expense.dueDate).slice(0, 10) : "No due date"}</td><td className="amount-cell">{money(Number(expense.outstandingMinor))}</td><td>{humanize(String(expense.paymentStatus))}</td><td><button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button></td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "categories" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CLASSIFICATION</span><h2>Expense categories</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Category name</span><input value={draft.categoryName || ""} onChange={(event) => setDraft({ ...draft, categoryName: event.target.value })} placeholder="e.g. Vehicle expenses" /></label>
+            <label className="field"><span>Subcategory (optional)</span><input value={draft.subcategoryName || ""} onChange={(event) => setDraft({ ...draft, subcategoryName: event.target.value })} placeholder="e.g. Vehicle insurance" /></label>
+            <button type="button" className="button button-primary" disabled={!draft.categoryName || busy} onClick={() => void submitAction("create-category", { name: draft.categoryName, subcategory: draft.subcategoryName || undefined })}>Add category</button>
+          </form>
+          <div className="category-grid">{data.categories.map((category) => <article className="category-card" key={category.id}><strong>{category.name}</strong><ul>{category.subcategories.map((subcategory) => <li key={subcategory.id}>{subcategory.name}</li>)}</ul></article>)}</div>
+        </section>
+      )}
+
+      {tab === "vendors" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SUPPLIERS</span><h2>Vendors and suppliers</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Vendor name</span><input value={draft.vendorName || ""} onChange={(event) => setDraft({ ...draft, vendorName: event.target.value })} /></label>
+            <label className="field"><span>Mobile</span><input value={draft.vendorMobile || ""} onChange={(event) => setDraft({ ...draft, vendorMobile: event.target.value })} /></label>
+            <label className="field"><span>GSTIN</span><input value={draft.vendorGstin || ""} onChange={(event) => setDraft({ ...draft, vendorGstin: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.vendorName || busy} onClick={() => void submitAction("create-vendor", { name: draft.vendorName, mobile: draft.vendorMobile || undefined, gstin: draft.vendorGstin || undefined })}>Add vendor</button>
+          </form>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Vendor</th><th>Mobile</th><th>GSTIN</th><th>Status</th></tr></thead><tbody>{data.vendors.map((vendor) => <tr key={vendor.id}><td><strong>{vendor.name}</strong></td><td>{vendor.mobile || "—"}</td><td>{vendor.gstin || "—"}</td><td>{vendor.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "budgets" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CONTROL</span><h2>Expenditure budgets</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Budget name</span><input value={draft.budgetName || ""} onChange={(event) => setDraft({ ...draft, budgetName: event.target.value })} /></label>
+            <label className="field"><span>Period</span><select value={draft.budgetPeriod || "MONTHLY"} onChange={(event) => setDraft({ ...draft, budgetPeriod: event.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="CATEGORY">Category</option><option value="BRANCH">Branch</option><option value="CUSTOM">Custom</option></select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.budgetStart || ""} onChange={(event) => setDraft({ ...draft, budgetStart: event.target.value })} /></label>
+            <label className="field"><span>End date</span><input type="date" value={draft.budgetEnd || ""} onChange={(event) => setDraft({ ...draft, budgetEnd: event.target.value })} /></label>
+            <label className="field"><span>Allocated amount</span><input type="number" min="0.01" step="0.01" value={draft.budgetAmount || ""} onChange={(event) => setDraft({ ...draft, budgetAmount: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.budgetName || !draft.budgetStart || !draft.budgetEnd || !draft.budgetAmount || busy} onClick={() => void submitAction("create-budget", { name: draft.budgetName, periodType: draft.budgetPeriod || "MONTHLY", startDate: draft.budgetStart, endDate: draft.budgetEnd, allocatedAmount: Number(draft.budgetAmount) })}>Create budget</button>
+          </form>
+          <div className="budget-grid">{data.budgets.length ? data.budgets.map((budget) => <article className="budget-card" key={String(budget.id)}><strong>{String(budget.name)}</strong><span>{money(Number(budget.allocatedMinor))} allocated</span><small>{humanize(String(budget.periodType))} · {String(budget.startDate).slice(0, 10)} to {String(budget.endDate).slice(0, 10)}</small></article>) : <div className="empty-state">No budgets created.</div>}</div>
+        </section>
+      )}
+
+      {tab === "reports" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">EXPORT</span><h2>Expense reports</h2></div><button type="button" className="button button-outline" onClick={exportCsv}>Download CSV</button></div>
+          <div className="report-grid">
+            <article><strong>Category report</strong><span>{data.categories.length} categories</span></article>
+            <article><strong>Vendor report</strong><span>{data.vendors.length} vendors</span></article>
+            <article><strong>Outstanding report</strong><span>{money(dashboard.outstandingMinor)}</span></article>
+            <article><strong>Overdue report</strong><span>{money(dashboard.overdueMinor)}</span></article>
+          </div>
+        </section>
+      )}
+
+      {expenseOpen && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={saveExpense}>
+            <div className="panel-title-row"><div><span className="card-kicker">QUICK EXPENSE</span><h2>Add expenditure</h2></div><button type="button" className="dialog-close" onClick={() => setExpenseOpen(false)} aria-label="Close">×</button></div>
+            <div className="editor-form">
+              <label className="field"><span>Expense title</span><input required value={draft.title || ""} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+              <label className="field"><span>Category</span><select required value={draft.categoryId || ""} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value, subcategoryId: "" })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <label className="field"><span>Subcategory</span><select value={draft.subcategoryId || ""} onChange={(event) => setDraft({ ...draft, subcategoryId: event.target.value })}><option value="">Not specified</option>{selectedCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name}</option>)}</select></label>
+              <label className="field"><span>Vendor</span><select value={draft.vendorId || ""} onChange={(event) => setDraft({ ...draft, vendorId: event.target.value })}><option value="">No vendor</option>{data.vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label>
+              <label className="field"><span>Expense date</span><input required type="date" value={draft.expenseDate || ""} onChange={(event) => setDraft({ ...draft, expenseDate: event.target.value })} /></label>
+              <label className="field"><span>Base amount (INR)</span><input required type="number" min="0.01" step="0.01" value={draft.baseAmount || ""} onChange={(event) => setDraft({ ...draft, baseAmount: event.target.value })} /></label>
+              <label className="field"><span>Discount (INR)</span><input type="number" min="0" step="0.01" value={draft.discountAmount || ""} onChange={(event) => setDraft({ ...draft, discountAmount: event.target.value })} /></label>
+              <label className="field"><span>Tax applicable</span><select value={draft.taxApplicable || "false"} onChange={(event) => setDraft({ ...draft, taxApplicable: event.target.value })}><option value="false">No</option><option value="true">Yes</option></select></label>
+              <label className="field"><span>GST treatment</span><select value={draft.taxType || "NONE"} onChange={(event) => setDraft({ ...draft, taxType: event.target.value })}><option value="NONE">None</option><option value="CGST_SGST">CGST + SGST</option><option value="IGST">IGST</option></select></label>
+              <label className="field"><span>Tax rate (%)</span><input type="number" min="0" max="100" step="0.01" value={draft.taxRatePercent || ""} onChange={(event) => setDraft({ ...draft, taxRatePercent: event.target.value })} /></label>
+              <label className="field"><span>Paid amount (INR)</span><input type="number" min="0" step="0.01" value={draft.paidAmount || ""} onChange={(event) => setDraft({ ...draft, paidAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Payment date</span><input type="date" value={draft.paymentDate || ""} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Due date</span><input type="date" value={draft.dueDate || ""} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value })} /></label>
+              <label className="field"><span>Classification</span><select value={draft.classification || "OPERATING"} onChange={(event) => setDraft({ ...draft, classification: event.target.value })}><option value="OPERATING">Operating</option><option value="CAPITAL">Capital</option><option value="OTHER_CASH_OUTFLOW">Other cash outflow</option></select></label>
+              <label className="field"><span>Expense nature</span><select value={draft.nature || "VARIABLE"} onChange={(event) => setDraft({ ...draft, nature: event.target.value })}><option value="VARIABLE">Variable</option><option value="FIXED">Fixed</option></select></label>
+              <label className="field"><span>Invoice / bill number</span><input value={draft.invoiceNumber || ""} onChange={(event) => setDraft({ ...draft, invoiceNumber: event.target.value })} /></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Description</span><textarea value={draft.description || ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setExpenseOpen(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Save expense</button></div>
+          </form>
+        </dialog>
+      )}
+
+      {paymentExpense && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={(event) => { event.preventDefault(); void submitAction("record-payment", { expenseId: paymentExpense.id, amount: Number(draft.paymentAmount), paymentDate: draft.paymentDate || new Date().toISOString().slice(0, 10), paymentMethod: draft.paymentMethod || "CASH", transactionRef: draft.transactionRef || null, notes: draft.notes || null }); }}>
+            <div className="panel-title-row"><div><span className="card-kicker">PAYMENT</span><h2>Record payment</h2></div><button type="button" className="dialog-close" onClick={() => setPaymentExpense(null)} aria-label="Close">×</button></div>
+            <p className="expenditure-payment-total">Outstanding: <strong>{money(Number(paymentExpense.outstandingMinor))}</strong></p>
+            <div className="editor-form">
+              <label className="field"><span>Amount (INR)</span><input required type="number" min="0.01" max={(Number(paymentExpense.outstandingMinor) / 100).toFixed(2)} step="0.01" value={draft.paymentAmount || ""} onChange={(event) => setDraft({ ...draft, paymentAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment date</span><input required type="date" value={draft.paymentDate || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Notes</span><textarea value={draft.notes || ""} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setPaymentExpense(null)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Record payment</button></div>
+          </form>
+        </dialog>
+      )}
+    </div>
   );
 }
 
@@ -4380,6 +4724,7 @@ function ProfilePanel({
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";
   if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
   if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";
