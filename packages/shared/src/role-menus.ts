@@ -21,6 +21,7 @@ export const ROLE_MENUS = {
   ],
   TRAINER: [
     { id: "overview", label: "Overview", icon: "⌂" },
+    { id: "members", label: "Member Management", icon: "◎" },
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "trainer-attendance", label: "My Attendance", icon: "◷" },

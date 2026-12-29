@@ -1174,7 +1174,7 @@ export const openApiDocument = {
           },
         ],
         description:
-          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId, optional trainerId for Gym Administrators, and automatic trainer assignment for Trainers; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
+          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId, optional trainerId for Gym Administrators, and automatic trainer assignment for Trainers; Gym Administrators and Trainers can create members with name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
       },
       RecordUpdateRequest: {
         anyOf: [

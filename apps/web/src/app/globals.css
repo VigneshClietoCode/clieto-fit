@@ -357,6 +357,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .platform-layout { display: grid; gap: 16px; }
 .platform-create-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .platform-table-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 20px 14px; }
+.record-export-tools { flex-wrap: wrap; }
+.record-export-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.record-export-actions .record-count { white-space: nowrap; }
 .platform-search-input { width: min(100%, 360px); min-width: 0; min-height: 36px; padding: 8px 11px; color: var(--ink); background: #fff; border: 1px solid #e0e6e1; border-radius: 8px; font: inherit; font-size: 11px; }
 .platform-search-input:focus { border-color: #f97316; outline: none; box-shadow: 0 0 0 3px rgba(249, 115, 22, .12); }
 .platform-search-input::placeholder { color: #a7b0aa; }

@@ -1198,7 +1198,10 @@ function DashboardWorkspace({
     } else if (module !== "training" && module !== "diets" && module !== "attendance") {
       setTrainerOptions([]);
     }
-    if (principal.role === "ADMIN" && ["members", "payments"].includes(module)) {
+    if (
+      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
+      (principal.role === "TRAINER" && module === "members")
+    ) {
       const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
       setFeeOptions(fees.records);
     }
@@ -1554,7 +1557,7 @@ function DashboardWorkspace({
               <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting(timeZone)}, ${firstName(displayName)}.` : title}</h1>
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
-            {active === "overview" && principal.role === "ADMIN" && (
+            {active === "overview" && ["ADMIN", "TRAINER"].includes(principal.role) && (
               <button className="button button-primary" onClick={() => navigate("members")}>＋ Add a member</button>
             )}
             {active === "overview" && principal.role === "USER" && onboardingComplete && (
@@ -1656,6 +1659,7 @@ function DashboardWorkspace({
                 onUpdate={updateRecord}
                 onDelete={deleteRecord}
                 onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
+                onExportError={setError}
               />
             )
           )}
@@ -2244,16 +2248,11 @@ function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) =
       expense.outstandingMinor,
       expense.paymentStatus,
     ]);
-    const csv = [
+    downloadCsv(
       ["Expense ID", "Expense Date", "Title", "Category", "Vendor", "Total (minor)", "Paid (minor)", "Outstanding (minor)", "Status"],
-      ...rows,
-    ].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "gym-expenses.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+      rows,
+      "gym-expenses.csv",
+    );
   }
 
   if (!data) return <div className="empty-state">{busy ? "Loading expenditure records..." : "Expenditure information is unavailable."}</div>;
@@ -2620,6 +2619,7 @@ function ResourcePanel({
   onUpdate,
   onDelete,
   onViewMemberProfile,
+  onExportError,
 }: {
   module: Module;
   role: Role;
@@ -2639,11 +2639,84 @@ function ResourcePanel({
   onUpdate: (resource: string, id: string, payload: unknown) => void;
   onDelete: (resource: string, id: string) => void;
   onViewMemberProfile: (row: Row) => void;
+  onExportError: (message: string) => void;
 }) {
+  const [memberSearch, setMemberSearch] = useState("");
+  const [trainerSearch, setTrainerSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
   const resource = moduleForResource(module);
   if (!resource) return null;
   const admin = role === "ADMIN";
+  const searchable = admin && (module === "members" || module === "trainer-management");
+  const search = module === "members" ? memberSearch : trainerSearch;
+  const filteredRecords = !searchable
+    ? records
+    : records.filter((row) =>
+        module === "members"
+          ? matchesSearch(
+              search,
+              row.name,
+              row.memberCode,
+              row.email,
+              row.fee?.name,
+              row.fee ? money(row.fee.amountCents) : undefined,
+              row.status,
+            )
+          : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
+      );
+  async function exportRecords(format: "csv" | "xlsx") {
+    const headers = tableHeaders(module, role);
+    const rows = filteredRecords.map((row) => {
+      if (module === "members") {
+        const fee = fees.find((option) => option.id === row.feeId);
+        return [
+          row.name ?? "Member",
+          row.memberCode ?? "—",
+          row.email ?? "",
+          fee ? `${fee.name} · ${money(fee.amountCents)}` : "No fee",
+          humanize(row.status ?? "—"),
+        ];
+      }
+      return [
+        row.name ?? "Trainer",
+        row.trainerCode ?? "—",
+        row.email ?? "",
+        row.phone || "—",
+        humanize(row.status ?? "—"),
+      ];
+    });
+    const fileName = `${module === "members" ? "members" : "trainers"}-${new Date().toISOString().slice(0, 10)}`;
+    setExporting(true);
+    try {
+      if (format === "csv") {
+        downloadCsv(headers, rows, `${fileName}.csv`);
+        return;
+      }
+
+      const ExcelJS = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet(module === "members" ? "Members" : "Trainers");
+      worksheet.addRow(headers);
+      worksheet.getRow(1).font = { bold: true };
+      worksheet.addRows(rows);
+      worksheet.columns.forEach((column, index) => {
+        column.width = Math.max(headers[index].length + 2, 18);
+      });
+      const buffer = await workbook.xlsx.writeBuffer();
+      downloadFile(
+        new Blob([buffer], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+        `${fileName}.xlsx`,
+      );
+    } catch (exportError) {
+      onExportError(exportError instanceof Error ? exportError.message : "Unable to export records.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
+  const canCreate = canManage || (role === "TRAINER" && module === "members");
   const attendanceTotals = module === "attendance" && admin
     ? {
         visits: records.length,
@@ -2672,7 +2745,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canManage && module !== "attendance" && (
+      {canCreate && module !== "attendance" && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -2738,14 +2811,56 @@ function ResourcePanel({
       <section className="section-card records-card">
         <div className="panel-title-row">
           <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>
+          {!searchable && <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>}
         </div>
-        {records.length === 0 ? <div className="empty-state"><span className="empty-mark">◌</span><strong>Nothing to show just yet</strong><p>{emptyText[module]}</p></div> : (
+        {searchable && (
+          <div className="platform-table-tools record-export-tools">
+            <input
+              className="platform-search-input"
+              type="search"
+              aria-label={module === "members" ? "Search members" : "Search trainers"}
+              placeholder={module === "members"
+                ? "Search by name, ID, email, fee, or status"
+                : "Search by name, trainer ID, email, contact, or status"}
+              value={search}
+              onChange={(event) => {
+                if (module === "members") setMemberSearch(event.target.value);
+                else setTrainerSearch(event.target.value);
+              }}
+            />
+            <div className="record-export-actions">
+              <span className="record-count">{filteredRecords.length} shown</span>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={exporting || filteredRecords.length === 0}
+                onClick={() => void exportRecords("xlsx")}
+              >
+                {exporting ? "Preparing..." : "Download Excel"}
+              </button>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={exporting || filteredRecords.length === 0}
+                onClick={() => void exportRecords("csv")}
+              >
+                {exporting ? "Preparing..." : "Download CSV"}
+              </button>
+            </div>
+          </div>
+        )}
+        {filteredRecords.length === 0 ? (
+          <div className="empty-state">
+            <span className="empty-mark">◌</span>
+            <strong>{searchable && records.length > 0 ? `No ${module === "members" ? "members" : "trainers"} found` : "Nothing to show just yet"}</strong>
+            <p>{searchable && records.length > 0 ? "Try a different search." : emptyText[module]}</p>
+          </div>
+        ) : (
           <div className="table-scroll">
             <table className="data-table">
               <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{canManage && <th className="actions-heading">Actions</th>}</tr></thead>
               <tbody>
-                {records.map((row) => (
+                {filteredRecords.map((row) => (
                   <tr key={row.id}>
                     {tableCells(module, row, role, fees, onUpdate, timeZone)}
                     {canManage && <td className="row-actions">
@@ -3612,7 +3727,9 @@ function editDraft(module: Module, row: Row, timeZone: string): Record<string, s
 function tableHeaders(module: Module, role: Role): string[] {
   const admin = role === "ADMIN";
   const values: Record<string, string[]> = {
-    members: ["Member", "Member ID", "Email", "Membership fee", "Status"],
+    members: role === "TRAINER"
+      ? ["Member", "Member ID"]
+      : ["Member", "Member ID", "Email", "Membership fee", "Status"],
     "trainer-management": ["Trainer", "Trainer ID", "Email", "Contact", "Status"],
     training: role === "USER"
       ? ["Training plan", "Trainer", "Schedule", "Workout details"]
@@ -3646,6 +3763,9 @@ function tableCells(
   const nameCell = (title: string, subtitle?: string) => <td><strong className="cell-title">{title}</strong>{subtitle && <small className="cell-subtitle">{subtitle}</small>}</td>;
   const status = (value: string | undefined, good = value === "ACTIVE" || value === "PAID" || value === "ENABLED") => <span className={`status-pill ${good ? "status-good" : "status-muted"}`}><i />{humanize(value ?? "—")}</span>;
   if (module === "members") {
+    if (role === "TRAINER") {
+      return <>{nameCell(row.name ?? "Member")}<td>{row.memberCode ?? "—"}</td></>;
+    }
     return <>
       {nameCell(row.name ?? "Member")}
       <td>{row.memberCode ?? "—"}</td>
@@ -3754,6 +3874,30 @@ function GymSettings({
       </section>
     </div>
   );
+}
+
+function downloadFile(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadCsv(headers: string[], rows: unknown[][], fileName: string) {
+  const csv = [headers, ...rows]
+    .map((row) => row.map((cell) => {
+      const value = String(cell ?? "");
+      const safeValue = typeof cell === "string" && /^[\t\r\n ]*[=+\-@]/.test(value)
+        ? `'${value}`
+        : value;
+      return `"${safeValue.replace(/"/g, '""')}"`;
+    }).join(","))
+    .join("\r\n");
+  downloadFile(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }), fileName);
 }
 
 function matchesSearch(query: string, ...values: Array<string | null | undefined>): boolean {
@@ -4724,6 +4868,7 @@ function ProfilePanel({
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "members" && role === "TRAINER") return "Create member accounts and view active members at your gym.";
   if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";
   if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
   if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
