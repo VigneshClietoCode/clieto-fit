@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
+import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
 import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
@@ -21,6 +22,8 @@ import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
 import SmartMuscleExplorer from "./smart-muscle-explorer";
+import AttendanceQrManagement from "./attendance-qr-management";
+import MemberQrScanner from "./member-qr-scanner";
 import { ThemeToggle } from "../theme-provider";
 
 type Module =
@@ -32,12 +35,14 @@ type Module =
   | "diets"
   | "smart-explorer"
   | "attendance"
+  | "attendance-qr"
   | "fees"
   | "payments"
   | "offers"
   | "equipment"
   | "gym-settings"
   | "platform"
+  | "menu-management"
   | "system-settings"
   | "activity"
   | "tickets"
@@ -49,6 +54,7 @@ type Module =
   | "gym-payments"
   | "gym-platform-plan"
   | "available-memberships"
+  | "expenditure-management"
   | "my-subscription";
 const trainingTitleOptions = [
   "Weight Loss & Fat Burning",
@@ -95,6 +101,7 @@ type Metrics = {
   gyms?: number;
   admins?: number;
   members?: number;
+  trainers?: number;
   activeGyms?: number;
   attendanceToday?: number;
   billingMonth?: string;
@@ -109,7 +116,7 @@ type Metrics = {
   dietPlans?: number;
   attendanceCount?: number;
 };
-type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics };
+type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics; disabledMenus: string[] };
 type AttendanceSessionRecord = {
   id: string;
   localDate: string;
@@ -166,6 +173,10 @@ type Row = {
   user?: { id: string; name: string; memberCode?: string };
   localDate?: string;
   checkedAt?: string;
+  checkedOutAt?: string | null;
+  attendanceMethod?: string;
+  durationMinutes?: number | null;
+  locationVerified?: boolean | null;
   amountCents?: number;
   expectedCents?: number;
   billingMonth?: string;
@@ -202,6 +213,7 @@ type PlatformData = {
     createdAt: string;
   }>;
   settings: Array<{ key: string; value: string }>;
+  disabledMenus: string[];
   audits: Array<{
     id: string;
     action: string;
@@ -227,50 +239,14 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "overview", label: "Platform Overview", icon: "⌂" },
     { id: "platform", label: "Gyms & accounts", icon: "▦" },
     { id: "platform-subscriptions", label: "Subscriptions & billing", icon: "▤" },
+    { id: "menu-management", label: "Menu management", icon: "☷" },
     { id: "system-settings", label: "System settings", icon: "⚙" },
     { id: "activity", label: "Audit activity", icon: "◷" },
     { id: "tickets", label: "Incident tickets", icon: "▣" },
   ],
-  ADMIN: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "members", label: "Member Management", icon: "◎" },
-    { id: "trainer-management", label: "Trainer Management", icon: "♟" },
-    { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
-    { id: "membership-plans", label: "Membership plans", icon: "▦" },
-    { id: "client-subscriptions", label: "Membership subscriptions", icon: "▤" },
-    { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
-    { id: "training", label: "Training plans", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "Attendance", icon: "◷" },
-    { id: "payments", label: "Payments", icon: "▤" },
-    { id: "offers", label: "Offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "admin-profile", label: "My profile", icon: "○" },
-    { id: "gym-settings", label: "Gym settings", icon: "⚙" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
-  USER: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "available-memberships", label: "Available memberships", icon: "▦" },
-    { id: "my-subscription", label: "My subscription", icon: "▤" },
-    { id: "training", label: "My training", icon: "↗" },
-    { id: "smart-explorer", label: "Smart Muscle Explorer", icon: "◎" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "My attendance", icon: "◷" },
-    { id: "fees", label: "Membership fee", icon: "＄" },
-    { id: "payments", label: "Payment history", icon: "▤" },
-    { id: "offers", label: "Gym offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "profile", label: "My account", icon: "○" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
-  TRAINER: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "training", label: "Training plans", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "trainer-attendance", label: "My Attendance", icon: "◷" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
+  ADMIN: [...ROLE_MENUS.ADMIN],
+  USER: [...ROLE_MENUS.USER],
+  TRAINER: [...ROLE_MENUS.TRAINER],
 };
 
 const titles: Record<Module, string> = {
@@ -282,12 +258,14 @@ const titles: Record<Module, string> = {
   "smart-explorer": "Smart Muscle Explorer",
   diets: "Diet guidance",
   attendance: "Attendance",
+  "attendance-qr": "Attendance QR & settings",
   fees: "Fee structures",
   payments: "Payment records",
   offers: "Offers",
   equipment: "Equipment",
   "gym-settings": "Gym settings",
   platform: "Gyms & accounts",
+  "menu-management": "Menu management",
   "system-settings": "System settings",
   activity: "Audit activity",
   tickets: "Incident tickets",
@@ -299,6 +277,7 @@ const titles: Record<Module, string> = {
   "gym-payments": "Payments & receipts",
   "gym-platform-plan": "Gym platform subscription",
   "available-memberships": "Available memberships",
+  "expenditure-management": "Expenditure Management",
   "my-subscription": "My subscription",
 };
 
@@ -636,6 +615,25 @@ function SubscriptionPanel({
     }
   }
 
+  async function setPlanQrFeature(planId: string, enabled: boolean) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/platform/subscriptions", "POST", {
+        action: "set-feature",
+        planId,
+        featureCode: "attendance.static_qr",
+        enabled,
+      });
+      onNotice(enabled ? "Static QR attendance enabled for the plan." : "Static QR attendance disabled for the plan.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to update the plan feature.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function updatePlatformSubscription(action: string, subscriptionId: string) {
     setBusy(true);
     onError("");
@@ -843,6 +841,7 @@ function SubscriptionPanel({
                     ["gym.membership_plans", "Gym membership plans"],
                     ["gym.member_limit", "Configured client limit"],
                     ["gym.advanced_reports", "Advanced reports"],
+                    ["attendance.static_qr", "Static QR attendance"],
                   ].map(([code, label]) => (
                     <label className="check-field" key={code}>
                       <input type="checkbox" checked={selectedFeatures.includes(code)} onChange={(event) => setSelectedFeatures((current) => event.target.checked ? [...current, code] : current.filter((value) => value !== code))} />
@@ -853,6 +852,26 @@ function SubscriptionPanel({
               </fieldset>
               <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
             </form>
+          </section>
+          <section className="section-card settings-card">
+            <div className="panel-title-row"><div><span className="card-kicker">FEATURE ENTITLEMENTS</span><h2>Static QR attendance</h2></div></div>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>Plan</th><th>Status</th><th>Static QR attendance</th></tr></thead>
+                <tbody>
+                  {records.filter((plan) => typeof plan.billingCycle === "string").map((plan) => {
+                    const entitlements = Array.isArray(plan.entitlements) ? plan.entitlements as Array<Record<string, unknown>> : [];
+                    const enabled = entitlements.some((item) => item.featureCode === "attendance.static_qr" && item.enabled === true);
+                    return <tr key={String(plan.id)}>
+                      <td>{String(plan.name)}</td>
+                      <td>{plan.active ? "Active" : "Inactive"}</td>
+                      <td><label className="check-field"><input type="checkbox" checked={enabled} disabled={busy || !plan.active} onChange={(event) => void setPlanQrFeature(String(plan.id), event.target.checked)} /><span>{enabled ? "Included" : "Not included"}</span></label></td>
+                    </tr>;
+                  })}
+                  {records.filter((plan) => typeof plan.billingCycle === "string").length === 0 && <tr><td colSpan={3}>Create a platform plan to configure attendance features.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section className="section-card editor-card">
@@ -1068,9 +1087,16 @@ function DashboardWorkspace({
   initialAdminProfile: GymAdminProfileResponse | null;
 }) {
   const router = useRouter();
-  const [active, setActive] = useState<Module>(
-    principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview",
-  );
+  const [active, setActive] = useState<Module>(() => {
+    const defaultModule =
+      principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview";
+    if (!initialPortal.disabledMenus.includes(`${principal.role}:${defaultModule}`)) {
+      return defaultModule;
+    }
+    return navigation[principal.role].find(
+      (item) => !initialPortal.disabledMenus.includes(`${principal.role}:${item.id}`),
+    )?.id ?? defaultModule;
+  });
   const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
@@ -1103,6 +1129,7 @@ function DashboardWorkspace({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [memberScannerOpen, setMemberScannerOpen] = useState(false);
   const [loading, setLoading] = useState(principal.role === "PLATFORM_ADMIN");
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
@@ -1119,8 +1146,17 @@ function DashboardWorkspace({
   const loadPortal = useCallback(async () => {
     const data = await apiRequest<PortalData>("/api/portal");
     setPortal(data);
+    setActive((current) => {
+      const visible = navigation[principal.role].filter(
+        (item) => !data.disabledMenus.includes(`${principal.role}:${item.id}`),
+      );
+      const available = principal.role === "USER" && !onboardingComplete
+        ? visible.filter((item) => item.id === "profile")
+        : visible;
+      return available.some((item) => item.id === current) ? current : available[0]?.id ?? current;
+    });
     if (data.gym) setGymSettings(data.gym);
-  }, []);
+  }, [onboardingComplete, principal.role]);
 
   const loadPlatform = useCallback(async () => {
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
@@ -1212,7 +1248,7 @@ function DashboardWorkspace({
     try {
       await loadPortal();
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
+      if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
         await loadPlatform();
       }
       await loadRecords(active);
@@ -1290,11 +1326,18 @@ function DashboardWorkspace({
   }, [ticketNotificationStorageKey]);
 
   const activeFees = useMemo(() => feeOptions.filter((fee) => fee.active), [feeOptions]);
+  const visibleNavigation = navigation[principal.role].filter(
+    (item) => !portal?.disabledMenus.includes(`${principal.role}:${item.id}`),
+  );
   const nav = principal.role === "USER" && !onboardingComplete
-    ? navigation.USER.filter((item) => item.id === "profile")
-    : navigation[principal.role];
+    ? visibleNavigation.filter((item) => item.id === "profile")
+    : visibleNavigation;
 
   function navigate(module: Module) {
+    if (
+      principal.role !== "PLATFORM_ADMIN" &&
+      portal?.disabledMenus.includes(`${principal.role}:${module}`)
+    ) return;
     if (["ADMIN", "TRAINER"].includes(principal.role) && !adminOnboardingComplete) return;
     if (principal.role === "USER" && !onboardingComplete && module !== "profile") return;
     if (module === "tickets") markTicketNotificationsSeen();
@@ -1311,7 +1354,7 @@ function DashboardWorkspace({
       void loadRecords(module).catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load records.");
       });
-    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
+    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(module)) {
       void loadPlatform().catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load platform data.");
       });
@@ -1512,10 +1555,33 @@ function DashboardWorkspace({
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
             {active === "overview" && principal.role === "ADMIN" && (
-              <button className="button button-primary" onClick={() => setActive("members")}>＋ Add a member</button>
+              <button className="button button-primary" onClick={() => navigate("members")}>＋ Add a member</button>
+            )}
+            {active === "overview" && principal.role === "USER" && onboardingComplete && (
+              <button
+                className="member-home-scanner-icon"
+                type="button"
+                aria-label="Scan attendance QR code to check in"
+                title="Scan attendance QR code to check in"
+                onClick={() => setMemberScannerOpen(true)}
+              >
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+                  <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h2v2H8zM14 9h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M18 13v3M13 18h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
+              </button>
             )}
           </div>
 
+          {memberScannerOpen && principal.role === "USER" && (
+            <MemberQrScanner
+              onScan={(token) => {
+                setMemberScannerOpen(false);
+                router.push(`/attendance/scan?autoCheckIn=1#${encodeURIComponent(token)}`);
+              }}
+              onClose={() => setMemberScannerOpen(false)}
+            />
+          )}
           {error && <div className="alert alert-error" role="alert"><span>!</span>{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
           {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
@@ -1542,6 +1608,9 @@ function DashboardWorkspace({
                 Trainer attendance
               </button>
             </div>
+          )}
+          {principal.role === "ADMIN" && active === "attendance-qr" && (
+            <AttendanceQrManagement gymName={portal?.gym?.name ?? principal.gymName ?? "Your gym"} logoUrl={portal?.gym?.logoUrl ?? null} />
           )}
           {principal.role === "USER" && active === "attendance" && (
             <MemberAttendancePanel principal={principal} />
@@ -1634,11 +1703,17 @@ function DashboardWorkspace({
           {principal.role === "PLATFORM_ADMIN" && active === "platform" && platform && (
             <PlatformPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
+          {principal.role === "PLATFORM_ADMIN" && active === "menu-management" && platform && (
+            <MenuManagementPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
+          )}
           {principal.role === "PLATFORM_ADMIN" && active === "system-settings" && platform && (
             <SystemSettings data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
+          )}
+          {principal.role === "ADMIN" && active === "expenditure-management" && (
+            <ExpenditurePanel onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "USER" && active === "smart-explorer" && (
             <SmartMuscleExplorer
@@ -2061,6 +2136,345 @@ function StaffOnboardingDialog({
   );
 }
 
+type ExpenditureData = {
+  categories: Array<{ id: string; name: string; subcategories: Array<{ id: string; name: string }> }>;
+  vendors: Array<{ id: string; name: string; mobile?: string | null; gstin?: string | null; active: boolean }>;
+  expenses: Array<Record<string, unknown>>;
+  recurring: Array<Record<string, unknown>>;
+  budgets: Array<Record<string, unknown>>;
+  payments: Array<Record<string, unknown>>;
+  dashboard: {
+    totalExpensesMinor: number;
+    paidExpensesMinor: number;
+    outstandingMinor: number;
+    overdueMinor: number;
+    upcomingMinor: number;
+    recurringMinor: number;
+    totalRevenueMinor: number;
+    netOperatingProfitMinor: number;
+    expenseToRevenuePercent: number;
+    capitalExpenditureMinor: number;
+    categoryTotals: Array<{ name: string; amountMinor: number }>;
+  };
+};
+
+function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) => void; onError: (message: string) => void }) {
+  const [data, setData] = useState<ExpenditureData | null>(null);
+  const [tab, setTab] = useState("dashboard");
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [paymentExpense, setPaymentExpense] = useState<Record<string, unknown> | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      const params = search ? `?search=${encodeURIComponent(search)}` : "";
+      setData(await apiRequest<ExpenditureData>(`/api/gym/expenditures${params}`));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to load expenditure data.");
+    } finally {
+      setBusy(false);
+    }
+  }, [onError, search]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  async function submitAction(action: string, payload: Record<string, unknown>) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/gym/expenditures", "POST", { action, ...payload });
+      onNotice(action === "record-payment" ? "Payment recorded." : "Expenditure record saved.");
+      setDraft({});
+      setExpenseOpen(false);
+      setPaymentExpense(null);
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to save expenditure record.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveExpense(event: React.FormEvent) {
+    event.preventDefault();
+    const categoryId = draft.categoryId;
+    if (!categoryId) return;
+    void submitAction("create-expense", {
+      title: draft.title,
+      categoryId,
+      subcategoryId: draft.subcategoryId || null,
+      vendorId: draft.vendorId || null,
+      expenseDate: draft.expenseDate,
+      branchId: draft.branchId || null,
+      classification: draft.classification || "OPERATING",
+      nature: draft.nature || "VARIABLE",
+      invoiceNumber: draft.invoiceNumber || null,
+      baseAmount: Number(draft.baseAmount),
+      discountAmount: Number(draft.discountAmount || 0),
+      taxApplicable: draft.taxApplicable === "true",
+      taxType: draft.taxType || "NONE",
+      taxRatePercent: Number(draft.taxRatePercent || 0),
+      paidAmount: Number(draft.paidAmount || 0),
+      paymentMethod: draft.paidAmount && Number(draft.paidAmount) > 0 ? draft.paymentMethod || "CASH" : null,
+      paymentDate: draft.paymentDate || null,
+      dueDate: draft.dueDate || null,
+      transactionRef: draft.transactionRef || null,
+      description: draft.description || null,
+      notes: draft.notes || null,
+      recurring: draft.recurring === "true",
+    });
+  }
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.expenses.map((expense) => [
+      expense.expenseNumber,
+      expense.expenseDate,
+      expense.title,
+      (expense.category as { name?: string } | undefined)?.name ?? "",
+      (expense.vendor as { name?: string } | undefined)?.name ?? "",
+      expense.totalAmountMinor,
+      expense.paidAmountMinor,
+      expense.outstandingMinor,
+      expense.paymentStatus,
+    ]);
+    const csv = [
+      ["Expense ID", "Expense Date", "Title", "Category", "Vendor", "Total (minor)", "Paid (minor)", "Outstanding (minor)", "Status"],
+      ...rows,
+    ].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "gym-expenses.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!data) return <div className="empty-state">{busy ? "Loading expenditure records..." : "Expenditure information is unavailable."}</div>;
+
+  const dashboard = data.dashboard;
+  const categoryTotals = dashboard.categoryTotals.slice(0, 5);
+  const selectedCategory = data.categories.find((category) => category.id === draft.categoryId);
+
+  return (
+    <div className="expenditure-layout">
+      <div className="expenditure-toolbar">
+        <div className="expenditure-tabs" role="tablist" aria-label="Expenditure sections">
+          {[
+            ["dashboard", "Expense Dashboard"],
+            ["expenses", "All Expenses"],
+            ["recurring", "Recurring Expenses"],
+            ["upcoming", "Upcoming Payments"],
+            ["categories", "Categories"],
+            ["vendors", "Vendors & Suppliers"],
+            ["budgets", "Budgets"],
+            ["reports", "Reports"],
+          ].map(([id, label]) => (
+            <button type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} key={id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+        <button type="button" className="button button-primary" onClick={() => { setDraft({ expenseDate: new Date().toISOString().slice(0, 10), taxApplicable: "false", recurring: "false", classification: "OPERATING", nature: "VARIABLE", paymentMethod: "CASH" }); setExpenseOpen(true); }}>+ Add Expense</button>
+      </div>
+
+      {tab === "dashboard" && (
+        <>
+          <div className="stat-grid stat-grid-five expenditure-summary">
+            <StatCard label="Total expenses" value={money(dashboard.totalExpensesMinor)} note="Management total" icon="＄" tone="green" />
+            <StatCard label="Paid expenses" value={money(dashboard.paidExpensesMinor)} note="Recorded payments" icon="✓" tone="blue" />
+            <StatCard label="Outstanding" value={money(dashboard.outstandingMinor)} note="Unsettled liabilities" icon="!" tone="orange" />
+            <StatCard label="Overdue" value={money(dashboard.overdueMinor)} note="Past due amount" icon="!" tone="orange" />
+            <StatCard label="Upcoming" value={money(dashboard.upcomingMinor)} note="Scheduled payments" icon="◷" tone="purple" />
+            <StatCard label="Recurring monthly" value={money(dashboard.recurringMinor)} note="Active schedules" icon="↻" tone="purple" />
+            <StatCard label="Total revenue" value={money(dashboard.totalRevenueMinor)} note="Recognized payments" icon="↗" tone="green" />
+            <StatCard label="Net operating profit" value={money(dashboard.netOperatingProfitMinor)} note="Management estimate" icon="◎" tone="blue" />
+            <StatCard label="Expense / revenue" value={`${dashboard.expenseToRevenuePercent}%`} note="Operating ratio" icon="%" tone="orange" />
+            <StatCard label="Capital expenditure" value={money(dashboard.capitalExpenditureMinor)} note="Capital classification" icon="▦" tone="purple" />
+          </div>
+          <div className="expenditure-analytics">
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">CATEGORY DISTRIBUTION</span><h3>Top expense categories</h3></div></div>
+              {categoryTotals.length ? <div className="expenditure-bars">
+                {categoryTotals.map((item) => {
+                  const max = categoryTotals[0]?.amountMinor || 1;
+                  return <div className="expenditure-bar-row" key={item.name}><span>{item.name}</span><div><i style={{ width: `${Math.max(3, (item.amountMinor / max) * 100)}%` }} /></div><strong>{money(item.amountMinor)}</strong></div>;
+                })}
+              </div> : <div className="empty-state">No expense activity for this view.</div>}
+            </section>
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">FINANCIAL SUMMARY</span><h3>Revenue vs expenditure</h3></div></div>
+              <div className="revenue-chart">
+                <div><span>Revenue</span><strong>{money(dashboard.totalRevenueMinor)}</strong></div>
+                <div><span>Operating expenses</span><strong>{money(dashboard.totalExpensesMinor)}</strong></div>
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
+      {tab === "expenses" && (
+        <section className="section-card records-card expenditure-records">
+          <div className="panel-title-row">
+            <div><span className="card-kicker">ALL EXPENSES</span><h2>Expense transactions</h2></div>
+            <div className="expenditure-search"><input aria-label="Search expenses" placeholder="Search expenses..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+          </div>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Expense</th><th>Date</th><th>Category</th><th>Vendor</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {data.expenses.map((expense) => (
+                  <tr key={String(expense.id)}>
+                    <td><strong className="cell-title">{String(expense.title)}</strong><small className="cell-subtitle">{String(expense.expenseNumber)}</small></td>
+                    <td>{String(expense.expenseDate).slice(0, 10)}</td>
+                    <td>{(expense.category as { name?: string })?.name ?? "—"}</td>
+                    <td>{(expense.vendor as { name?: string } | null)?.name ?? "—"}</td>
+                    <td className="amount-cell">{money(Number(expense.totalAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.paidAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.outstandingMinor))}</td>
+                    <td><span className={`status-pill ${expense.paymentStatus === "PAID" ? "status-good" : "status-muted"}`}><i />{humanize(String(expense.paymentStatus))}</span></td>
+                    <td className="row-actions">
+                      {expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0 && <button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button>}
+                      {expense.recordStatus === "ACTIVE" && <button type="button" className="action-button action-warn" onClick={() => { const reason = window.prompt("Reason for cancelling this expense"); if (reason) void submitAction("cancel-expense", { expenseId: expense.id, reason }); }}>Cancel</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!data.expenses.length && <div className="empty-state">No expenses match this view.</div>}
+          </div>
+        </section>
+      )}
+
+      {tab === "recurring" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SCHEDULES</span><h2>Recurring expenses</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Schedule title</span><input value={draft.recurringTitle || ""} onChange={(event) => setDraft({ ...draft, recurringTitle: event.target.value })} /></label>
+            <label className="field"><span>Category</span><select value={draft.recurringCategoryId || ""} onChange={(event) => setDraft({ ...draft, recurringCategoryId: event.target.value })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+            <label className="field"><span>Expected amount</span><input type="number" min="0.01" step="0.01" value={draft.recurringAmount || ""} onChange={(event) => setDraft({ ...draft, recurringAmount: event.target.value })} /></label>
+            <label className="field"><span>Frequency</span><select value={draft.recurringFrequency || "MONTHLY"} onChange={(event) => setDraft({ ...draft, recurringFrequency: event.target.value })}>{["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "HALF_YEARLY", "ANNUALLY", "CUSTOM"].map((frequency) => <option key={frequency} value={frequency}>{humanize(frequency)}</option>)}</select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.recurringStart || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringStart: event.target.value })} /></label>
+            <label className="field"><span>Next due date</span><input type="date" value={draft.recurringDue || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringDue: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.recurringTitle || !draft.recurringCategoryId || !draft.recurringAmount || busy} onClick={() => void submitAction("create-recurring", { title: draft.recurringTitle, categoryId: draft.recurringCategoryId, expectedAmount: Number(draft.recurringAmount), fixedAmount: true, startDate: draft.recurringStart || new Date().toISOString().slice(0, 10), nextDueDate: draft.recurringDue || new Date().toISOString().slice(0, 10), frequency: draft.recurringFrequency || "MONTHLY", autoGenerate: true, reminderDays: 3 })}>Create schedule</button>
+          </form>
+          {data.recurring.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Title</th><th>Frequency</th><th>Next due</th><th>Expected amount</th><th>Status</th></tr></thead><tbody>{data.recurring.map((item) => <tr key={String(item.id)}><td><strong>{String(item.title)}</strong></td><td>{humanize(String(item.frequency))}</td><td>{String(item.nextDueDate).slice(0, 10)}</td><td className="amount-cell">{money(Number(item.expectedAmountMinor))}</td><td><span className={`status-pill ${item.active ? "status-good" : "status-muted"}`}><i />{item.active ? "Active" : "Paused"}</span></td></tr>)}</tbody></table></div> : <div className="empty-state">No recurring expense schedules configured.</div>}
+        </section>
+      )}
+
+      {tab === "upcoming" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">PAYMENT DUE</span><h2>Upcoming and overdue payments</h2></div></div>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Expense</th><th>Due date</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.expenses.filter((expense) => expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0).map((expense) => <tr key={String(expense.id)}><td><strong>{String(expense.title)}</strong></td><td>{expense.dueDate ? String(expense.dueDate).slice(0, 10) : "No due date"}</td><td className="amount-cell">{money(Number(expense.outstandingMinor))}</td><td>{humanize(String(expense.paymentStatus))}</td><td><button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button></td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "categories" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CLASSIFICATION</span><h2>Expense categories</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Category name</span><input value={draft.categoryName || ""} onChange={(event) => setDraft({ ...draft, categoryName: event.target.value })} placeholder="e.g. Vehicle expenses" /></label>
+            <label className="field"><span>Subcategory (optional)</span><input value={draft.subcategoryName || ""} onChange={(event) => setDraft({ ...draft, subcategoryName: event.target.value })} placeholder="e.g. Vehicle insurance" /></label>
+            <button type="button" className="button button-primary" disabled={!draft.categoryName || busy} onClick={() => void submitAction("create-category", { name: draft.categoryName, subcategory: draft.subcategoryName || undefined })}>Add category</button>
+          </form>
+          <div className="category-grid">{data.categories.map((category) => <article className="category-card" key={category.id}><strong>{category.name}</strong><ul>{category.subcategories.map((subcategory) => <li key={subcategory.id}>{subcategory.name}</li>)}</ul></article>)}</div>
+        </section>
+      )}
+
+      {tab === "vendors" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SUPPLIERS</span><h2>Vendors and suppliers</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Vendor name</span><input value={draft.vendorName || ""} onChange={(event) => setDraft({ ...draft, vendorName: event.target.value })} /></label>
+            <label className="field"><span>Mobile</span><input value={draft.vendorMobile || ""} onChange={(event) => setDraft({ ...draft, vendorMobile: event.target.value })} /></label>
+            <label className="field"><span>GSTIN</span><input value={draft.vendorGstin || ""} onChange={(event) => setDraft({ ...draft, vendorGstin: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.vendorName || busy} onClick={() => void submitAction("create-vendor", { name: draft.vendorName, mobile: draft.vendorMobile || undefined, gstin: draft.vendorGstin || undefined })}>Add vendor</button>
+          </form>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Vendor</th><th>Mobile</th><th>GSTIN</th><th>Status</th></tr></thead><tbody>{data.vendors.map((vendor) => <tr key={vendor.id}><td><strong>{vendor.name}</strong></td><td>{vendor.mobile || "—"}</td><td>{vendor.gstin || "—"}</td><td>{vendor.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "budgets" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CONTROL</span><h2>Expenditure budgets</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Budget name</span><input value={draft.budgetName || ""} onChange={(event) => setDraft({ ...draft, budgetName: event.target.value })} /></label>
+            <label className="field"><span>Period</span><select value={draft.budgetPeriod || "MONTHLY"} onChange={(event) => setDraft({ ...draft, budgetPeriod: event.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="CATEGORY">Category</option><option value="BRANCH">Branch</option><option value="CUSTOM">Custom</option></select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.budgetStart || ""} onChange={(event) => setDraft({ ...draft, budgetStart: event.target.value })} /></label>
+            <label className="field"><span>End date</span><input type="date" value={draft.budgetEnd || ""} onChange={(event) => setDraft({ ...draft, budgetEnd: event.target.value })} /></label>
+            <label className="field"><span>Allocated amount</span><input type="number" min="0.01" step="0.01" value={draft.budgetAmount || ""} onChange={(event) => setDraft({ ...draft, budgetAmount: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.budgetName || !draft.budgetStart || !draft.budgetEnd || !draft.budgetAmount || busy} onClick={() => void submitAction("create-budget", { name: draft.budgetName, periodType: draft.budgetPeriod || "MONTHLY", startDate: draft.budgetStart, endDate: draft.budgetEnd, allocatedAmount: Number(draft.budgetAmount) })}>Create budget</button>
+          </form>
+          <div className="budget-grid">{data.budgets.length ? data.budgets.map((budget) => <article className="budget-card" key={String(budget.id)}><strong>{String(budget.name)}</strong><span>{money(Number(budget.allocatedMinor))} allocated</span><small>{humanize(String(budget.periodType))} · {String(budget.startDate).slice(0, 10)} to {String(budget.endDate).slice(0, 10)}</small></article>) : <div className="empty-state">No budgets created.</div>}</div>
+        </section>
+      )}
+
+      {tab === "reports" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">EXPORT</span><h2>Expense reports</h2></div><button type="button" className="button button-outline" onClick={exportCsv}>Download CSV</button></div>
+          <div className="report-grid">
+            <article><strong>Category report</strong><span>{data.categories.length} categories</span></article>
+            <article><strong>Vendor report</strong><span>{data.vendors.length} vendors</span></article>
+            <article><strong>Outstanding report</strong><span>{money(dashboard.outstandingMinor)}</span></article>
+            <article><strong>Overdue report</strong><span>{money(dashboard.overdueMinor)}</span></article>
+          </div>
+        </section>
+      )}
+
+      {expenseOpen && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={saveExpense}>
+            <div className="panel-title-row"><div><span className="card-kicker">QUICK EXPENSE</span><h2>Add expenditure</h2></div><button type="button" className="dialog-close" onClick={() => setExpenseOpen(false)} aria-label="Close">×</button></div>
+            <div className="editor-form">
+              <label className="field"><span>Expense title</span><input required value={draft.title || ""} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+              <label className="field"><span>Category</span><select required value={draft.categoryId || ""} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value, subcategoryId: "" })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <label className="field"><span>Subcategory</span><select value={draft.subcategoryId || ""} onChange={(event) => setDraft({ ...draft, subcategoryId: event.target.value })}><option value="">Not specified</option>{selectedCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name}</option>)}</select></label>
+              <label className="field"><span>Vendor</span><select value={draft.vendorId || ""} onChange={(event) => setDraft({ ...draft, vendorId: event.target.value })}><option value="">No vendor</option>{data.vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label>
+              <label className="field"><span>Expense date</span><input required type="date" value={draft.expenseDate || ""} onChange={(event) => setDraft({ ...draft, expenseDate: event.target.value })} /></label>
+              <label className="field"><span>Base amount (INR)</span><input required type="number" min="0.01" step="0.01" value={draft.baseAmount || ""} onChange={(event) => setDraft({ ...draft, baseAmount: event.target.value })} /></label>
+              <label className="field"><span>Discount (INR)</span><input type="number" min="0" step="0.01" value={draft.discountAmount || ""} onChange={(event) => setDraft({ ...draft, discountAmount: event.target.value })} /></label>
+              <label className="field"><span>Tax applicable</span><select value={draft.taxApplicable || "false"} onChange={(event) => setDraft({ ...draft, taxApplicable: event.target.value })}><option value="false">No</option><option value="true">Yes</option></select></label>
+              <label className="field"><span>GST treatment</span><select value={draft.taxType || "NONE"} onChange={(event) => setDraft({ ...draft, taxType: event.target.value })}><option value="NONE">None</option><option value="CGST_SGST">CGST + SGST</option><option value="IGST">IGST</option></select></label>
+              <label className="field"><span>Tax rate (%)</span><input type="number" min="0" max="100" step="0.01" value={draft.taxRatePercent || ""} onChange={(event) => setDraft({ ...draft, taxRatePercent: event.target.value })} /></label>
+              <label className="field"><span>Paid amount (INR)</span><input type="number" min="0" step="0.01" value={draft.paidAmount || ""} onChange={(event) => setDraft({ ...draft, paidAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Payment date</span><input type="date" value={draft.paymentDate || ""} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Due date</span><input type="date" value={draft.dueDate || ""} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value })} /></label>
+              <label className="field"><span>Classification</span><select value={draft.classification || "OPERATING"} onChange={(event) => setDraft({ ...draft, classification: event.target.value })}><option value="OPERATING">Operating</option><option value="CAPITAL">Capital</option><option value="OTHER_CASH_OUTFLOW">Other cash outflow</option></select></label>
+              <label className="field"><span>Expense nature</span><select value={draft.nature || "VARIABLE"} onChange={(event) => setDraft({ ...draft, nature: event.target.value })}><option value="VARIABLE">Variable</option><option value="FIXED">Fixed</option></select></label>
+              <label className="field"><span>Invoice / bill number</span><input value={draft.invoiceNumber || ""} onChange={(event) => setDraft({ ...draft, invoiceNumber: event.target.value })} /></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Description</span><textarea value={draft.description || ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setExpenseOpen(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Save expense</button></div>
+          </form>
+        </dialog>
+      )}
+
+      {paymentExpense && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={(event) => { event.preventDefault(); void submitAction("record-payment", { expenseId: paymentExpense.id, amount: Number(draft.paymentAmount), paymentDate: draft.paymentDate || new Date().toISOString().slice(0, 10), paymentMethod: draft.paymentMethod || "CASH", transactionRef: draft.transactionRef || null, notes: draft.notes || null }); }}>
+            <div className="panel-title-row"><div><span className="card-kicker">PAYMENT</span><h2>Record payment</h2></div><button type="button" className="dialog-close" onClick={() => setPaymentExpense(null)} aria-label="Close">×</button></div>
+            <p className="expenditure-payment-total">Outstanding: <strong>{money(Number(paymentExpense.outstandingMinor))}</strong></p>
+            <div className="editor-form">
+              <label className="field"><span>Amount (INR)</span><input required type="number" min="0.01" max={(Number(paymentExpense.outstandingMinor) / 100).toFixed(2)} step="0.01" value={draft.paymentAmount || ""} onChange={(event) => setDraft({ ...draft, paymentAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment date</span><input required type="date" value={draft.paymentDate || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Notes</span><textarea value={draft.notes || ""} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setPaymentExpense(null)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Record payment</button></div>
+          </form>
+        </dialog>
+      )}
+    </div>
+  );
+}
+
 function Overview({
   principal,
   portal,
@@ -2080,11 +2494,12 @@ function Overview({
           <div className="banner-orbit">C</div>
           <button className="button button-light" onClick={() => onNavigate("platform")}>Manage workspaces <span>→</span></button>
         </div>
-        <div className="stat-grid stat-grid-four">
-          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" />
-          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" />
-          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" />
-          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" onClick={() => onNavigate("platform")} />
+          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Across all gyms" icon="◈" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" onClick={() => onNavigate("platform")} />
         </div>
         <div className="section-card platform-shortcut">
           <div><span className="card-kicker">PLATFORM CARE</span><h3>Keep the details in good shape</h3><p>Manage workspace access, platform settings, and a traceable history of sensitive changes.</p></div>
@@ -2101,11 +2516,12 @@ function Overview({
           <div className="banner-orbit">✳</div>
           <button className="button button-light" onClick={() => onNavigate("training")}>Build a training plan <span>→</span></button>
         </div>
-        <div className="stat-grid">
-          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" />
-          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" />
-          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" />
-          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" onClick={() => onNavigate("members")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Available for assignments" icon="◈" tone="purple" onClick={() => onNavigate("trainer-management")} />
+          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" onClick={() => onNavigate("attendance")} />
+          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" onClick={() => onNavigate("payments")} />
+          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" onClick={() => onNavigate("payments")} />
         </div>
         {(metrics.unassignedFees ?? 0) > 0 && (
           <div className="inline-note"><span>↗</span><div><strong>{metrics.unassignedFees} member{metrics.unassignedFees === 1 ? "" : "s"} need a fee structure.</strong><p>Members without an active fee are not included in the monthly paid/unpaid totals.</p></div><button onClick={() => onNavigate("members")}>Review members →</button></div>
@@ -2129,8 +2545,8 @@ function Overview({
           <button className="button button-light" onClick={() => onNavigate("training")}>Manage training plans <span>→</span></button>
         </div>
         <div className="stat-grid">
-          <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Across your gym" icon="↗" tone="green" />
-          <StatCard label="Active members" value={metrics.members ?? 0} note="Available for assignment" icon="◎" tone="blue" />
+          <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Across your gym" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Available for assignment" icon="◎" tone="blue" onClick={() => onNavigate("members")} />
         </div>
       </>
     );
@@ -2145,10 +2561,10 @@ function Overview({
         <button className="button button-light" onClick={() => onNavigate("training")}>See my training <span>→</span></button>
       </div>
       <div className="stat-grid">
-        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" />
-        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" />
-        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" />
-        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} />
+        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" onClick={() => onNavigate("diets")} />
+        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" onClick={() => onNavigate("attendance")} />
+        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} onClick={() => onNavigate("payments")} />
       </div>
       <div className={`member-reminder${paymentStatus === "PAID" ? " reminder-paid" : ""}`}>
         <div className="reminder-symbol">{paymentStatus === "PAID" ? "✓" : "＄"}</div>
@@ -2170,14 +2586,14 @@ function Overview({
   );
 }
 
-function StatCard({ label, value, note, icon, tone }: { label: string; value: string | number; note: string; icon: string; tone: string }) {
+function StatCard({ label, value, note, icon, tone, onClick }: { label: string; value: string | number; note: string; icon: string; tone: string; onClick?: () => void }) {
   return (
-    <article className="stat-card">
+    <button type="button" className="stat-card" onClick={onClick} disabled={!onClick}>
       <div className={`stat-icon tone-${tone}`}>{icon}</div>
       <span className="stat-label">{label}</span>
       <strong className="stat-value">{value}</strong>
       <span className="stat-note">{note}</span>
-    </article>
+    </button>
   );
 }
 
@@ -2228,6 +2644,21 @@ function ResourcePanel({
   if (!resource) return null;
   const admin = role === "ADMIN";
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
+  const attendanceTotals = module === "attendance" && admin
+    ? {
+        visits: records.length,
+        members: new Set(records.map((row) => row.user?.id).filter(Boolean)).size,
+        present: records.filter((row) => !row.checkedOutAt).length,
+        averageMinutes: Math.round(
+          records
+            .filter((row) => typeof row.durationMinutes === "number")
+            .reduce((total, row) => total + (row.durationMinutes ?? 0), 0) /
+            Math.max(1, records.filter((row) => typeof row.durationMinutes === "number").length),
+        ),
+        qrVisits: records.filter((row) => row.attendanceMethod === "STATIC_QR").length,
+        manualVisits: records.filter((row) => row.attendanceMethod === "MANUAL").length,
+      }
+    : null;
   const emptyText: Record<string, string> = {
     members: "Your member list is ready for its first name.",
     "trainer-management": "Add a trainer to manage training at your gym.",
@@ -2241,7 +2672,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canManage && (
+      {canManage && module !== "attendance" && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -2289,6 +2720,16 @@ function ResourcePanel({
             </div>
           </form>
           <small className="field-hint">Attendance dates follow your gym’s local timezone.</small>
+        </section>
+      )}
+      {attendanceTotals && (
+        <section className="attendance-summary-grid" aria-label="Attendance summary for the selected dates">
+          <div className="section-card attendance-summary-card"><span>Visits</span><strong>{attendanceTotals.visits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Unique members</span><strong>{attendanceTotals.members}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Currently checked in</span><strong>{attendanceTotals.present}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Average completed visit</span><strong>{attendanceTotals.averageMinutes} min</strong></div>
+          <div className="section-card attendance-summary-card"><span>Static QR visits</span><strong>{attendanceTotals.qrVisits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Manual visits</span><strong>{attendanceTotals.manualVisits}</strong></div>
         </section>
       )}
       {module === "payments" && role === "ADMIN" && (
@@ -2629,24 +3070,6 @@ function PersonalAttendancePanel({
     }
   }
 
-  async function checkIn() {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await apiRequest(apiPath, "POST");
-      setNotice("You are checked in.");
-      setNow(Date.now());
-      setError("");
-      await refresh();
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to check in.");
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function checkOut() {
     if (!data?.openAttendance) return;
     setBusy(true);
@@ -2706,11 +3129,7 @@ function PersonalAttendancePanel({
             <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkOut()}>
               {busy ? "Checking out..." : "Check out"}
             </button>
-          ) : !data?.todayAttendance ? (
-            <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkIn()}>
-              {busy ? "Checking in..." : "Check in"}
-            </button>
-          ) : null}
+          ) : <p className="field-hint">To check in, scan the static attendance QR code displayed at your gym entrance.</p>}
           <button className="button button-outline" type="button" disabled={busy || loading} onClick={() => void refresh()}>
             Refresh attendance
           </button>
@@ -3204,7 +3623,9 @@ function tableHeaders(module: Module, role: Role): string[] {
       ...(admin ? ["Trainer"] : []),
       "Details",
     ],
-    attendance: [admin ? "Member" : "Check-in date", ...(admin ? ["Member ID", "Gym day"] : []), "Checked in"],
+    attendance: admin
+      ? ["Member", "Member ID", "Gym day", "Checked in", "Checked out", "Duration", "Method", "GPS"]
+      : ["Check-in date", "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
     payments: [...(admin ? ["Member"] : []), "Billing month", "Amount", "Status", "Due date"],
     offers: ["Offer", "Details", "Validity", "Status"],
@@ -3254,12 +3675,20 @@ function tableCells(
     </>;
   }
   if (module === "attendance") {
-    return <>
-      {nameCell(admin ? row.user?.name ?? "Member" : row.localDate ?? "Check-in")}
-      {admin && <td>{row.user?.memberCode ?? "—"}</td>}
-      {admin && <td>{row.localDate}</td>}
-      <td>{formatDate(row.checkedAt, timeZone)}</td>
-    </>;
+    if (admin) {
+      const duration = typeof row.durationMinutes === "number" ? `${row.durationMinutes} min` : "In progress";
+      return <>
+        {nameCell(row.user?.name ?? "Member")}
+        <td>{row.user?.memberCode ?? "—"}</td>
+        <td>{row.localDate}</td>
+        <td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td>
+        <td>{row.checkedOutAt ? formatDateTimeForTimeZone(row.checkedOutAt, timeZone) : "Open"}</td>
+        <td>{duration}</td>
+        <td>{row.attendanceMethod === "STATIC_QR" ? "Static QR" : "Manual"}</td>
+        <td>{row.locationVerified === true ? "Verified" : row.locationVerified === false ? "Not verified" : "—"}</td>
+      </>;
+    }
+    return <>{nameCell(row.localDate ?? "Check-in")}<td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td></>;
   }
   if (module === "fees") {
     return <>{nameCell(row.name ?? "Membership")}{<td className="amount-cell">{money(row.amountCents)}<small> / month</small></td>}<td className="details-cell">{row.description || "—"}</td><td>{status(row.active ? "ACTIVE" : "INACTIVE")}</td></>;
@@ -3661,6 +4090,85 @@ function SystemSettings({ data, onReload, onNotice, onError }: { data: PlatformD
     }
   }
   return <section className="section-card settings-card narrow-settings"><span className="card-kicker">PLATFORM CONFIGURATION</span><h2>Set the tone</h2><p className="muted">Only known, non-secret settings can be managed here. Sensitive actions are recorded.</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Platform name</span><input required maxLength={80} value={draft.platform_name} onChange={(event) => setDraft({ ...draft, platform_name: event.target.value })} /></label><label className="field"><span>Support email</span><input type="email" value={draft.support_email} onChange={(event) => setDraft({ ...draft, support_email: event.target.value })} placeholder="help@example.com" /></label><label className="field"><span>Maintenance mode</span><select value={draft.maintenance_mode} onChange={(event) => setDraft({ ...draft, maintenance_mode: event.target.value })}><option value="false">Off</option><option value="true">On</option></select><small className="field-hint">This setting is informational; it does not block sign-in.</small></label><button className="button button-primary">Save settings</button></form></section>;
+}
+
+function MenuManagementPanel({
+  data,
+  onReload,
+  onNotice,
+  onError,
+}: {
+  data: PlatformData;
+  onReload: () => Promise<void>;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const roles: Array<{ id: ManagedRole; label: string }> = [
+    { id: "ADMIN", label: "Gym Admin menus" },
+    { id: "TRAINER", label: "Trainer menus" },
+    { id: "USER", label: "Member menus" },
+  ];
+
+  async function setMenuVisibility(role: ManagedRole, menuId: string, enabled: boolean) {
+    const key = roleMenuKey(role, menuId);
+    setSavingKey(key);
+    try {
+      await apiRequest("/api/platform", "POST", {
+        action: "set-menu-visibility",
+        role,
+        menuId,
+        enabled,
+      });
+      await onReload();
+      onNotice(`${enabled ? "Enabled" : "Hidden"} ${menuId} for ${role === "ADMIN" ? "Gym Admins" : role === "TRAINER" ? "Trainers" : "Members"}.`);
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to update menu visibility.");
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  return (
+    <section className="role-menu-management">
+      <div className="section-card settings-card role-menu-intro">
+        <span className="card-kicker">ROLE MENU VISIBILITY</span>
+        <h2>Choose what each role can see</h2>
+        <p className="muted">Hide incomplete features from a role without changing their visibility for other roles. Gym Admin, Trainer, and Member settings are independent.</p>
+      </div>
+      <div className="role-menu-groups">
+        {roles.map(({ id: role, label }) => (
+          <section className="section-card settings-card role-menu-group" key={role}>
+            <div className="role-menu-group-heading">
+              <h2>{label}</h2>
+              <span>{ROLE_MENUS[role].length} menus</span>
+            </div>
+            <div className="role-menu-list">
+              {ROLE_MENUS[role].map((item) => {
+                const key = roleMenuKey(role, item.id);
+                const enabled = !data.disabledMenus.includes(key);
+                return (
+                  <label className="role-menu-row" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={savingKey !== null}
+                      onChange={(event) => void setMenuVisibility(role, item.id, event.target.checked)}
+                    />
+                    <span className="role-menu-icon" aria-hidden="true">{item.icon}</span>
+                    <span className="role-menu-label">{item.label}</span>
+                    <span className={`role-menu-state${enabled ? " role-menu-enabled" : ""}`}>
+                      {savingKey === key ? "Saving…" : enabled ? "Visible" : "Hidden"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function ActivityPanel({ audits }: { audits: PlatformData["audits"] }) {
@@ -4216,6 +4724,7 @@ function ProfilePanel({
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";
   if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
   if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";

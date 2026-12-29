@@ -64,6 +64,14 @@ export async function requirePlatformFeature(
   if (!subscription) {
     throw new ApiError("An active gym platform subscription is required.", 402);
   }
+  const now = new Date();
+  if (
+    (subscription.status === "TRIAL" && subscription.trialEndsAt && subscription.trialEndsAt < now) ||
+    (subscription.status === "ACTIVE" && subscription.currentPeriodEnd && subscription.currentPeriodEnd < now) ||
+    (subscription.status === "GRACE_PERIOD" && subscription.graceEndsAt && subscription.graceEndsAt < now)
+  ) {
+    throw new ApiError("The gym platform subscription is expired.", 402);
+  }
   const entitlement = subscription.plan.entitlements.find(
     (item) => item.featureCode === featureCode,
   );

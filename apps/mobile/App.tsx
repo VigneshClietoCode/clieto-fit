@@ -460,13 +460,21 @@ function Dashboard({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(false);
-  const sections = sectionsByRole[principal.role].filter(
-    (item) =>
-      principal.role !== "USER" ||
-      memberProfile?.onboardingComplete ||
-      item.id === "profile",
-  );
-  const selectedConfig = sectionsByRole[principal.role].find((item) => item.id === section);
+  const sections = portal
+    ? sectionsByRole[principal.role].filter(
+        (item) =>
+          !portal.disabledMenus.includes(`${principal.role}:${item.id}`) &&
+          (principal.role !== "USER" ||
+            memberProfile?.onboardingComplete ||
+            item.id === "profile"),
+      )
+    : [];
+  const activeSection = sections.some((item) => item.id === section)
+    ? section
+    : sections[0]?.id ?? section;
+  const selectedResource = sectionsByRole[principal.role].find(
+    (item) => item.id === activeSection,
+  )?.resource;
 
   const handleError = useCallback(
     async (caught: unknown) => {
@@ -505,15 +513,15 @@ function Dashboard({
   }, [handleError, principal.role, token]);
 
   const loadRecords = useCallback(async () => {
-    if (!selectedConfig?.resource) return;
+    if (!selectedResource) return;
     try {
-      setRecords(await getRecords(token, selectedConfig.resource));
+      setRecords(await getRecords(token, selectedResource));
     } catch (caught) {
       await handleError(caught);
     } finally {
       setLoadingRecords(false);
     }
-  }, [handleError, selectedConfig, token]);
+  }, [handleError, selectedResource, token]);
 
   useEffect(() => {
     let active = true;
@@ -556,9 +564,9 @@ function Dashboard({
   }, [handleError, principal.role, token]);
 
   useEffect(() => {
-    if (!selectedConfig?.resource) return;
+    if (!selectedResource) return;
     let active = true;
-    getRecords(token, selectedConfig.resource)
+    getRecords(token, selectedResource)
       .then((result) => {
         if (active) setRecords(result);
       })
@@ -571,10 +579,10 @@ function Dashboard({
     return () => {
       active = false;
     };
-  }, [handleError, selectedConfig, token]);
+  }, [handleError, selectedResource, token]);
 
   useEffect(() => {
-    if (section !== "attendance" || principal.role !== "ADMIN") return;
+    if (activeSection !== "attendance" || principal.role !== "ADMIN") return;
     let active = true;
     getRecords(token, "members")
       .then((result) => {
@@ -586,7 +594,7 @@ function Dashboard({
     return () => {
       active = false;
     };
-  }, [handleError, principal.role, section, token]);
+  }, [activeSection, handleError, principal.role, token]);
 
   useEffect(() => {
     if (expired) {
@@ -720,7 +728,7 @@ function Dashboard({
             {sections.map((item) => (
               <Pressable
                 accessibilityRole="tab"
-                accessibilityState={{ selected: section === item.id }}
+                accessibilityState={{ selected: activeSection === item.id }}
                 key={item.id}
                 onPress={() => {
                   setSection(item.id);
@@ -733,13 +741,13 @@ function Dashboard({
                 }}
                 style={[
                   styles.sectionTab,
-                  section === item.id && styles.sectionTabSelected,
+                  activeSection === item.id && styles.sectionTabSelected,
                 ]}
               >
                 <Text
                   style={[
                     styles.sectionTabText,
-                    section === item.id && styles.sectionTabTextSelected,
+                    activeSection === item.id && styles.sectionTabTextSelected,
                   ]}
                 >
                   {item.label}
@@ -755,7 +763,7 @@ function Dashboard({
           ) : null}
           {notice ? <Text style={styles.successText}>{notice}</Text> : null}
 
-          {section === "profile" && memberProfile && principal.role === "USER" ? (
+          {activeSection === "profile" && memberProfile && principal.role === "USER" ? (
             <MemberProfileScreen
               initialProfile={memberProfile}
               onSaved={(updated) => {
@@ -764,7 +772,7 @@ function Dashboard({
               }}
               token={token}
             />
-          ) : section === "overview" ? (
+          ) : activeSection === "overview" ? (
             <View>
               <Text style={styles.sectionHeading}>Your snapshot</Text>
               {loadingPortal ? (
@@ -787,21 +795,21 @@ function Dashboard({
             <View>
               <View style={styles.sectionHeadingRow}>
                 <View style={styles.sectionHeadingCopy}>
-                  <Text style={styles.sectionHeading}>{sectionTitles[section]}</Text>
+                  <Text style={styles.sectionHeading}>{sectionTitles[activeSection]}</Text>
                   <Text style={styles.sectionSubheading}>
-                    {section === "attendance" && principal.role === "USER"
+                    {activeSection === "attendance" && principal.role === "USER"
                       ? "Your check-ins at this gym."
                       : "Information provided by your gym."}
                   </Text>
                 </View>
-                {section === "attendance" && principal.role === "USER" ? (
+                {activeSection === "attendance" && principal.role === "USER" ? (
                   <PrimaryButton
                     disabled={busy}
                     label={busy ? "Checking in..." : "Check in"}
                     onPress={handleCheckIn}
                   />
                 ) : null}
-                {section === "attendance" && principal.role === "ADMIN" ? (
+                {activeSection === "attendance" && principal.role === "ADMIN" ? (
                   <PrimaryButton
                     disabled={busy || !selectedMemberId}
                     label={busy ? "Checking in..." : "Check in member"}
@@ -809,7 +817,7 @@ function Dashboard({
                   />
                 ) : null}
               </View>
-              {section === "attendance" && principal.role === "ADMIN" ? (
+              {activeSection === "attendance" && principal.role === "ADMIN" ? (
                 <ScrollView
                   contentContainerStyle={styles.memberChoices}
                   horizontal
@@ -850,7 +858,7 @@ function Dashboard({
                     <RecordCard
                       key={record.id}
                       record={record}
-                      section={section}
+                      section={activeSection}
                       timeZone={timeZone}
                     />
                   ))}

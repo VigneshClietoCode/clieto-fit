@@ -34,6 +34,18 @@ model Gym {
   paymentTransactions PaymentTransaction[]
   discounts DiscountOffer[]
   accountSequences GymAccountSequence[]
+  attendanceSettings AttendanceSettings?
+  attendanceQrCodes GymAttendanceQrCode[]
+  expenseCategories ExpenseCategory[]
+  expenseSubcategories ExpenseSubcategory[]
+  expenses Expense[]
+  expensePayments ExpensePayment[]
+  expenseRecurringExpenses RecurringExpense[]
+  expenseBudgets ExpenseBudget[]
+  expenseVendors ExpenseVendor[]
+  expenseAttachments ExpenseAttachment[]
+  expenseApprovals ExpenseApproval[]
+  expenseAuditLogs ExpenseAuditLog[]
 }
 
 model GymCodeSequence {
@@ -77,6 +89,9 @@ model User {
   paymentTransactions PaymentTransaction[]
   subscriptionHistories SubscriptionHistory[]
   notifications NotificationRecord[]
+  createdAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrCreator")
+  revokedAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrRevoker")
+  recordedAttendance Attendance[] @relation("AttendanceRecorder")
 
   @@index([gymId, role, status])
 }
@@ -194,17 +209,70 @@ model DietPlan {
 }
 
 model Attendance {
-  id        String   @id @default(cuid())
-  gymId     String
-  userId    String
-  localDate String
-  checkedAt DateTime @default(now())
-  checkedOutAt DateTime?
-  gym       Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                       String   @id @default(cuid())
+  gymId                    String
+  userId                   String
+  localDate                String
+  checkedAt                DateTime @default(now())
+  checkedOutAt             DateTime?
+  attendanceMethod         String   @default("MANUAL")
+  qrCodeId                 String?
+  locationVerified         Boolean?
+  distanceFromGymMeters    Float?
+  locationAccuracyMeters   Float?
+  durationMinutes          Int?
+  remarks                  String?
+  recordedById             String?
+  checkInIdempotencyKey    String?  @unique
+  checkOutIdempotencyKey   String?  @unique
+  gym                      Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordedBy               User?    @relation("AttendanceRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  qrCode                   GymAttendanceQrCode? @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
 
-  @@unique([gymId, userId, localDate])
   @@index([gymId, localDate])
+  @@index([gymId, userId, localDate])
+}
+
+model AttendanceSettings {
+  id                            String   @id @default(cuid())
+  gymId                         String   @unique
+  staticQrEnabled               Boolean  @default(true)
+  gpsValidationEnabled          Boolean  @default(false)
+  gymLatitude                   Float?
+  gymLongitude                  Float?
+  allowedRadiusMeters           Int      @default(100)
+  checkoutEnabled               Boolean  @default(true)
+  restrictExpiredMemberships    Boolean  @default(true)
+  restrictSuspendedMemberships  Boolean  @default(true)
+  restrictFrozenMemberships    Boolean  @default(true)
+  allowMultipleVisits           Boolean  @default(true)
+  manualAttendanceEnabled       Boolean  @default(true)
+  attendanceNotificationsEnabled Boolean @default(false)
+  createdAt                     DateTime @default(now())
+  updatedAt                     DateTime @updatedAt
+  gym                           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+}
+
+model GymAttendanceQrCode {
+  id              String   @id @default(cuid())
+  gymId           String
+  tokenHash       String   @unique
+  tokenCiphertext String
+  isActive        Boolean  @default(true)
+  createdById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  revokedById     String?
+  gym             Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  createdBy       User     @relation("AttendanceQrCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  revokedBy       User?    @relation("AttendanceQrRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  attendance      Attendance[]
+
+  @@index([gymId, createdAt])
+  @@index([gymId, isActive])
 }
 
 model TrainerAttendance {
@@ -592,4 +660,237 @@ model NotificationRecord {
 
   @@index([recipientId, readAt, createdAt])
   @@index([gymId, type, createdAt])
+}
+
+model ExpenseCategory {
+  id           String               @id @default(cuid())
+  gymId        String?
+  name         String
+  code         String
+  active       Boolean              @default(true)
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  gym          Gym?                 @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  subcategories ExpenseSubcategory[]
+  expenses     Expense[]
+
+  @@unique([gymId, code])
+  @@index([gymId, active])
+}
+
+model ExpenseSubcategory {
+  id         String          @id @default(cuid())
+  gymId      String?
+  categoryId String
+  name       String
+  code       String
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  gym        Gym?            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  category   ExpenseCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  expenses   Expense[]
+
+  @@unique([gymId, categoryId, code])
+  @@index([gymId, categoryId, active])
+}
+
+model ExpenseVendor {
+  id           String         @id @default(cuid())
+  gymId        String
+  vendorNumber String
+  name         String
+  contactPerson String?
+  mobile       String?
+  email        String?
+  gstin        String?
+  pan          String?
+  address      String?
+  category     String?
+  paymentTerms String?
+  bankDetails  Json?
+  notes        String?
+  active       Boolean        @default(true)
+  createdById  String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  gym          Gym            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  expenses     Expense[]
+
+  @@unique([gymId, vendorNumber])
+  @@unique([gymId, name])
+  @@index([gymId, active, name])
+}
+
+model Expense {
+  id                String             @id @default(cuid())
+  gymId             String
+  expenseNumber     String
+  title             String
+  categoryId        String
+  subcategoryId     String?
+  vendorId          String?
+  expenseDate       DateTime
+  branchId          String?
+  classification    String             @default("OPERATING")
+  nature            String             @default("VARIABLE")
+  invoiceNumber     String?
+  baseAmountMinor   Int
+  discountMinor     Int                @default(0)
+  taxableAmountMinor Int
+  taxApplicable     Boolean            @default(false)
+  taxType           String             @default("NONE")
+  taxRateMinor      Int                @default(0)
+  taxAmountMinor    Int                @default(0)
+  totalAmountMinor  Int
+  paidAmountMinor   Int                @default(0)
+  outstandingMinor  Int
+  paymentMethod     String?
+  paymentDate       DateTime?
+  dueDate           DateTime?
+  paymentStatus     String             @default("UNPAID")
+  transactionRef    String?
+  paidById          String?
+  recurring         Boolean            @default(false)
+  recurringId       String?
+  description       String?
+  notes             String?
+  approvalStatus    String             @default("APPROVED")
+  recordStatus      String             @default("ACTIVE")
+  idempotencyKey    String?
+  createdById       String
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  gym               Gym                @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  category          ExpenseCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategory       ExpenseSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  vendor            ExpenseVendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  recurringExpense  RecurringExpense?  @relation(fields: [recurringId], references: [id], onDelete: SetNull)
+  payments          ExpensePayment[]
+  attachments       ExpenseAttachment[]
+  approvals         ExpenseApproval[]
+
+  @@unique([gymId, expenseNumber])
+  @@unique([gymId, idempotencyKey])
+  @@index([gymId, expenseDate, paymentStatus, recordStatus])
+  @@index([gymId, categoryId, expenseDate])
+  @@index([gymId, vendorId, expenseDate])
+}
+
+model ExpensePayment {
+  id               String      @id @default(cuid())
+  gymId            String
+  expenseId        String
+  paymentNumber    String
+  amountMinor      Int
+  paymentDate      DateTime
+  paymentMethod    String
+  transactionRef   String?
+  notes            String?
+  idempotencyKey   String?
+  reversedAt       DateTime?
+  reversalReason   String?
+  recordedById     String
+  createdAt        DateTime    @default(now())
+  gym              Gym         @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  expense          Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@unique([gymId, paymentNumber])
+  @@unique([gymId, idempotencyKey])
+  @@index([gymId, expenseId, paymentDate])
+}
+
+model RecurringExpense {
+  id                 String    @id @default(cuid())
+  gymId              String
+  title              String
+  categoryId         String
+  subcategoryId      String?
+  vendorId           String?
+  expectedAmountMinor Int
+  fixedAmount        Boolean   @default(true)
+  startDate          DateTime
+  endDate            DateTime?
+  frequency          String
+  intervalDays       Int?
+  nextDueDate        DateTime
+  reminderDays       Int       @default(3)
+  autoGenerate       Boolean   @default(true)
+  active             Boolean   @default(true)
+  createdById        String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  gym                Gym       @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  expenses           Expense[]
+
+  @@index([gymId, active, nextDueDate])
+}
+
+model ExpenseBudget {
+  id                String    @id @default(cuid())
+  gymId             String
+  name              String
+  periodType        String
+  startDate         DateTime
+  endDate           DateTime
+  categoryId        String?
+  branchId          String?
+  allocatedMinor    Int
+  alert75           Boolean   @default(true)
+  alert90           Boolean   @default(true)
+  alert100          Boolean   @default(true)
+  active            Boolean   @default(true)
+  createdById       String
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  gym               Gym       @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, active, startDate, endDate])
+}
+
+model ExpenseAttachment {
+  id          String   @id @default(cuid())
+  gymId       String
+  expenseId   String
+  fileName    String
+  storageKey  String
+  mimeType    String
+  fileSize    Int
+  uploadedById String
+  createdAt   DateTime @default(now())
+  gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, expenseId])
+}
+
+model ExpenseApproval {
+  id          String   @id @default(cuid())
+  gymId       String
+  expenseId   String
+  approverId  String?
+  status      String
+  comments    String?
+  actedAt     DateTime?
+  createdAt   DateTime @default(now())
+  gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, expenseId, status])
+}
+
+model ExpenseAuditLog {
+  id         String   @id @default(cuid())
+  gymId      String
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  previous   Json?
+  updated    Json?
+  reason     String?
+  createdAt  DateTime @default(now())
+  gym        Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, entityType, entityId, createdAt])
 }

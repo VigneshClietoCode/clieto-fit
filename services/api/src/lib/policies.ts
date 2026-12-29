@@ -1,5 +1,6 @@
 import type { TicketStatus } from "@clieto-fit/shared/ticket-types";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import { attendanceGpsDistanceMeters } from "@/lib/attendance";
 
 export function localDateForTimeZone(date: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -17,6 +18,8 @@ export function isValidLocalDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
+
+export { attendanceGpsDistanceMeters };
 
 export function isPaymentFullyPaid(
   status: string,

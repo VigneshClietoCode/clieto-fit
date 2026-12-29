@@ -34,6 +34,12 @@ const planSchema = z.object({
 
 const subscriptionActionSchema = z.discriminatedUnion("action", [
   z.object({
+    action: z.literal("set-feature"),
+    planId: z.string().cuid(),
+    featureCode: z.literal("attendance.static_qr"),
+    enabled: z.boolean(),
+  }),
+  z.object({
     action: z.literal("assign"),
     gymId: z.string().cuid(),
     planId: z.string().cuid(),
@@ -84,6 +90,49 @@ async function createSubscriptionResource(request: Request) {
 
     if (typeof body === "object" && body !== null && "action" in body) {
       const input = subscriptionActionSchema.parse(body);
+      if (input.action === "set-feature") {
+        const plan = await db.platformSubscriptionPlan.findUnique({
+          where: { id: input.planId },
+          select: { id: true },
+        });
+        if (!plan) throw new ApiError("Subscription plan not found.", 404);
+        await db.$transaction(async (transaction) => {
+          await transaction.subscriptionFeature.upsert({
+            where: { code: input.featureCode },
+            update: { name: "Static QR attendance", active: true },
+            create: {
+              code: input.featureCode,
+              name: "Static QR attendance",
+              description: "Member check-in using a permanent gym QR code.",
+            },
+          });
+          await transaction.platformPlanEntitlement.upsert({
+            where: {
+              planId_featureCode: {
+                planId: input.planId,
+                featureCode: input.featureCode,
+              },
+            },
+            update: { enabled: input.enabled },
+            create: {
+              planId: input.planId,
+              featureCode: input.featureCode,
+              enabled: input.enabled,
+            },
+          });
+          await transaction.auditLog.create({
+            data: {
+              actorId: principal.id,
+              action: input.enabled
+                ? "platform_subscription.static_qr_enabled"
+                : "platform_subscription.static_qr_disabled",
+              entityType: "PlatformSubscriptionPlan",
+              entityId: input.planId,
+            },
+          });
+        });
+        return NextResponse.json({ ok: true });
+      }
       if (input.action === "assign") {
         const [gym, plan] = await Promise.all([
           db.gym.findUnique({ where: { id: input.gymId }, select: { id: true } }),

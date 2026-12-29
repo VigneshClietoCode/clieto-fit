@@ -18,6 +18,16 @@ interface InstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
+function safeReturnTo(): string | null {
+  const requested = new URLSearchParams(window.location.search).get("returnTo");
+  if (!requested || !requested.startsWith("/") || requested.startsWith("//") || requested.includes("\\")) {
+    return null;
+  }
+  const destination = new URL(requested, window.location.origin);
+  if (destination.origin !== window.location.origin) return null;
+  return `${destination.pathname}${destination.search}${destination.hash}`;
+}
+
 declare global {
   interface Window {
     google?: {
@@ -127,7 +137,7 @@ export default function LoginForm() {
         });
         const result = await readApiJson<{ error?: string; redirectTo?: string }>(apiResponse);
         if (!apiResponse.ok) throw new Error(result.error ?? "Google sign-in failed.");
-        router.replace(result.redirectTo ?? "/dashboard");
+        router.replace(safeReturnTo() ?? result.redirectTo ?? "/dashboard");
         router.refresh();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Google sign-in failed.");
@@ -189,7 +199,7 @@ export default function LoginForm() {
       });
       const result = await readApiJson<{ error?: string; redirectTo?: string }>(response);
       if (!response.ok) throw new Error(result.error ?? "Unable to sign in.");
-      router.replace(result.redirectTo ?? "/dashboard");
+      router.replace(safeReturnTo() ?? result.redirectTo ?? "/dashboard");
       router.refresh();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to sign in.");
