@@ -11,6 +11,7 @@ test("disabled menus remain scoped to their assigned role", () => {
   assert.notEqual(memberMenu, roleMenuKey("ADMIN", "smart-explorer"));
   assert.equal(isManagedRoleMenu("USER", "smart-explorer"), true);
   assert.equal(isManagedRoleMenu("ADMIN", "smart-explorer"), false);
+  assert.equal(isManagedRoleMenu("TRAINER", "members"), true);
   assert.deepEqual(parseDisabledRoleMenus(JSON.stringify([memberMenu])), [memberMenu]);
 });
 
