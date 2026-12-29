@@ -100,6 +100,7 @@ type Metrics = {
   gyms?: number;
   admins?: number;
   members?: number;
+  trainers?: number;
   activeGyms?: number;
   attendanceToday?: number;
   billingMonth?: string;
@@ -2149,11 +2150,12 @@ function Overview({
           <div className="banner-orbit">C</div>
           <button className="button button-light" onClick={() => onNavigate("platform")}>Manage workspaces <span>→</span></button>
         </div>
-        <div className="stat-grid stat-grid-four">
-          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" />
-          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" />
-          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" />
-          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" onClick={() => onNavigate("platform")} />
+          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Across all gyms" icon="◈" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" onClick={() => onNavigate("platform")} />
         </div>
         <div className="section-card platform-shortcut">
           <div><span className="card-kicker">PLATFORM CARE</span><h3>Keep the details in good shape</h3><p>Manage workspace access, platform settings, and a traceable history of sensitive changes.</p></div>
@@ -2170,11 +2172,12 @@ function Overview({
           <div className="banner-orbit">✳</div>
           <button className="button button-light" onClick={() => onNavigate("training")}>Build a training plan <span>→</span></button>
         </div>
-        <div className="stat-grid">
-          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" />
-          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" />
-          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" />
-          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" onClick={() => onNavigate("members")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Available for assignments" icon="◈" tone="purple" onClick={() => onNavigate("trainer-management")} />
+          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" onClick={() => onNavigate("attendance")} />
+          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" onClick={() => onNavigate("payments")} />
+          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" onClick={() => onNavigate("payments")} />
         </div>
         {(metrics.unassignedFees ?? 0) > 0 && (
           <div className="inline-note"><span>↗</span><div><strong>{metrics.unassignedFees} member{metrics.unassignedFees === 1 ? "" : "s"} need a fee structure.</strong><p>Members without an active fee are not included in the monthly paid/unpaid totals.</p></div><button onClick={() => onNavigate("members")}>Review members →</button></div>
@@ -2198,8 +2201,8 @@ function Overview({
           <button className="button button-light" onClick={() => onNavigate("training")}>Manage training plans <span>→</span></button>
         </div>
         <div className="stat-grid">
-          <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Across your gym" icon="↗" tone="green" />
-          <StatCard label="Active members" value={metrics.members ?? 0} note="Available for assignment" icon="◎" tone="blue" />
+          <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Across your gym" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Available for assignment" icon="◎" tone="blue" onClick={() => onNavigate("members")} />
         </div>
       </>
     );
@@ -2214,10 +2217,10 @@ function Overview({
         <button className="button button-light" onClick={() => onNavigate("training")}>See my training <span>→</span></button>
       </div>
       <div className="stat-grid">
-        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" />
-        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" />
-        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" />
-        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} />
+        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" onClick={() => onNavigate("diets")} />
+        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" onClick={() => onNavigate("attendance")} />
+        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} onClick={() => onNavigate("payments")} />
       </div>
       <div className={`member-reminder${paymentStatus === "PAID" ? " reminder-paid" : ""}`}>
         <div className="reminder-symbol">{paymentStatus === "PAID" ? "✓" : "＄"}</div>
@@ -2239,14 +2242,14 @@ function Overview({
   );
 }
 
-function StatCard({ label, value, note, icon, tone }: { label: string; value: string | number; note: string; icon: string; tone: string }) {
+function StatCard({ label, value, note, icon, tone, onClick }: { label: string; value: string | number; note: string; icon: string; tone: string; onClick?: () => void }) {
   return (
-    <article className="stat-card">
+    <button type="button" className="stat-card" onClick={onClick} disabled={!onClick}>
       <div className={`stat-icon tone-${tone}`}>{icon}</div>
       <span className="stat-label">{label}</span>
       <strong className="stat-value">{value}</strong>
       <span className="stat-note">{note}</span>
-    </article>
+    </button>
   );
 }
 
