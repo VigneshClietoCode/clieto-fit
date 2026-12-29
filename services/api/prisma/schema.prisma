@@ -46,6 +46,8 @@ model Gym {
   expenseAttachments ExpenseAttachment[]
   expenseApprovals ExpenseApproval[]
   expenseAuditLogs ExpenseAuditLog[]
+  shifts TrainerShift[]
+  memberShifts MemberShift[]
 }
 
 model GymCodeSequence {
@@ -92,6 +94,13 @@ model User {
   createdAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrCreator")
   revokedAttendanceQrCodes GymAttendanceQrCode[] @relation("AttendanceQrRevoker")
   recordedAttendance Attendance[] @relation("AttendanceRecorder")
+  trainerShifts TrainerShift[] @relation("ShiftTrainer")
+  createdShifts TrainerShift[] @relation("ShiftCreator")
+  shiftAssignments ShiftMember[] @relation("ShiftMember")
+  createdShiftAssignments ShiftMember[] @relation("ShiftMemberAssigner")
+  createdMemberShifts MemberShift[] @relation("MemberShiftCreator")
+  memberShiftAssignments MemberShiftAssignment[] @relation("MemberShiftMember")
+  createdMemberShiftAssignments MemberShiftAssignment[] @relation("MemberShiftAssigner")
 
   @@index([gymId, role, status])
 }
@@ -288,6 +297,78 @@ model TrainerAttendance {
   @@unique([gymId, trainerId, localDate])
   @@index([gymId, localDate])
   @@index([trainerId, localDate])
+}
+
+model TrainerShift {
+  id            String        @id @default(cuid())
+  gymId         String
+  trainerId     String
+  createdById   String
+  name          String
+  startTime     String
+  endTime       String
+  scheduledDate String?
+  weekdays      String[]      @default([])
+  notes         String        @default("")
+  active        Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  gym           Gym           @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  trainer       User          @relation("ShiftTrainer", fields: [trainerId], references: [id], onDelete: Cascade)
+  createdBy     User          @relation("ShiftCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignments   ShiftMember[]
+
+  @@index([gymId, trainerId, active])
+  @@index([gymId, scheduledDate])
+}
+
+model ShiftMember {
+  id           String       @id @default(cuid())
+  shiftId      String
+  memberId     String
+  assignedById String?
+  assignedAt   DateTime     @default(now())
+  shift        TrainerShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  member       User         @relation("ShiftMember", fields: [memberId], references: [id], onDelete: Cascade)
+  assignedBy   User?        @relation("ShiftMemberAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@unique([shiftId, memberId])
+  @@index([memberId, shiftId])
+}
+
+model MemberShift {
+  id            String                 @id @default(cuid())
+  gymId         String
+  createdById   String
+  name          String
+  startTime     String
+  endTime       String
+  scheduledDate String?
+  weekdays      String[]               @default([])
+  notes         String                 @default("")
+  active        Boolean                @default(true)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  gym           Gym                    @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  createdBy     User                   @relation("MemberShiftCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignments   MemberShiftAssignment[]
+
+  @@index([gymId, createdById, active])
+  @@index([gymId, scheduledDate])
+}
+
+model MemberShiftAssignment {
+  id           String      @id @default(cuid())
+  shiftId      String
+  memberId     String
+  assignedById String?
+  assignedAt   DateTime    @default(now())
+  shift        MemberShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  member       User        @relation("MemberShiftMember", fields: [memberId], references: [id], onDelete: Cascade)
+  assignedBy   User?       @relation("MemberShiftAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@unique([shiftId, memberId])
+  @@index([memberId, shiftId])
 }
 
 model FeeStructure {
