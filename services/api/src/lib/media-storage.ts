@@ -18,7 +18,7 @@ type MediaBucket = {
 
 declare global {
   interface CloudflareEnv {
-    MEDIA_BUCKET?: MediaBucket;
+    R2_MEDIA_BUCKET?: MediaBucket;
   }
 }
 
@@ -34,9 +34,9 @@ function getAreaDirectory(area: MediaArea): string {
 }
 
 function getBucket(): MediaBucket {
-  const bucket = getCloudflareContext().env.MEDIA_BUCKET;
+  const bucket = getCloudflareContext().env.R2_MEDIA_BUCKET;
   if (!bucket) {
-    throw new Error("The MEDIA_BUCKET R2 binding must be configured for the API Worker.");
+    throw new Error("The R2_MEDIA_BUCKET binding must be configured for the API Worker.");
   }
   return bucket;
 }

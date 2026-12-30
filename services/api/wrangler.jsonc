@@ -20,7 +20,7 @@
   ],
   "r2_buckets": [
     {
-      "binding": "MEDIA_BUCKET",
+      "binding": "R2_MEDIA_BUCKET",
       "bucket_name": "clietofit-media"
     }
   ],
