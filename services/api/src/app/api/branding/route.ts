@@ -6,6 +6,7 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { createGymLogoStorageKey, isSafeLogoStorageKey } from "@/lib/branding-storage";
 import { deleteStoredMedia, storeMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
 
@@ -30,10 +31,6 @@ function detectImage(bytes: Buffer): { extension: string; contentType: string } 
     return { extension: "webp", contentType: "image/webp" };
   }
   return null;
-}
-
-function isSafeFileName(value: string | null): value is string {
-  return Boolean(value && /^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(value));
 }
 
 async function removeFile(fileName: string): Promise<void> {
@@ -93,26 +90,30 @@ async function uploadBranding(request: Request) {
     if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
 
     const fileName = `${randomUUID()}.${image.extension}`;
-    await storeMedia("logos", fileName, bytes, image.contentType);
-    let updated: { id: string; logoUrl: string | null };
+    const gym = await db.gym.findUnique({
+      where: { id: principal.gymId },
+      select: { slug: true, logoUrl: true },
+    });
+    if (!gym) throw new ApiError("Gym not found.", 404);
+    const storageKey = createGymLogoStorageKey(gym.slug, fileName);
+    await storeMedia("logos", storageKey, bytes, image.contentType);
     try {
-      updated = await db.gym.update({
+      await db.gym.update({
         where: { id: principal.gymId },
-        data: { logoUrl: fileName },
-        select: { id: true, logoUrl: true },
+        data: { logoUrl: storageKey },
       });
     } catch (error) {
       try {
-        await removeFile(fileName);
+        await removeFile(storageKey);
       } catch {
         console.error(JSON.stringify({ event: "branding_upload_cleanup_failed" }));
       }
       throw error;
     }
     let warning: string | undefined;
-    if (isSafeFileName(updated.logoUrl) && updated.logoUrl !== fileName) {
+    if (isSafeLogoStorageKey(gym.logoUrl) && gym.logoUrl !== storageKey) {
       try {
-        await removeFile(updated.logoUrl);
+        await removeFile(gym.logoUrl);
       } catch {
         console.error(JSON.stringify({ event: "branding_old_file_cleanup_failed" }));
         warning = "The new logo was saved, but an older image could not be removed.";
@@ -132,13 +133,17 @@ async function removeBranding(request: Request) {
     const principal = await requirePrincipal();
     requireRoles(principal, ["ADMIN"]);
     if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
-    const gym = await db.gym.update({
+    const gym = await db.gym.findUnique({
       where: { id: principal.gymId },
-      data: { logoUrl: null },
       select: { logoUrl: true },
     });
+    if (!gym) throw new ApiError("Gym not found.", 404);
+    await db.gym.update({
+      where: { id: principal.gymId },
+      data: { logoUrl: null },
+    });
     let warning: string | undefined;
-    if (isSafeFileName(gym.logoUrl)) {
+    if (isSafeLogoStorageKey(gym.logoUrl)) {
       try {
         await removeFile(gym.logoUrl);
       } catch {
