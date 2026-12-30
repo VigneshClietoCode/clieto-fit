@@ -15,6 +15,7 @@ export type PortalMetrics = {
   gyms?: number;
   admins?: number;
   members?: number;
+  trainers?: number;
   activeGyms?: number;
   attendanceToday?: number;
   billingMonth?: string;
@@ -70,17 +71,49 @@ export type RecordSummary = {
 export type Section =
   | "overview"
   | "members"
+  | "trainer-management"
+  | "shift-management"
+  | "member-shift-management"
   | "training"
   | "diets"
   | "attendance"
+  | "attendance-qr"
   | "fees"
   | "payments"
   | "offers"
   | "equipment"
-  | "profile";
+  | "membership-plans"
+  | "client-subscriptions"
+  | "gym-payments"
+  | "gym-platform-plan"
+  | "monthly-revenue"
+  | "expenditure-management"
+  | "platform"
+  | "platform-subscriptions"
+  | "menu-management"
+  | "system-settings"
+  | "activity"
+  | "tickets"
+  | "gym-settings"
+  | "my-subscription"
+  | "available-memberships"
+  | "trainer-attendance"
+  | "smart-explorer"
+  | "admin-profile"
+  | "profile"
 
 export type SectionConfig = {
   id: Section;
   label: string;
   resource?: Exclude<Section, "overview">;
+};
+
+export type MobileModuleProps = {
+  token: string;
+  section: Section;
+  data: Record<string, unknown> | null;
+  onReload: () => Promise<void>;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+  onLogout?: () => Promise<void>;
 };

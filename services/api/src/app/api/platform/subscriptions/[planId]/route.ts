@@ -19,6 +19,11 @@ const updateSchema = z.object({
   promotionalAmountMinor: z.number().int().nonnegative().nullable().optional(),
   promotionStartsAt: z.coerce.date().nullable().optional(),
   promotionEndsAt: z.coerce.date().nullable().optional(),
+  entitlements: z.array(z.object({
+    featureCode: z.string().trim().min(1).max(100),
+    enabled: z.boolean().default(true),
+    limitValue: z.number().int().positive().nullable().optional(),
+  })).optional(),
 }).refine((value) => Object.keys(value).length > 0);
 
 async function patchPlan(request: Request, context: RouteContext) {
@@ -30,10 +35,39 @@ async function patchPlan(request: Request, context: RouteContext) {
     if (!existing) throw new ApiError("Subscription plan not found.", 404);
     const input = updateSchema.parse(await readJson(request));
     const plan = await db.$transaction(async (transaction) => {
+      const { entitlements, ...planFields } = input;
       const updated = await transaction.platformSubscriptionPlan.update({
         where: { id: planId },
-        data: input,
+        data: planFields,
       });
+      if (entitlements) {
+        await transaction.platformPlanEntitlement.updateMany({
+          where: { planId },
+          data: { enabled: false },
+        });
+        for (const entitlement of entitlements) {
+          await transaction.subscriptionFeature.upsert({
+            where: { code: entitlement.featureCode },
+            update: { active: true },
+            create: { code: entitlement.featureCode, name: entitlement.featureCode },
+          });
+          await transaction.platformPlanEntitlement.upsert({
+            where: {
+              planId_featureCode: { planId, featureCode: entitlement.featureCode },
+            },
+            update: {
+              enabled: entitlement.enabled,
+              limitValue: entitlement.limitValue ?? null,
+            },
+            create: {
+              planId,
+              featureCode: entitlement.featureCode,
+              enabled: entitlement.enabled,
+              limitValue: entitlement.limitValue ?? null,
+            },
+          });
+        }
+      }
       await transaction.auditLog.create({
         data: { actorId: principal.id, action: "platform_subscription_plan.updated", entityType: "PlatformSubscriptionPlan", entityId: planId },
       });

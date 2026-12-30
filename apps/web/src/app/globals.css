@@ -163,6 +163,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .expenditure-payment-total { margin: 0 0 14px; color: #69766e; }
 .expenditure-payment-total strong { color: #344039; }
+.revenue-layout { display: grid; gap: 16px; }
+.revenue-filter-card { padding: 18px 20px 8px; }
+.revenue-actions { display: flex; align-items: flex-end; gap: 10px; }
+.revenue-month { width: 160px; }
+.revenue-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.revenue-analytics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.revenue-chart { padding: 18px; }
+.revenue-bars { display: grid; gap: 9px; }
+.revenue-bar-row { display: grid; grid-template-columns: 70px minmax(60px, 1fr) 90px; align-items: center; gap: 8px; font-size: 9px; color: #69766e; }
+.revenue-bar-row > div { height: 8px; overflow: hidden; border-radius: 99px; background: #f1f3ef; }
+.revenue-bar-row i { display: block; height: 100%; border-radius: 99px; background: #22a06b; }
+.revenue-bar-row strong { text-align: right; color: #344039; }
+.revenue-method-list { display: grid; gap: 8px; }
+.revenue-method-list div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #edf0ed; border-radius: 8px; font-size: 11px; }
 .stat-card { min-width: 0; width: 100%; color: inherit; font: inherit; text-align: left; display: grid; grid-template-columns: 35px 1fr; grid-template-rows: auto auto auto; align-items: center; column-gap: 11px; padding: 16px 15px 15px; background: #fff; border: 1px solid #ebefeb; border-radius: 10px; box-shadow: 0 3px 12px rgba(43,65,48,.025); cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
 .stat-card:hover { border-color: #fdba74; box-shadow: 0 6px 16px rgba(194,65,12,.09); transform: translateY(-1px); }
 .stat-card:focus-visible { outline: 3px solid rgba(249,115,22,.28); outline-offset: 2px; }
@@ -211,9 +225,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .attendance-range-fields input { min-height: 41px; padding: 8px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .editor-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 13px; }
 .preset-title-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.editor-form .field-span { grid-column: span 2; }
-.editor-form .check-field { grid-column: span 2; }
+.editor-form .field-span { grid-column: span 4; }
+.editor-form .check-field { grid-column: span 3; }
 .editor-form > .button { justify-self: start; min-width: 125px; }
+.feature-entitlements { grid-column: span 2; min-width: 0; padding: 0; border: 0; }
+.feature-entitlements legend { margin-bottom: 3px; color: #3f3f46; font-size: 12px; font-weight: 700; }
+.feature-entitlements-help { margin: 0 0 10px; color: #8a968e; font-size: 10px; }
+.feature-entitlement-grid { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.feature-entitlement-option { min-height: 64px; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 9px; padding: 11px 12px; color: #657369; border: 1px solid #e6ebe6; border-radius: 9px; background: #fff; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.feature-entitlement-option:hover { border-color: #fdba74; }
+.feature-entitlement-option.selected { border-color: #fdba74; background: #fffaf5; box-shadow: 0 3px 10px rgba(194,65,12,.06); }
+.feature-entitlement-option input { width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--orange); }
+.feature-entitlement-option > span { display: grid; gap: 4px; min-width: 0; }
+.feature-entitlement-option strong { color: #3f3f46; font-size: 11px; }
+.feature-entitlement-option small { color: #87938b; font-size: 9px; line-height: 1.45; }
 .check-field { min-height: 44px; display: flex; align-items: center; gap: 9px; color: #657369; font-size: 11px; cursor: pointer; }
 .check-field input { width: 16px; height: 16px; accent-color: var(--orange); }
 .shift-management-layout, .shift-list { display: grid; gap: 15px; }
@@ -501,6 +526,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .role-menu-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .expenditure-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .expenditure-inline-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .revenue-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .revenue-analytics { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 760px) {
@@ -552,6 +579,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .expenditure-search input { min-width: 0; width: 100%; }
   .expenditure-bar-row { grid-template-columns: 90px minmax(50px, 1fr) 78px; }
   .expenditure-dialog { width: calc(100vw - 20px); max-height: calc(100vh - 20px); padding: 14px; }
+  .revenue-filter-card .panel-title-row { align-items: start; flex-direction: column; }
+  .revenue-actions { width: 100%; align-items: end; }
+  .revenue-month { flex: 1; width: auto; }
+  .revenue-summary { grid-template-columns: 1fr; }
+  .revenue-bar-row { grid-template-columns: 62px minmax(40px, 1fr) 72px; }
   .quick-grid { grid-template-columns: 1fr; gap: 8px; }
   .quick-card { padding: 11px 13px; }
   .section-heading h2 { font-size: 16px; }
@@ -575,6 +607,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .editor-form { grid-template-columns: 1fr; gap: 12px; }
   .role-menu-groups { grid-template-columns: 1fr; }
   .editor-form .field-span, .editor-form .check-field { grid-column: auto; }
+  .feature-entitlements { grid-column: auto; }
+  .feature-entitlement-grid { grid-template-columns: 1fr; }
   .editor-form > .button { width: 100%; }
   .shift-card { padding: 15px; }
   .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

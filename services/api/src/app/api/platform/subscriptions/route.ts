@@ -52,17 +52,60 @@ const subscriptionActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+const featureCatalog = [
+  { code: "gym.membership_plans", name: "Membership plans", description: "Create and manage gym membership plans." },
+  { code: "gym.member_limit", name: "Member limit", description: "Limit the number of gym members." },
+  { code: "gym.trainer_management", name: "Trainer management", description: "Create and manage trainer accounts." },
+  { code: "gym.attendance", name: "Attendance", description: "Member and trainer attendance management." },
+  { code: "attendance.static_qr", name: "Static QR attendance", description: "Member check-in using a permanent gym QR code." },
+  { code: "gym.payments_receipts", name: "Payments and receipts", description: "Manage member payments and receipts." },
+  { code: "gym.training_diets", name: "Training and diet plans", description: "Create member training and diet plans." },
+  { code: "gym.shifts", name: "Shift management", description: "Manage trainer and member shifts." },
+  { code: "gym.offers_equipment", name: "Offers and equipment", description: "Manage gym offers and equipment records." },
+  { code: "gym.expenditure_management", name: "Expenditure management", description: "Record and report gym expenditures." },
+  { code: "gym.monthly_revenue", name: "Monthly revenue", description: "View monthly revenue reports." },
+  { code: "gym.advanced_reports", name: "Advanced reports", description: "Access advanced financial and operational reports." },
+  { code: "gym.support_tickets", name: "Support tickets", description: "Submit and manage support tickets." },
+] as const;
+
 async function getSubscriptions() {
   try {
     const principal = await requirePrincipal();
     requireRoles(principal, ["PLATFORM_ADMIN"]);
+    await Promise.all(featureCatalog.map((feature) =>
+      db.subscriptionFeature.upsert({
+        where: { code: feature.code },
+        update: { name: feature.name, description: feature.description, active: true },
+        create: feature,
+      }),
+    ));
+    const features = await db.subscriptionFeature.findMany({
+      where: { active: true },
+      select: { code: true, name: true, description: true, active: true },
+    });
+    const featureOrder = new Map<string, number>(
+      featureCatalog.map((feature, index) => [feature.code, index]),
+    );
+    features.sort((left, right) => {
+      const leftIndex = featureOrder.get(left.code);
+      const rightIndex = featureOrder.get(right.code);
+      if (leftIndex !== undefined || rightIndex !== undefined) {
+        if (leftIndex === undefined) return 1;
+        if (rightIndex === undefined) return -1;
+        return leftIndex - rightIndex;
+      }
+      return left.name.localeCompare(right.name);
+    });
     const [gyms, plans, subscriptions, transactions] = await Promise.all([
       db.gym.findMany({
         select: { id: true, name: true, slug: true, status: true },
         orderBy: { name: "asc" },
       }),
       db.platformSubscriptionPlan.findMany({
-        include: { entitlements: true, _count: { select: { gymSubscriptions: true } } },
+        include: {
+          entitlements: { include: { feature: { select: { code: true, name: true, description: true } } } },
+          _count: { select: { gymSubscriptions: true } },
+        },
         orderBy: { createdAt: "desc" },
       }),
       db.gymSubscription.findMany({
@@ -76,7 +119,7 @@ async function getSubscriptions() {
         take: 500,
       }),
     ]);
-    return NextResponse.json({ gyms, plans, subscriptions, transactions });
+    return NextResponse.json({ gyms, plans, subscriptions, transactions, features });
   } catch (error) {
     return handleApiError(error);
   }
