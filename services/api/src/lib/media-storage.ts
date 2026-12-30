@@ -1,0 +1,106 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { logoDirectory } from "@/lib/branding-storage";
+import { memberPhotoDirectory } from "@/lib/member-photo-storage";
+
+type MediaArea = "logos" | "member-photos";
+
+type StoredObject = {
+  arrayBuffer(): Promise<ArrayBuffer>;
+};
+
+type MediaBucket = {
+  get(key: string): Promise<StoredObject | null>;
+  put(key: string, value: Uint8Array, options: { httpMetadata: { contentType: string } }): Promise<unknown>;
+  delete(key: string): Promise<void>;
+};
+
+declare global {
+  interface CloudflareEnv {
+    MEDIA_BUCKET?: MediaBucket;
+  }
+}
+
+function isCloudflareWorker(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    navigator.userAgent.includes("Cloudflare-Workers")
+  );
+}
+
+function getAreaDirectory(area: MediaArea): string {
+  return area === "logos" ? logoDirectory : memberPhotoDirectory;
+}
+
+function getBucket(): MediaBucket {
+  const bucket = getCloudflareContext().env.MEDIA_BUCKET;
+  if (!bucket) {
+    throw new Error("The MEDIA_BUCKET R2 binding must be configured for the API Worker.");
+  }
+  return bucket;
+}
+
+export async function storeMedia(
+  area: MediaArea,
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<void> {
+  if (isCloudflareWorker()) {
+    await getBucket().put(`${area}/${key}`, bytes, { httpMetadata: { contentType } });
+    return;
+  }
+
+  const directory = getAreaDirectory(area);
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, key), bytes, { flag: "wx", mode: 0o600 });
+}
+
+export async function readStoredMedia(
+  area: MediaArea,
+  key: string,
+): Promise<ArrayBuffer | null> {
+  if (isCloudflareWorker()) {
+    const object = await getBucket().get(`${area}/${key}`);
+    return object ? object.arrayBuffer() : null;
+  }
+
+  try {
+    const file = await readFile(path.join(getAreaDirectory(area), key));
+    const bytes = new Uint8Array(file.byteLength);
+    bytes.set(file);
+    return bytes.buffer;
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function deleteStoredMedia(area: MediaArea, key: string): Promise<void> {
+  if (isCloudflareWorker()) {
+    await getBucket().delete(`${area}/${key}`);
+    return;
+  }
+
+  try {
+    await unlink(path.join(getAreaDirectory(area), key));
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return;
+    }
+    throw error;
+  }
+}
