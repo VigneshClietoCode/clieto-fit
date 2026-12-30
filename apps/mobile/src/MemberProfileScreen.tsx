@@ -23,6 +23,7 @@ import {
 import {
   apiUrl,
   deleteMemberProfilePhoto,
+  requestMobileApi,
   submitMemberProfileOnboardingStep,
   updateMemberProfile,
   uploadMemberProfilePhoto,
@@ -242,10 +243,12 @@ export default function MemberProfileScreen({
   initialProfile,
   token,
   onSaved,
+  onLogout,
 }: {
   initialProfile: MemberProfileResponse;
   token: string;
   onSaved: (profile: MemberProfileResponse) => void;
+  onLogout: () => Promise<void>;
 }) {
   const [profile, setProfile] = useState(initialProfile.profile);
   const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
@@ -255,6 +258,11 @@ export default function MemberProfileScreen({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [wizardError, setWizardError] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordNotice, setPasswordNotice] = useState("");
 
   function updateTextField(key: TextFieldKey, value: string) {
     setProfile((current) => ({ ...current, [key]: value || null }));
@@ -372,6 +380,25 @@ export default function MemberProfileScreen({
       setError(caught instanceof Error ? caught.message : "Unable to remove your profile photo.");
     } finally {
       setPhotoBusy(false);
+    }
+  }
+
+  async function changePassword() {
+    setPasswordBusy(true);
+    setPasswordError("");
+    setPasswordNotice("");
+    try {
+      await requestMobileApi(token, "/api/account", {
+        method: "PATCH",
+        body: { currentPassword, newPassword },
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordNotice("Password changed. Sign out and sign in again with your new password.");
+    } catch (caught) {
+      setPasswordError(caught instanceof Error ? caught.message : "Unable to update your password.");
+    } finally {
+      setPasswordBusy(false);
     }
   }
 
@@ -657,6 +684,51 @@ export default function MemberProfileScreen({
       {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
       {notice ? <Text style={styles.successText}>{notice}</Text> : null}
       {sectionContent}
+      <View style={styles.profileCard}>
+        <Text style={styles.profileSectionTitle}>Account security</Text>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>Current password</Text>
+          <TextInput
+            accessibilityLabel="Current password"
+            autoCapitalize="none"
+            onChangeText={setCurrentPassword}
+            secureTextEntry
+            style={styles.input}
+            value={currentPassword}
+          />
+        </View>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>New password (12–128 characters)</Text>
+          <TextInput
+            accessibilityLabel="New password"
+            autoCapitalize="none"
+            maxLength={128}
+            onChangeText={setNewPassword}
+            secureTextEntry
+            style={styles.input}
+            value={newPassword}
+          />
+        </View>
+        {passwordError ? <Text accessibilityRole="alert" style={styles.errorText}>{passwordError}</Text> : null}
+        {passwordNotice ? <Text style={styles.successText}>{passwordNotice}</Text> : null}
+        {passwordNotice ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void onLogout()}
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryButtonText}>Sign out now</Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={passwordBusy || currentPassword.length === 0 || newPassword.length < 12}
+          onPress={() => void changePassword()}
+          style={[styles.secondaryButton, passwordBusy && styles.buttonDisabled]}
+        >
+          {passwordBusy ? <ActivityIndicator color="#B9F36A" /> : <Text style={styles.secondaryButtonText}>Update password</Text>}
+        </Pressable>
+      </View>
       <Pressable
         accessibilityRole="button"
         disabled={busy}

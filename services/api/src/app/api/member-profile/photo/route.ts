@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { ensureMemberProfile } from "@/lib/member-profile";
-import { memberPhotoDirectory } from "@/lib/member-photo-storage";
+import { deleteStoredMedia, readStoredMedia, storeMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -33,16 +31,8 @@ function contentTypeFor(key: string | null): string | null {
   return "image/webp";
 }
 
-function isMissingFile(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
 async function removePhoto(key: string): Promise<void> {
-  try {
-    await unlink(path.join(/*turbopackIgnore: true*/ memberPhotoDirectory, key));
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-  }
+  await deleteStoredMedia("member-photos", key);
 }
 
 async function readPhotoForm(request: Request): Promise<FormData> {
@@ -106,7 +96,8 @@ async function getProfilePhoto(request: Request) {
     const { profile, principal } = await photoOwner(userId);
     const contentType = contentTypeFor(profile.profilePhotoKey);
     if (!contentType || !profile.profilePhotoKey) throw new ApiError("Profile photo not found.", 404);
-    const bytes = await readFile(path.join(/*turbopackIgnore: true*/ memberPhotoDirectory, profile.profilePhotoKey));
+    const bytes = await readStoredMedia("member-photos", profile.profilePhotoKey);
+    if (!bytes) throw new ApiError("Profile photo not found.", 404);
     if (principal.role === "ADMIN" && userId !== principal.id) {
       await db.auditLog.create({
         data: {
@@ -117,7 +108,7 @@ async function getProfilePhoto(request: Request) {
         },
       });
     }
-    return new NextResponse(new Uint8Array(bytes), {
+    return new NextResponse(bytes, {
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
@@ -125,7 +116,6 @@ async function getProfilePhoto(request: Request) {
       },
     });
   } catch (error) {
-    if (isMissingFile(error)) return handleApiError(new ApiError("Profile photo not found.", 404));
     return handleApiError(error);
   }
 }
@@ -146,9 +136,8 @@ async function uploadProfilePhoto(request: Request) {
     const image = detectImage(bytes);
     if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
 
-    await mkdir(memberPhotoDirectory, { recursive: true });
     const key = `${randomUUID()}.${image.extension}`;
-    await writeFile(path.join(/*turbopackIgnore: true*/ memberPhotoDirectory, key), bytes, { flag: "wx", mode: 0o600 });
+    await storeMedia("member-photos", key, bytes, image.contentType);
     const { profile } = await ensureMemberProfile(principal.id);
     try {
       await db.memberProfile.update({

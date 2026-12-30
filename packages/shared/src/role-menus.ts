@@ -9,6 +9,7 @@ export const ROLE_MENUS = {
     { id: "membership-plans", label: "Membership plans", icon: "▦" },
     { id: "client-subscriptions", label: "Membership subscriptions", icon: "▤" },
     { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
+    { id: "monthly-revenue", label: "Monthly Revenue", icon: "▤" },
     { id: "expenditure-management", label: "Expenditure Management", icon: "◫" },
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },

@@ -11,7 +11,7 @@ import {
   type Equipment,
   type Exercise,
   type MuscleId,
-} from "./exercise-catalog";
+} from "@clieto-fit/shared/exercise-catalog";
 
 type MemberExerciseContext = {
   fitnessGoals: string[];

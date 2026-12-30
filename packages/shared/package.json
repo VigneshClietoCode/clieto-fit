@@ -9,6 +9,7 @@
     "./ticket-types": "./src/ticket-types.ts",
     "./member-profile": "./src/member-profile.ts",
     "./role-menus": "./src/role-menus.ts",
+    "./exercise-catalog": "./src/exercise-catalog.ts",
     "./timezone": "./src/timezone.ts"
   }
 }

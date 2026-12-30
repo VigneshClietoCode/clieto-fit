@@ -54,6 +54,7 @@ type Module =
   | "membership-plans"
   | "client-subscriptions"
   | "gym-payments"
+  | "monthly-revenue"
   | "gym-platform-plan"
   | "available-memberships"
   | "expenditure-management"
@@ -348,6 +349,7 @@ const titles: Record<Module, string> = {
   "membership-plans": "Gym membership plans",
   "client-subscriptions": "Membership subscriptions",
   "gym-payments": "Payments & receipts",
+  "monthly-revenue": "Monthly Revenue",
   "gym-platform-plan": "Gym platform subscription",
   "available-memberships": "Available memberships",
   "expenditure-management": "Expenditure Management",
@@ -488,6 +490,157 @@ function dateTimeLocalToISOString(value: string, timeZone: string): string {
   }
 
   return new Date(instant).toISOString();
+}
+
+type MonthlyRevenueData = {
+  month: string;
+  comparisonMonth: string;
+  summary: {
+    totalMinor: number;
+    memberFeeMinor: number;
+    subscriptionMinor: number;
+    refundsMinor: number;
+    growthPercent: number;
+  };
+  monthly: Array<{
+    month: string;
+    memberFeeMinor: number;
+    subscriptionMinor: number;
+    refundsMinor: number;
+    totalMinor: number;
+  }>;
+  paymentMethods: Array<{ method: string; amountMinor: number }>;
+  transactions: Array<{
+    id: string;
+    date: string;
+    source: string;
+    memberName: string;
+    description: string;
+    amountMinor: number;
+    status: string;
+    paymentMethod: string | null;
+    reference: string | null;
+  }>;
+};
+
+function MonthlyRevenuePanel({ onError }: { onError: (message: string) => void }) {
+  const [data, setData] = useState<MonthlyRevenueData | null>(null);
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      setData(await apiRequest<MonthlyRevenueData>(`/api/gym/revenue?month=${encodeURIComponent(month)}`));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to load monthly revenue.");
+    } finally {
+      setBusy(false);
+    }
+  }, [month, onError]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.transactions.map((transaction) => [
+      transaction.date,
+      transaction.source,
+      transaction.memberName,
+      transaction.description,
+      transaction.amountMinor,
+      transaction.status,
+      transaction.paymentMethod ?? "",
+      transaction.reference ?? "",
+    ]);
+    const csv = [
+      ["Date", "Source", "Member", "Description", "Amount (minor)", "Status", "Payment Method", "Reference"],
+      ...rows,
+    ].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `monthly-revenue-${data.month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!data) return <div className="empty-state">{busy ? "Loading monthly revenue..." : "Monthly revenue information is unavailable."}</div>;
+
+  const maxRevenue = Math.max(...data.monthly.map((item) => item.totalMinor), 1);
+  return (
+    <div className="revenue-layout">
+      <section className="section-card revenue-filter-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">MONTHLY REPORT</span><h2>Gym revenue</h2></div>
+          <div className="revenue-actions">
+            <label className="field revenue-month"><span>Report month</span><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
+            <button type="button" className="button button-outline" onClick={exportCsv}>Download CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <div className="stat-grid stat-grid-five revenue-summary">
+        <StatCard label="Total revenue" value={moneyInr(data.summary.totalMinor)} note={data.month} icon="＄" tone="green" />
+        <StatCard label="Member fee revenue" value={moneyInr(data.summary.memberFeeMinor)} note="Recorded fee payments" icon="◎" tone="blue" />
+        <StatCard label="Membership revenue" value={moneyInr(data.summary.subscriptionMinor)} note="Paid membership plans" icon="▤" tone="purple" />
+        <StatCard label="Refunds" value={moneyInr(data.summary.refundsMinor)} note="Refunded or reversed" icon="↺" tone="orange" />
+        <StatCard label="Month growth" value={`${data.summary.growthPercent > 0 ? "+" : ""}${data.summary.growthPercent}%`} note={`vs ${data.comparisonMonth}`} icon="↗" tone={data.summary.growthPercent >= 0 ? "green" : "orange"} />
+      </div>
+
+      <div className="revenue-analytics">
+        <section className="section-card revenue-chart">
+          <div className="panel-title-row"><div><span className="card-kicker">12-MONTH TREND</span><h3>Monthly revenue</h3></div></div>
+          <div className="revenue-bars">
+            {data.monthly.map((item) => (
+              <div className="revenue-bar-row" key={item.month}>
+                <span>{item.month}</span>
+                <div><i style={{ width: `${Math.max(3, (item.totalMinor / maxRevenue) * 100)}%` }} /></div>
+                <strong>{moneyInr(item.totalMinor)}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="section-card revenue-chart">
+          <div className="panel-title-row"><div><span className="card-kicker">PAYMENT METHODS</span><h3>Revenue mix</h3></div></div>
+          {data.paymentMethods.length ? (
+            <div className="revenue-method-list">
+              {data.paymentMethods.map((item) => (
+                <div key={item.method}><span>{humanize(item.method)}</span><strong>{moneyInr(item.amountMinor)}</strong></div>
+              ))}
+            </div>
+          ) : <div className="empty-state">No subscription payments for this month.</div>}
+        </section>
+      </div>
+
+      <section className="section-card records-card">
+        <div className="panel-title-row"><div><span className="card-kicker">TRANSACTION DETAILS</span><h2>{data.month} revenue transactions</h2></div></div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>Date</th><th>Member</th><th>Source</th><th>Description</th><th>Method</th><th>Reference</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              {data.transactions.map((transaction) => (
+                <tr key={transaction.id}>
+                  <td>{formatDate(transaction.date, "Asia/Kolkata")}</td>
+                  <td><strong className="cell-title">{transaction.memberName}</strong></td>
+                  <td>{humanize(transaction.source)}</td>
+                  <td>{transaction.description}</td>
+                  <td>{transaction.paymentMethod ? humanize(transaction.paymentMethod) : "—"}</td>
+                  <td>{transaction.reference ?? "—"}</td>
+                  <td className="amount-cell">{moneyInr(transaction.amountMinor)}</td>
+                  <td><span className={`status-pill ${transaction.status === "PAID" ? "status-good" : "status-muted"}`}><i />{humanize(transaction.status)}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!data.transactions.length && <div className="empty-state">No revenue transactions for this month.</div>}
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function moduleForResource(module: Module): string | null {
@@ -683,25 +836,6 @@ function SubscriptionPanel({
       await reload();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Unable to assign subscription plan.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function setPlanQrFeature(planId: string, enabled: boolean) {
-    setBusy(true);
-    onError("");
-    try {
-      await apiRequest("/api/platform/subscriptions", "POST", {
-        action: "set-feature",
-        planId,
-        featureCode: "attendance.static_qr",
-        enabled,
-      });
-      onNotice(enabled ? "Static QR attendance enabled for the plan." : "Static QR attendance disabled for the plan.");
-      await reload();
-    } catch (error) {
-      onError(error instanceof Error ? error.message : "Unable to update the plan feature.");
     } finally {
       setBusy(false);
     }
@@ -907,46 +1041,32 @@ function SubscriptionPanel({
               <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={planDraft.gracePeriodDays} onChange={(event) => setPlanDraft({ ...planDraft, gracePeriodDays: event.target.value })} required /></label>
               <label className="field"><span>Maximum gym clients (optional)</span><input type="number" min="1" value={planDraft.clientLimit} onChange={(event) => setPlanDraft({ ...planDraft, clientLimit: event.target.value })} /></label>
               <label className="field field-span"><span>Description</span><textarea value={planDraft.description} onChange={(event) => setPlanDraft({ ...planDraft, description: event.target.value })} maxLength={4000} /></label>
-              <fieldset className="field-span" style={{ border: 0, padding: 0, margin: 0 }}>
-                <legend className="field-hint">Included features</legend>
-                <div className="form-stack">
-                  {[
-                    ["gym.membership_plans", "Gym membership plans"],
-                    ["gym.member_limit", "Configured client limit"],
-                    ["gym.advanced_reports", "Advanced reports"],
-                    ["attendance.static_qr", "Static QR attendance"],
-                  ].map(([code, label]) => (
-                    <label className="check-field" key={code}>
-                      <input type="checkbox" checked={selectedFeatures.includes(code)} onChange={(event) => setSelectedFeatures((current) => event.target.checked ? [...current, code] : current.filter((value) => value !== code))} />
-                      <span>{label}</span>
+              <fieldset className="feature-entitlements field-span">
+                <legend>Feature entitlements</legend>
+                <p className="feature-entitlements-help">Select the features included in this subscription plan.</p>
+                <div className="feature-entitlement-grid">
+                  {(Array.isArray(data?.features) ? data.features as Array<{ code: string; name: string; description?: string }> : []).map((feature) => (
+                    <label className={`feature-entitlement-option ${selectedFeatures.includes(feature.code) ? "selected" : ""}`} key={feature.code}>
+                      <input
+                        type="checkbox"
+                        checked={selectedFeatures.includes(feature.code)}
+                        onChange={(event) => setSelectedFeatures((current) =>
+                          event.target.checked
+                            ? [...current, feature.code]
+                            : current.filter((value) => value !== feature.code),
+                        )}
+                      />
+                      <span><strong>{feature.name}</strong><small>{feature.description || "Included subscription feature."}</small></span>
                     </label>
                   ))}
+                  {!Array.isArray(data?.features) && (
+                    <small className="field-hint">Feature entitlements are loading.</small>
+                  )}
                 </div>
               </fieldset>
               <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
             </form>
           </section>
-          <section className="section-card settings-card">
-            <div className="panel-title-row"><div><span className="card-kicker">FEATURE ENTITLEMENTS</span><h2>Static QR attendance</h2></div></div>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead><tr><th>Plan</th><th>Status</th><th>Static QR attendance</th></tr></thead>
-                <tbody>
-                  {records.filter((plan) => typeof plan.billingCycle === "string").map((plan) => {
-                    const entitlements = Array.isArray(plan.entitlements) ? plan.entitlements as Array<Record<string, unknown>> : [];
-                    const enabled = entitlements.some((item) => item.featureCode === "attendance.static_qr" && item.enabled === true);
-                    return <tr key={String(plan.id)}>
-                      <td>{String(plan.name)}</td>
-                      <td>{plan.active ? "Active" : "Inactive"}</td>
-                      <td><label className="check-field"><input type="checkbox" checked={enabled} disabled={busy || !plan.active} onChange={(event) => void setPlanQrFeature(String(plan.id), event.target.checked)} /><span>{enabled ? "Included" : "Not included"}</span></label></td>
-                    </tr>;
-                  })}
-                  {records.filter((plan) => typeof plan.billingCycle === "string").length === 0 && <tr><td colSpan={3}>Create a platform plan to configure attendance features.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
           <section className="section-card editor-card">
             <div className="panel-title-row"><div><span className="card-kicker">GYM BILLING</span><h2>Assign a plan to a gym</h2></div></div>
             <form className="editor-form" onSubmit={(event) => void assignPlatformPlan(event)}>
@@ -1815,6 +1935,9 @@ function DashboardWorkspace({
           )}
           {principal.role === "ADMIN" && active === "expenditure-management" && (
             <ExpenditurePanel onNotice={setNotice} onError={setError} />
+          )}
+          {principal.role === "ADMIN" && active === "monthly-revenue" && (
+            <MonthlyRevenuePanel onError={setError} />
           )}
           {principal.role === "USER" && active === "smart-explorer" && (
             <SmartMuscleExplorer
@@ -5625,6 +5748,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "member-shift-management") return "Create and manage member schedules for your gym.";
   if (module === "members" && role === "TRAINER") return "Create member accounts and view active members at your gym.";
   if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";
+  if (module === "monthly-revenue") return "Review monthly membership revenue, refunds, payment methods, and transaction-level reports.";
   if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
   if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";

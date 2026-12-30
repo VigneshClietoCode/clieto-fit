@@ -3,6 +3,7 @@
     "name": "Clieto Fit",
     "slug": "clieto-fit",
     "version": "1.0.0",
+    "scheme": "clietofit",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -24,8 +25,31 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Clieto Fit to scan gym attendance QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Clieto Fit to verify your location during gym attendance check-in."
+        }
+      ],
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-video",
+      "expo-video"
     ]
   }
 }
