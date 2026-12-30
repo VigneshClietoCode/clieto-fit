@@ -9,6 +9,7 @@ import type {
   MemberProfileOnboardingFields,
   MemberProfileResponse,
 } from "@clieto-fit/shared/member-profile";
+import * as Crypto from "expo-crypto";
 
 export class ApiError extends Error {
   constructor(
@@ -21,12 +22,9 @@ export class ApiError extends Error {
 }
 
 function getApiBaseUrl(): string {
-  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (!configured) {
-    throw new ApiError(
-      "Set EXPO_PUBLIC_API_URL in apps/mobile/.env to your API server address.",
-    );
-  }
+  const configured =
+    process.env.EXPO_PUBLIC_API_URL?.trim()
+    || "https://api.clietofit.clietocode.com";
 
   let url: URL;
   try {
@@ -54,9 +52,15 @@ export function apiUrl(path: string): string {
 
 async function request<T>(
   path: string,
-  options: { token?: string; method?: string; body?: unknown } = {},
+  options: {
+    token?: string;
+    method?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
+  Object.assign(headers, options.headers);
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -70,14 +74,19 @@ async function request<T>(
         : { body: JSON.stringify(options.body) }),
     });
   } catch {
-    throw new ApiError("Could not reach the API. Check the server address and network connection.");
+    throw new ApiError(
+      `Could not reach the API at ${getApiBaseUrl()}. Check the server address and network connection.`,
+    );
   }
 
   let result: unknown;
   try {
     result = await response.json();
   } catch {
-    throw new ApiError("The API returned an unreadable response.", response.status);
+    throw new ApiError(
+      `The API at ${getApiBaseUrl()} returned an unreadable response (HTTP ${response.status}).`,
+      response.status,
+    );
   }
 
   if (!response.ok) {
@@ -112,6 +121,14 @@ async function request<T>(
   return result as T;
 }
 
+export function requestMobileApi<T>(
+  token: string,
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  return request<T>(path, { token, ...options });
+}
+
 export async function signIn(
   email: string,
   password: string,
@@ -123,6 +140,22 @@ export async function signIn(
   }>("/api/auth/login", {
     method: "POST",
     body: { email, password, portal, client: "mobile" },
+  });
+  if (result.tokenType !== "Bearer" || typeof result.accessToken !== "string") {
+    throw new ApiError("The API did not return a valid mobile session.");
+  }
+  return { accessToken: result.accessToken };
+}
+
+export async function signInWithGoogle(
+  idToken: string,
+): Promise<{ accessToken: string }> {
+  const result = await request<{
+    accessToken?: string;
+    tokenType?: string;
+  }>("/api/auth/google", {
+    method: "POST",
+    body: { idToken, client: "mobile" },
   });
   if (result.tokenType !== "Bearer" || typeof result.accessToken !== "string") {
     throw new ApiError("The API did not return a valid mobile session.");
@@ -236,8 +269,9 @@ export async function getRecords(
   token: string,
   resource: Exclude<Section, "overview">,
 ): Promise<RecordSummary[]> {
+  const endpointResource = resource === "trainer-management" ? "trainers" : resource;
   const result = await request<{ records: RecordSummary[] }>(
-    `/api/records/${resource}`,
+    `/api/records/${endpointResource}`,
     { token },
   );
   return result.records;
@@ -245,15 +279,70 @@ export async function getRecords(
 
 export function checkIn(
   token: string,
-  memberId?: string,
-): Promise<{ record: RecordSummary }> {
-  return request("/api/records/attendance", {
+  memberId: string,
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request("/api/attendance/manual", {
     token,
     method: "POST",
-    body: memberId ? { memberId } : {},
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: {
+      action: "check-in",
+      memberId,
+      reason: "Recorded by gym administrator using the mobile app.",
+    },
+  });
+}
+
+export function checkInWithQr(
+  token: string,
+  qrToken: string,
+  location?: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    locationTimestamp: string;
+  },
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request("/api/attendance/check-in", {
+    token,
+    method: "POST",
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: { token: qrToken, ...location },
   });
 }
 
 export function signOut(token: string): Promise<{ ok: boolean }> {
   return request("/api/auth/logout", { token, method: "POST", body: {} });
+}
+
+export function getMobileSection(
+  token: string,
+  section: Section,
+): Promise<Record<string, unknown>> {
+  const endpoints: Partial<Record<Section, string>> = {
+    "trainer-management": "/api/records/trainers",
+    "membership-plans": "/api/gym/membership-plans",
+    "client-subscriptions": "/api/gym/client-subscriptions",
+    "gym-payments": "/api/gym/payments",
+    "gym-platform-plan": "/api/gym/subscription",
+    "gym-settings": "/api/gym",
+    "attendance-qr": "/api/attendance/qr/status",
+    "admin-profile": "/api/admin-profile",
+    "monthly-revenue": "/api/gym/revenue",
+    "expenditure-management": "/api/gym/expenditures",
+    "shift-management": "/api/shifts",
+    "member-shift-management": "/api/member-shifts",
+    "trainer-attendance": "/api/trainer/attendance",
+    "available-memberships": "/api/member/subscriptions?discovery=true",
+    "my-subscription": "/api/member/subscriptions",
+    "platform-subscriptions": "/api/platform/subscriptions",
+    "menu-management": "/api/platform",
+    "system-settings": "/api/platform",
+    activity: "/api/platform",
+    platform: "/api/platform",
+    tickets: "/api/tickets",
+  };
+  const endpoint = endpoints[section];
+  if (!endpoint) throw new ApiError(`This mobile section is not available: ${section}`);
+  return request(endpoint, { token });
 }

@@ -38,6 +38,9 @@ export const MEMBER_PROFILE_ONBOARDING_SECTIONS = [
   "FITNESS GOALS",
 ] as const;
 
+export const MEMBER_PROFILE_DECLARATION_STEP_INDEX =
+  MEMBER_PROFILE_ONBOARDING_SECTIONS.indexOf("FITNESS PROFILE");
+
 export type MemberProfile = {
   memberId: string;
   firstName: string;
@@ -91,6 +94,13 @@ export type MemberProfileResponse = {
   mobileNumber: string | null;
   profileComplete: boolean;
   onboardingStep: number;
+  onboardingComplete: boolean;
+};
+
+export type GymAdminProfileResponse = {
+  profile: MemberProfile;
+  email: string;
+  mobileNumber: string | null;
   onboardingComplete: boolean;
 };
 

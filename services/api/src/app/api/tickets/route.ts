@@ -37,7 +37,7 @@ const createTicketSchema = z.object({
 async function getTickets() {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"]);
     const tickets = await db.ticket.findMany({
       where: principal.role === "PLATFORM_ADMIN" ? {} : { reporterId: principal.id },
       include: ticketInclude,
@@ -55,7 +55,7 @@ async function createTicket(request: Request) {
   try {
     const principal = await requirePrincipal();
     actorRole = principal.role;
-    requireRoles(principal, ["ADMIN", "USER"]);
+    requireRoles(principal, ["ADMIN", "TRAINER", "USER"]);
     const gymId = principal.gymId;
     if (!gymId) throw new ApiError("Gym access is required.", 403);
     const input = createTicketSchema.parse(await readJson(request));

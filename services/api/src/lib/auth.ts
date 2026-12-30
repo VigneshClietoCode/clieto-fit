@@ -87,7 +87,7 @@ export async function getPrincipal(): Promise<Principal | null> {
   if (user.role !== "PLATFORM_ADMIN" && user.gym?.status !== "ACTIVE") {
     return null;
   }
-  if (!["PLATFORM_ADMIN", "ADMIN", "USER"].includes(user.role)) return null;
+  if (!["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"].includes(user.role)) return null;
 
   return {
     id: user.id,
@@ -96,8 +96,11 @@ export async function getPrincipal(): Promise<Principal | null> {
     phone: user.phone,
     role: user.role as Role,
     gymId: user.gymId,
+    gymCode: user.gym?.code ?? null,
     gymName: user.gym?.name ?? null,
     gymTimezone: user.gym?.timezone ?? null,
+    memberCode: user.memberCode,
+    trainerCode: user.trainerCode,
     feeId: user.feeId,
   };
 }

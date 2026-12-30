@@ -9,9 +9,11 @@ import {
   type MemberProfileResponse,
   type ProfileScreeningStatus,
 } from "@clieto-fit/shared/member-profile";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
+import { localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
 
 const optionalText = (max: number) =>
@@ -19,16 +21,22 @@ const optionalText = (max: number) =>
     value === undefined ? undefined : value || null,
   );
 
+function isValidDateOfBirth(value: string): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value &&
+    value <= localDateForTimeZone(new Date(), DEFAULT_TIME_ZONE);
+}
+
 const dateOfBirthSchema = z.string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(date.getTime()) &&
-      date.toISOString().slice(0, 10) === value &&
-      value <= new Date().toISOString().slice(0, 10);
-  }, "Date of birth cannot be in the future.")
+  .refine(isValidDateOfBirth, "Date of birth cannot be in the future.")
   .nullable()
   .optional();
+
+const requiredDateOfBirthSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
+  .refine(isValidDateOfBirth, "Date of birth cannot be in the future.");
 
 const optionalMeasurement = (max: number) =>
   z.number().finite().positive().max(max).nullable().optional();
@@ -75,9 +83,28 @@ export const memberProfileUpdateSchema = z.object({
   previousGymExperience: optionalText(2000),
   preferredWorkoutTime: optionalText(80),
   dietaryPreference: optionalText(200),
-  fitnessGoals: z.array(z.enum(FITNESS_GOALS)).max(FITNESS_GOALS.length).optional(),
+  fitnessGoals: z.array(z.enum(FITNESS_GOALS)).min(1).max(FITNESS_GOALS.length).optional(),
 }).refine((value) => Object.keys(value).length > 0, {
   message: "Update at least one profile field.",
+});
+
+const requiredProfileText = (max: number) => z.string().trim().min(1).max(max);
+
+export const gymAdminProfileOnboardingSchema = z.object({
+  firstName: requiredProfileText(100),
+  lastName: optionalText(100),
+  dateOfBirth: requiredDateOfBirthSchema,
+  gender: z.enum(["FEMALE", "MALE", "NON_BINARY", "OTHER", "PREFER_NOT_TO_SAY"]),
+  mobileNumber: contactPhoneSchema,
+  bloodGroup: requiredProfileText(8),
+  occupation: optionalText(100),
+  preferredLanguage: optionalText(80),
+  addressLine1: requiredProfileText(200),
+  addressLine2: optionalText(200),
+  city: requiredProfileText(100),
+  state: requiredProfileText(100),
+  pinCode: requiredProfileText(20),
+  country: requiredProfileText(100),
 });
 
 const fitnessGoalSet: ReadonlySet<string> = new Set(FITNESS_GOALS);
@@ -99,18 +126,32 @@ function isScreeningStatus(value: string): value is ProfileScreeningStatus {
 export async function ensureMemberProfile(userId: string) {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, name: true, phone: true, role: true, gymId: true },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      phone: true,
+      role: true,
+      gymId: true,
+      memberCode: true,
+      trainerCode: true,
+    },
   });
-  if (!user || user.role !== "USER") {
-    throw new ApiError("Member account not found.", 404);
+  if (!user || !["USER", "ADMIN", "TRAINER"].includes(user.role)) {
+    throw new ApiError("Profile account not found.", 404);
+  }
+  if (user.role === "USER" && !user.memberCode) {
+    throw new ApiError("Member ID is not assigned to this account.", 409);
   }
 
   const [firstName, ...lastNameParts] = user.name.trim().split(/\s+/);
+  const memberId = user.role === "USER" ? user.memberCode : undefined;
   const profile = await db.memberProfile.upsert({
     where: { userId },
     update: {},
     create: {
       userId,
+      ...(memberId ? { memberId } : {}),
       firstName: firstName || "Member",
       lastName: lastNameParts.join(" ") || null,
     },
@@ -120,16 +161,28 @@ export async function ensureMemberProfile(userId: string) {
 
 export function memberProfileResponse(
   profile: ProfileRecord,
-  user: { id: string; email: string; phone: string | null },
+  user: {
+    id: string;
+    email: string;
+    phone: string | null;
+    role?: string;
+    memberCode?: string | null;
+    trainerCode?: string | null;
+  },
   photoUserId?: string,
 ): MemberProfileResponse {
   const heightInMeters = profile.heightCm ? profile.heightCm / 100 : null;
   const bmi = heightInMeters && profile.currentWeightKg
     ? Number((profile.currentWeightKg / (heightInMeters * heightInMeters)).toFixed(1))
     : null;
+  const accountId = user.role === "USER"
+    ? user.memberCode
+    : user.role === "TRAINER"
+      ? user.trainerCode
+      : null;
   return {
     profile: {
-      memberId: profile.memberId,
+      memberId: accountId ?? profile.memberId,
       firstName: profile.firstName,
       lastName: profile.lastName,
       dateOfBirth: profile.dateOfBirth?.toISOString().slice(0, 10) ?? null,
@@ -185,24 +238,30 @@ export function memberProfileResponse(
     email: user.email,
     mobileNumber: user.phone,
     profileComplete: isMemberProfileComplete(profile, user.phone),
-    onboardingStep: Math.max(
-      0,
-      Math.min(profile.onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length),
-    ),
-    onboardingComplete: Boolean(
-      profile.onboardingCompletedAt &&
-      profile.onboardingStep === MEMBER_PROFILE_ONBOARDING_SECTIONS.length,
-    ),
+    onboardingStep: profile.onboardingCompletedAt
+      ? MEMBER_PROFILE_ONBOARDING_SECTIONS.length
+      : Math.max(
+          0,
+          Math.min(profile.onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length),
+        ),
+    onboardingComplete: Boolean(profile.onboardingCompletedAt),
   };
 }
 
+export function assertMemberDeclarationAccepted(accepted: boolean | undefined): void {
+  if (accepted !== true) {
+    throw new ApiError("Accept the member declaration to continue.", 400);
+  }
+}
+
 export function isMemberProfileComplete(
-  profile: Pick<ProfileRecord, "firstName" | "dateOfBirth">,
+  profile: Pick<ProfileRecord, "firstName" | "dateOfBirth" | "fitnessGoals">,
   phone: string | null,
 ): boolean {
   return Boolean(
     profile.firstName.trim() &&
     profile.dateOfBirth &&
+    profile.fitnessGoals.length > 0 &&
     phone &&
     contactPhoneSchema.safeParse(phone).success,
   );

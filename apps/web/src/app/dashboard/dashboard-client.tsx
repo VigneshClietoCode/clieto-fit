@@ -4,9 +4,12 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
+import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
 import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
+  type GymAdminProfileResponse,
+  MEMBER_PROFILE_DECLARATION_STEP_INDEX,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
   PROFILE_SCREENING_STATUSES,
   type FitnessGoal,
@@ -14,38 +17,112 @@ import {
   type MemberProfile,
   type MemberProfileResponse,
 } from "@clieto-fit/shared/member-profile";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
 import TicketPanel from "./ticket-panel";
+import SmartMuscleExplorer from "./smart-muscle-explorer";
+import AttendanceQrManagement from "./attendance-qr-management";
+import MemberQrScanner from "./member-qr-scanner";
+import { ThemeToggle } from "../theme-provider";
 
 type Module =
   | "overview"
   | "members"
+  | "trainer-management"
+  | "shift-management"
+  | "member-shift-management"
+  | "trainer-attendance"
   | "training"
   | "diets"
+  | "smart-explorer"
   | "attendance"
+  | "attendance-qr"
   | "fees"
   | "payments"
   | "offers"
   | "equipment"
   | "gym-settings"
   | "platform"
+  | "menu-management"
   | "system-settings"
   | "activity"
   | "tickets"
   | "profile"
+  | "admin-profile"
   | "platform-subscriptions"
   | "membership-plans"
   | "client-subscriptions"
   | "gym-payments"
+  | "monthly-revenue"
   | "gym-platform-plan"
   | "available-memberships"
+  | "expenditure-management"
   | "my-subscription";
-type GymInfo = { id: string; name: string; slug: string; timezone: string; logoUrl: string | null };
+const trainingTitleOptions = [
+  "Weight Loss & Fat Burning",
+  "Muscle Building",
+  "Strength Training",
+  "Beginner Fitness Program",
+  "Full Body Workout",
+  "Upper Body Training",
+  "Lower Body Training",
+  "Chest & Triceps",
+  "Back & Biceps",
+  "Shoulder Development",
+  "Legs & Glutes",
+  "Core & Abs Training",
+  "Cardio & Endurance",
+  "Flexibility & Mobility",
+  "Body Toning",
+  "Advanced Bodybuilding",
+  "Functional Fitness",
+  "General Fitness & Conditioning",
+];
+const dietTitleOptions = [
+  "Weight Loss Diet Plan",
+  "Muscle Gain Diet Plan",
+  "Weight Maintenance Diet",
+  "Fat Loss & Muscle Preservation",
+  "Lean Muscle Building Diet",
+  "High Protein Diet",
+  "Balanced Nutrition Diet",
+  "Beginner Fitness Diet",
+  "Strength Training Diet",
+  "Cardio & Endurance Diet",
+  "Vegetarian Diet Plan",
+  "Non-Vegetarian Diet Plan",
+  "Vegan Diet Plan",
+  "Low-Carbohydrate Diet",
+  "Healthy Lifestyle Diet",
+  "Workout Recovery Nutrition",
+  "General Fitness Nutrition",
+  "Flexible Diet Plan",
+];
+const shiftWeekdays = [
+  { value: "MONDAY", label: "Monday" },
+  { value: "TUESDAY", label: "Tuesday" },
+  { value: "WEDNESDAY", label: "Wednesday" },
+  { value: "THURSDAY", label: "Thursday" },
+  { value: "FRIDAY", label: "Friday" },
+  { value: "SATURDAY", label: "Saturday" },
+  { value: "SUNDAY", label: "Sunday" },
+];
+const emptyShiftDraft: ShiftDraft = {
+  name: "",
+  trainerId: "",
+  startTime: "09:00",
+  endTime: "10:00",
+  scheduledDate: "",
+  weekdays: [],
+  notes: "",
+};
+type GymInfo = { id: string; name: string; code: string; slug: string; timezone: string; logoUrl: string | null };
 type Metrics = {
   gyms?: number;
   admins?: number;
   members?: number;
+  trainers?: number;
   activeGyms?: number;
   attendanceToday?: number;
   billingMonth?: string;
@@ -60,22 +137,118 @@ type Metrics = {
   dietPlans?: number;
   attendanceCount?: number;
 };
-type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics };
+type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics; disabledMenus: string[] };
+type AttendanceSessionRecord = {
+  id: string;
+  localDate: string;
+  checkedInAt: string;
+  checkedOutAt: string | null;
+};
+type PersonalAttendanceData = {
+  from: string;
+  to: string;
+  today: string;
+  todayAttendance: AttendanceSessionRecord | null;
+  openAttendance: AttendanceSessionRecord | null;
+  records: AttendanceSessionRecord[];
+};
+type AdminTrainerAttendanceRecord = AttendanceSessionRecord & {
+  trainer: { id: string; name: string; email: string; trainerCode: string };
+};
+type AdminTrainerAttendanceData = {
+  from: string;
+  to: string;
+  today: string;
+  records: AdminTrainerAttendanceRecord[];
+  hasMore: boolean;
+};
+type ShiftRecord = {
+  id: string;
+  name: string;
+  trainerId: string;
+  startTime: string;
+  endTime: string;
+  scheduledDate: string | null;
+  weekdays: string[];
+  notes: string;
+  active: boolean;
+  trainer: { id: string; name: string; trainerCode: string | null; status: string };
+  assignments: Array<{
+    id: string;
+    memberId: string;
+    assignedAt: string;
+    member: { id: string; name: string; memberCode: string | null; status: string };
+  }>;
+};
+type ShiftScheduleRecord = Pick<
+  ShiftRecord,
+  "id" | "name" | "startTime" | "endTime" | "scheduledDate" | "weekdays" | "notes" | "active"
+>;
+type MemberShiftRecord = ShiftScheduleRecord & {
+  createdBy: { id: string; name: string; role: string };
+  assignments: ShiftRecord["assignments"];
+};
+type MemberShiftPortalRecord = ShiftScheduleRecord & {
+  createdBy: { id: string; name: string; role: string };
+  assignments: Array<{ id: string; assignedAt: string }>;
+};
+type MemberTrainerShiftRecord = Omit<ShiftRecord, "assignments"> & {
+  assignments: Array<{ id: string; assignedAt: string }>;
+};
+type ShiftDraft = {
+  name: string;
+  trainerId: string;
+  startTime: string;
+  endTime: string;
+  scheduledDate: string;
+  weekdays: string[];
+  notes: string;
+};
+type MemberShiftDraft = Omit<ShiftDraft, "trainerId">;
+const emptyMemberShiftDraft: MemberShiftDraft = {
+  name: "",
+  startTime: "09:00",
+  endTime: "10:00",
+  scheduledDate: "",
+  weekdays: [],
+  notes: "",
+};
+type AttendanceDateRange = { from: string; to: string };
+type AttendanceRangeControls = {
+  fromDate: string;
+  toDate: string;
+  maxDate: string;
+  loading: boolean;
+  onFromDateChange: (value: string) => void;
+  onToDateChange: (value: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onRefresh: () => void;
+};
 type Row = {
   id: string;
   name?: string;
+  memberCode?: string | null;
+  trainerCode?: string | null;
   email?: string;
   role?: string;
+  phone?: string | null;
   status?: string;
   feeId?: string | null;
   fee?: { id: string; name: string; amountCents: number } | null;
   title?: string;
   details?: string;
   memberId?: string;
+  trainerId?: string | null;
+  schedule?: string;
   member?: { id: string; name: string };
-  user?: { id: string; name: string };
+  trainer?: { id: string; name: string; trainerCode?: string } | null;
+  user?: { id: string; name: string; memberCode?: string };
   localDate?: string;
   checkedAt?: string;
+  checkedOutAt?: string | null;
+  attendanceMethod?: string;
+  durationMinutes?: number | null;
+  locationVerified?: boolean | null;
   amountCents?: number;
   expectedCents?: number;
   billingMonth?: string;
@@ -92,6 +265,7 @@ type PlatformData = {
   gyms: Array<{
     id: string;
     name: string;
+    code: string;
     slug: string;
     timezone: string;
     status: string;
@@ -105,10 +279,13 @@ type PlatformData = {
     role: string;
     status: string;
     gymId: string | null;
-    gym: { name: string } | null;
+    memberCode: string | null;
+    trainerCode: string | null;
+    gym: { name: string; code: string } | null;
     createdAt: string;
   }>;
   settings: Array<{ key: string; value: string }>;
+  disabledMenus: string[];
   audits: Array<{
     id: string;
     action: string;
@@ -134,65 +311,48 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
     { id: "overview", label: "Platform Overview", icon: "⌂" },
     { id: "platform", label: "Gyms & accounts", icon: "▦" },
     { id: "platform-subscriptions", label: "Subscriptions & billing", icon: "▤" },
+    { id: "menu-management", label: "Menu management", icon: "☷" },
     { id: "system-settings", label: "System settings", icon: "⚙" },
     { id: "activity", label: "Audit activity", icon: "◷" },
     { id: "tickets", label: "Incident tickets", icon: "▣" },
   ],
-  ADMIN: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "members", label: "Members", icon: "◎" },
-    { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
-    { id: "membership-plans", label: "Membership plans", icon: "▦" },
-    { id: "client-subscriptions", label: "Client subscriptions", icon: "▤" },
-    { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
-    { id: "training", label: "Training plans", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "Attendance", icon: "◷" },
-    { id: "fees", label: "Fee structures", icon: "＄" },
-    { id: "payments", label: "Payments", icon: "▤" },
-    { id: "offers", label: "Offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "gym-settings", label: "Gym settings", icon: "⚙" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
-  USER: [
-    { id: "overview", label: "Overview", icon: "⌂" },
-    { id: "available-memberships", label: "Available memberships", icon: "▦" },
-    { id: "my-subscription", label: "My subscription", icon: "▤" },
-    { id: "training", label: "My training", icon: "↗" },
-    { id: "diets", label: "Diet guidance", icon: "◌" },
-    { id: "attendance", label: "My attendance", icon: "◷" },
-    { id: "fees", label: "Membership fee", icon: "＄" },
-    { id: "payments", label: "Payment history", icon: "▤" },
-    { id: "offers", label: "Gym offers", icon: "✳" },
-    { id: "equipment", label: "Equipment", icon: "◈" },
-    { id: "profile", label: "My account", icon: "○" },
-    { id: "tickets", label: "Support tickets", icon: "▣" },
-  ],
+  ADMIN: [...ROLE_MENUS.ADMIN],
+  USER: [...ROLE_MENUS.USER],
+  TRAINER: [...ROLE_MENUS.TRAINER],
 };
 
 const titles: Record<Module, string> = {
   overview: "Your overview",
   members: "Member management",
+  "trainer-management": "Trainer Management",
+  "shift-management": "Trainer shift management",
+  "member-shift-management": "Member Shift Management",
+  "trainer-attendance": "My Attendance",
   training: "Training plans",
+  "smart-explorer": "Smart Muscle Explorer",
   diets: "Diet guidance",
   attendance: "Attendance",
+  "attendance-qr": "Attendance QR & settings",
   fees: "Fee structures",
   payments: "Payment records",
   offers: "Offers",
   equipment: "Equipment",
   "gym-settings": "Gym settings",
   platform: "Gyms & accounts",
+  "menu-management": "Menu management",
   "system-settings": "System settings",
   activity: "Audit activity",
   tickets: "Incident tickets",
   profile: "My account",
+  "admin-profile": "My profile",
   "platform-subscriptions": "Subscription plans & gym billing",
   "membership-plans": "Gym membership plans",
-  "client-subscriptions": "Client subscriptions",
+  "client-subscriptions": "Membership subscriptions",
   "gym-payments": "Payments & receipts",
+  "monthly-revenue": "Monthly Revenue",
   "gym-platform-plan": "Gym platform subscription",
   "available-memberships": "Available memberships",
+  "expenditure-management": "Expenditure Management",
   "my-subscription": "My subscription",
 };
 
@@ -200,6 +360,7 @@ const roleLabels: Record<Role, string> = {
   PLATFORM_ADMIN: "Platform Administrator",
   ADMIN: "Gym administrator",
   USER: "Member",
+  TRAINER: "Trainer",
 };
 
 async function apiRequest<T>(
@@ -244,36 +405,259 @@ function moneyInr(amountMinor?: number | null): string {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(amountMinor / 100);
 }
 
-function formatDate(value?: string | null): string {
+function calendarDateForTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function formatDate(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(date);
 }
 
-function dateTimeInput(value?: string | null): string {
+function formatAttendanceDate(value: string): string {
+  const date = new Date(`${value}T12:00:00.000Z`);
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function formatDateTimeForTimeZone(value: string, timeZone: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  }).format(new Date(value));
+}
+
+function dateTimeInput(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+function dateTimeLocalToISOString(value: string, timeZone: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) throw new Error("Enter a valid local date and time.");
+  const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  const wallTime = Date.UTC(year, month - 1, day, hour, minute);
+  let instant = wallTime;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(instant));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const representedTime = Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day),
+      Number(values.hour),
+      Number(values.minute),
+      Number(values.second),
+    );
+    const adjusted = wallTime - (representedTime - instant);
+    if (adjusted === instant) break;
+    instant = adjusted;
+  }
+
+  return new Date(instant).toISOString();
+}
+
+type MonthlyRevenueData = {
+  month: string;
+  comparisonMonth: string;
+  summary: {
+    totalMinor: number;
+    memberFeeMinor: number;
+    subscriptionMinor: number;
+    refundsMinor: number;
+    growthPercent: number;
+  };
+  monthly: Array<{
+    month: string;
+    memberFeeMinor: number;
+    subscriptionMinor: number;
+    refundsMinor: number;
+    totalMinor: number;
+  }>;
+  paymentMethods: Array<{ method: string; amountMinor: number }>;
+  transactions: Array<{
+    id: string;
+    date: string;
+    source: string;
+    memberName: string;
+    description: string;
+    amountMinor: number;
+    status: string;
+    paymentMethod: string | null;
+    reference: string | null;
+  }>;
+};
+
+function MonthlyRevenuePanel({ onError }: { onError: (message: string) => void }) {
+  const [data, setData] = useState<MonthlyRevenueData | null>(null);
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      setData(await apiRequest<MonthlyRevenueData>(`/api/gym/revenue?month=${encodeURIComponent(month)}`));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to load monthly revenue.");
+    } finally {
+      setBusy(false);
+    }
+  }, [month, onError]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.transactions.map((transaction) => [
+      transaction.date,
+      transaction.source,
+      transaction.memberName,
+      transaction.description,
+      transaction.amountMinor,
+      transaction.status,
+      transaction.paymentMethod ?? "",
+      transaction.reference ?? "",
+    ]);
+    const csv = [
+      ["Date", "Source", "Member", "Description", "Amount (minor)", "Status", "Payment Method", "Reference"],
+      ...rows,
+    ].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `monthly-revenue-${data.month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!data) return <div className="empty-state">{busy ? "Loading monthly revenue..." : "Monthly revenue information is unavailable."}</div>;
+
+  const maxRevenue = Math.max(...data.monthly.map((item) => item.totalMinor), 1);
+  return (
+    <div className="revenue-layout">
+      <section className="section-card revenue-filter-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">MONTHLY REPORT</span><h2>Gym revenue</h2></div>
+          <div className="revenue-actions">
+            <label className="field revenue-month"><span>Report month</span><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
+            <button type="button" className="button button-outline" onClick={exportCsv}>Download CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <div className="stat-grid stat-grid-five revenue-summary">
+        <StatCard label="Total revenue" value={moneyInr(data.summary.totalMinor)} note={data.month} icon="＄" tone="green" />
+        <StatCard label="Member fee revenue" value={moneyInr(data.summary.memberFeeMinor)} note="Recorded fee payments" icon="◎" tone="blue" />
+        <StatCard label="Membership revenue" value={moneyInr(data.summary.subscriptionMinor)} note="Paid membership plans" icon="▤" tone="purple" />
+        <StatCard label="Refunds" value={moneyInr(data.summary.refundsMinor)} note="Refunded or reversed" icon="↺" tone="orange" />
+        <StatCard label="Month growth" value={`${data.summary.growthPercent > 0 ? "+" : ""}${data.summary.growthPercent}%`} note={`vs ${data.comparisonMonth}`} icon="↗" tone={data.summary.growthPercent >= 0 ? "green" : "orange"} />
+      </div>
+
+      <div className="revenue-analytics">
+        <section className="section-card revenue-chart">
+          <div className="panel-title-row"><div><span className="card-kicker">12-MONTH TREND</span><h3>Monthly revenue</h3></div></div>
+          <div className="revenue-bars">
+            {data.monthly.map((item) => (
+              <div className="revenue-bar-row" key={item.month}>
+                <span>{item.month}</span>
+                <div><i style={{ width: `${Math.max(3, (item.totalMinor / maxRevenue) * 100)}%` }} /></div>
+                <strong>{moneyInr(item.totalMinor)}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="section-card revenue-chart">
+          <div className="panel-title-row"><div><span className="card-kicker">PAYMENT METHODS</span><h3>Revenue mix</h3></div></div>
+          {data.paymentMethods.length ? (
+            <div className="revenue-method-list">
+              {data.paymentMethods.map((item) => (
+                <div key={item.method}><span>{humanize(item.method)}</span><strong>{moneyInr(item.amountMinor)}</strong></div>
+              ))}
+            </div>
+          ) : <div className="empty-state">No subscription payments for this month.</div>}
+        </section>
+      </div>
+
+      <section className="section-card records-card">
+        <div className="panel-title-row"><div><span className="card-kicker">TRANSACTION DETAILS</span><h2>{data.month} revenue transactions</h2></div></div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>Date</th><th>Member</th><th>Source</th><th>Description</th><th>Method</th><th>Reference</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              {data.transactions.map((transaction) => (
+                <tr key={transaction.id}>
+                  <td>{formatDate(transaction.date, "Asia/Kolkata")}</td>
+                  <td><strong className="cell-title">{transaction.memberName}</strong></td>
+                  <td>{humanize(transaction.source)}</td>
+                  <td>{transaction.description}</td>
+                  <td>{transaction.paymentMethod ? humanize(transaction.paymentMethod) : "—"}</td>
+                  <td>{transaction.reference ?? "—"}</td>
+                  <td className="amount-cell">{moneyInr(transaction.amountMinor)}</td>
+                  <td><span className={`status-pill ${transaction.status === "PAID" ? "status-good" : "status-muted"}`}><i />{humanize(transaction.status)}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!data.transactions.length && <div className="empty-state">No revenue transactions for this month.</div>}
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function moduleForResource(module: Module): string | null {
-  return ["members", "training", "diets", "attendance", "fees", "payments", "offers", "equipment"].includes(module)
-    ? module
-    : null;
+  if (module === "trainer-management") return "trainers";
+  return ["members", "training", "diets", "attendance", "fees", "payments", "offers", "equipment"].includes(module) ? module : null;
 }
 
 function SubscriptionPanel({
   module,
   role,
+  timeZone,
   onNotice,
   onError,
 }: {
   module: Module;
   role: Role;
+  timeZone: string;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -505,7 +889,7 @@ function SubscriptionPanel({
         renewalPolicy: "MANUAL",
         cancellationPolicy: "AT_PERIOD_END",
       });
-      onNotice("Membership plan created and made available to your clients.");
+      onNotice("Membership plan created and made available to your members.");
       await reload();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Unable to create membership plan.");
@@ -519,7 +903,7 @@ function SubscriptionPanel({
     const plans = Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : [];
     const plan = plans.find((item) => item.id === clientAssignment.planId);
     if (!clientAssignment.memberId || !plan) {
-      onError("Choose a client and an active membership plan.");
+      onError("Choose a member and an active membership plan.");
       return;
     }
     if (clientAssignment.recordOfflinePayment && !clientAssignment.reference.trim()) {
@@ -610,7 +994,7 @@ function SubscriptionPanel({
                 <div className="stat-grid">
                   <StatCard label="Plan price" value={moneyInr(Number(gymSubscription.amountMinor ?? 0))} note={String(gymSubscription.currency ?? "INR")} icon="＄" tone="green" />
                   <StatCard label="Billing cycle" value={humanize(String(gymSubscription.billingCycle ?? "—"))} note={`${String(gymPlan?.durationDays ?? "—")} days`} icon="◷" tone="blue" />
-                  <StatCard label="Current period ends" value={formatDate(typeof gymSubscription.currentPeriodEnd === "string" ? gymSubscription.currentPeriodEnd : null)} note={gymSubscription.trialEndsAt ? `Trial ends ${formatDate(String(gymSubscription.trialEndsAt))}` : "Subscription period"} icon="▤" tone="orange" />
+                  <StatCard label="Current period ends" value={formatDate(typeof gymSubscription.currentPeriodEnd === "string" ? gymSubscription.currentPeriodEnd : null, timeZone)} note={gymSubscription.trialEndsAt ? `Trial ends ${formatDate(String(gymSubscription.trialEndsAt), timeZone)}` : "Subscription period"} icon="▤" tone="orange" />
                   <StatCard label="Client limit" value={gymPlan?.clientLimit ? String(gymPlan.clientLimit) : "No limit"} note="Configured by platform plan" icon="◎" tone="green" />
                 </div>
                 {gymSubscription.status === "PENDING" && <div className="policy-callout"><span>i</span><p>Your plan is assigned but not activated. Contact the Platform Administrator to activate it. Membership plan management remains unavailable until activation.</p></div>}
@@ -636,7 +1020,7 @@ function SubscriptionPanel({
                 <tbody>{gymHistory.map((event) => <tr key={String(event.id)}>
                   <td>{humanize(String(event.eventType))}</td>
                   <td>{event.fromStatus ? `${humanize(String(event.fromStatus))} → ` : ""}{humanize(String(event.toStatus))}</td>
-                  <td>{formatDate(String(event.createdAt))}</td>
+                  <td>{formatDate(String(event.createdAt), timeZone)}</td>
                   <td>{String(event.reason ?? "—")}</td>
                 </tr>)}</tbody>
               </table></div>
@@ -657,25 +1041,32 @@ function SubscriptionPanel({
               <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={planDraft.gracePeriodDays} onChange={(event) => setPlanDraft({ ...planDraft, gracePeriodDays: event.target.value })} required /></label>
               <label className="field"><span>Maximum gym clients (optional)</span><input type="number" min="1" value={planDraft.clientLimit} onChange={(event) => setPlanDraft({ ...planDraft, clientLimit: event.target.value })} /></label>
               <label className="field field-span"><span>Description</span><textarea value={planDraft.description} onChange={(event) => setPlanDraft({ ...planDraft, description: event.target.value })} maxLength={4000} /></label>
-              <fieldset className="field-span" style={{ border: 0, padding: 0, margin: 0 }}>
-                <legend className="field-hint">Included features</legend>
-                <div className="form-stack">
-                  {[
-                    ["gym.membership_plans", "Gym membership plans"],
-                    ["gym.member_limit", "Configured client limit"],
-                    ["gym.advanced_reports", "Advanced reports"],
-                  ].map(([code, label]) => (
-                    <label className="check-field" key={code}>
-                      <input type="checkbox" checked={selectedFeatures.includes(code)} onChange={(event) => setSelectedFeatures((current) => event.target.checked ? [...current, code] : current.filter((value) => value !== code))} />
-                      <span>{label}</span>
+              <fieldset className="feature-entitlements field-span">
+                <legend>Feature entitlements</legend>
+                <p className="feature-entitlements-help">Select the features included in this subscription plan.</p>
+                <div className="feature-entitlement-grid">
+                  {(Array.isArray(data?.features) ? data.features as Array<{ code: string; name: string; description?: string }> : []).map((feature) => (
+                    <label className={`feature-entitlement-option ${selectedFeatures.includes(feature.code) ? "selected" : ""}`} key={feature.code}>
+                      <input
+                        type="checkbox"
+                        checked={selectedFeatures.includes(feature.code)}
+                        onChange={(event) => setSelectedFeatures((current) =>
+                          event.target.checked
+                            ? [...current, feature.code]
+                            : current.filter((value) => value !== feature.code),
+                        )}
+                      />
+                      <span><strong>{feature.name}</strong><small>{feature.description || "Included subscription feature."}</small></span>
                     </label>
                   ))}
+                  {!Array.isArray(data?.features) && (
+                    <small className="field-hint">Feature entitlements are loading.</small>
+                  )}
                 </div>
               </fieldset>
               <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
             </form>
           </section>
-
           <section className="section-card editor-card">
             <div className="panel-title-row"><div><span className="card-kicker">GYM BILLING</span><h2>Assign a plan to a gym</h2></div></div>
             <form className="editor-form" onSubmit={(event) => void assignPlatformPlan(event)}>
@@ -734,10 +1125,10 @@ function SubscriptionPanel({
       )}
       {module === "client-subscriptions" && role === "ADMIN" && (
         <section className="section-card editor-card">
-          <div className="panel-title-row"><div><span className="card-kicker">CLIENT MEMBERSHIPS</span><h2>Assign a plan to a client</h2></div></div>
+          <div className="panel-title-row"><div><span className="card-kicker">MEMBERSHIP SUBSCRIPTIONS</span><h2>Assign a plan to a member</h2></div></div>
           <form className="editor-form" onSubmit={(event) => void assignClientMembership(event)}>
-            <label className="field"><span>Client</span><select value={clientAssignment.memberId} onChange={(event) => setClientAssignment({ ...clientAssignment, memberId: event.target.value })} required>
-              <option value="">Select a client</option>
+            <label className="field"><span>Member</span><select value={clientAssignment.memberId} onChange={(event) => setClientAssignment({ ...clientAssignment, memberId: event.target.value })} required>
+              <option value="">Select a member</option>
               {(Array.isArray(data?.members) ? data.members as Array<Record<string, unknown>> : []).filter((member) => member.status === "ACTIVE").map((member) => <option key={String(member.id)} value={String(member.id)}>{String(member.name)} · {String(member.email)}</option>)}
             </select></label>
             <label className="field"><span>Membership plan</span><select value={clientAssignment.planId} onChange={(event) => setClientAssignment({ ...clientAssignment, planId: event.target.value })} required>
@@ -789,7 +1180,7 @@ function SubscriptionPanel({
                   const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
                   const status = String(row.status ?? row.active === false ? "INACTIVE" : "ACTIVE");
                   const amountMinor = Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
-                  const period = row.endAt ? formatDate(String(row.endAt)) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
+                  const period = row.endAt ? formatDate(String(row.endAt), timeZone) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
                   return (
                     <tr key={String(row.id ?? index)}>
                       <td><strong className="cell-title">{name}</strong></td>
@@ -815,6 +1206,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
   const [initialMemberProfile, setInitialMemberProfile] = useState<MemberProfileResponse | null>(null);
+  const [initialAdminProfile, setInitialAdminProfile] = useState<GymAdminProfileResponse | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -830,9 +1222,13 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
         const memberProfile = data.user.role === "USER"
           ? await apiRequest<MemberProfileResponse>("/api/member-profile")
           : null;
+        const adminProfile = ["ADMIN", "TRAINER"].includes(data.user.role)
+          ? await apiRequest<GymAdminProfileResponse>("/api/admin-profile")
+          : null;
         if (!active) return;
         setInitialPortal(data);
         setInitialMemberProfile(memberProfile);
+        setInitialAdminProfile(adminProfile);
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
@@ -867,6 +1263,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
       principal={initialPortal.user}
       initialPortal={initialPortal}
       initialMemberProfile={initialMemberProfile}
+      initialAdminProfile={initialAdminProfile}
     />
   );
 }
@@ -875,22 +1272,47 @@ function DashboardWorkspace({
   principal,
   initialPortal,
   initialMemberProfile,
+  initialAdminProfile,
 }: {
   principal: Principal;
   initialPortal: PortalData;
   initialMemberProfile: MemberProfileResponse | null;
+  initialAdminProfile: GymAdminProfileResponse | null;
 }) {
   const router = useRouter();
-  const [active, setActive] = useState<Module>(
-    principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview",
-  );
+  const [active, setActive] = useState<Module>(() => {
+    const defaultModule =
+      principal.role === "USER" && !initialMemberProfile?.onboardingComplete ? "profile" : "overview";
+    if (!initialPortal.disabledMenus.includes(`${principal.role}:${defaultModule}`)) {
+      return defaultModule;
+    }
+    return navigation[principal.role].find(
+      (item) => !initialPortal.disabledMenus.includes(`${principal.role}:${item.id}`),
+    )?.id ?? defaultModule;
+  });
+  const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
     principal.role !== "USER" || initialMemberProfile?.onboardingComplete === true,
   );
+  const [adminOnboardingComplete, setAdminOnboardingComplete] = useState(
+    !["ADMIN", "TRAINER"].includes(principal.role) || initialAdminProfile?.onboardingComplete === true,
+  );
+  const [adminProfile, setAdminProfile] = useState(initialAdminProfile);
   const [portal, setPortal] = useState<PortalData | null>(initialPortal);
+  const timeZone = portal?.gym?.timezone ?? principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const memberAttendanceToday = attendanceDateForTimeZone(timeZone);
+  const memberAttendanceMonthStart = `${memberAttendanceToday.slice(0, 7)}-01`;
+  const [memberAttendanceFromDate, setMemberAttendanceFromDate] = useState(memberAttendanceMonthStart);
+  const [memberAttendanceToDate, setMemberAttendanceToDate] = useState(memberAttendanceToday);
+  const [memberAttendanceRangeLoading, setMemberAttendanceRangeLoading] = useState(false);
+  const memberAttendanceRange = useRef<AttendanceDateRange>({
+    from: memberAttendanceMonthStart,
+    to: memberAttendanceToday,
+  });
   const [records, setRecords] = useState<Row[]>([]);
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
+  const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
   const [platform, setPlatform] = useState<PlatformData | null>(null);
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
@@ -900,8 +1322,10 @@ function DashboardWorkspace({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [memberScannerOpen, setMemberScannerOpen] = useState(false);
   const [loading, setLoading] = useState(principal.role === "PLATFORM_ADMIN");
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
+  const [shiftRefreshKey, setShiftRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
   const ticketNotificationCursor = useRef<string | null>(null);
   const ticketNotificationStorageKey = `clieto-fit:ticket-notifications:${principal.id}`;
@@ -916,11 +1340,26 @@ function DashboardWorkspace({
   const loadPortal = useCallback(async () => {
     const data = await apiRequest<PortalData>("/api/portal");
     setPortal(data);
+    setActive((current) => {
+      const visible = navigation[principal.role].filter(
+        (item) => !data.disabledMenus.includes(`${principal.role}:${item.id}`),
+      );
+      const available = principal.role === "USER" && !onboardingComplete
+        ? visible.filter((item) => item.id === "profile")
+        : visible;
+      return available.some((item) => item.id === current) ? current : available[0]?.id ?? current;
+    });
     if (data.gym) setGymSettings(data.gym);
-  }, []);
+  }, [onboardingComplete, principal.role]);
 
   const loadPlatform = useCallback(async () => {
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
+  }, []);
+
+  const loadAttendanceRecords = useCallback(async (range = memberAttendanceRange.current) => {
+    const query = `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+    const data = await apiRequest<{ records: Row[] }>(`/api/records/attendance?${query}`);
+    setRecords(data.records);
   }, []);
 
   async function viewMemberProfile(userId: string) {
@@ -937,17 +1376,68 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
-    const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
-    setRecords(data.records);
-    if (principal.role === "ADMIN" && ["training", "diets", "attendance", "payments"].includes(module)) {
+    if (principal.role === "ADMIN" && module === "attendance") {
+      await loadAttendanceRecords();
+    } else {
+      const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
+      setRecords(data.records);
+    }
+    if (["ADMIN", "TRAINER"].includes(principal.role) && ["training", "diets", "attendance", "payments"].includes(module)) {
       const members = await apiRequest<{ records: Row[] }>("/api/records/members");
       setMemberOptions(members.records);
     }
-    if (principal.role === "ADMIN" && ["members", "payments"].includes(module)) {
+    if (principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module)) {
+      const trainers = await apiRequest<{ records: Row[] }>("/api/records/trainers");
+      setTrainerOptions(trainers.records.filter((trainer) => trainer.status === "ACTIVE"));
+    } else if (module !== "training" && module !== "diets" && module !== "attendance") {
+      setTrainerOptions([]);
+    }
+    if (
+      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
+      (principal.role === "TRAINER" && module === "members")
+    ) {
       const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
       setFeeOptions(fees.records);
     }
-  }, [principal.role]);
+  }, [loadAttendanceRecords, principal.role]);
+
+  async function applyMemberAttendanceRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (memberAttendanceFromDate > memberAttendanceToDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
+
+    const previousRange = memberAttendanceRange.current;
+    const nextRange = { from: memberAttendanceFromDate, to: memberAttendanceToDate };
+    memberAttendanceRange.current = nextRange;
+    setError("");
+    setMemberAttendanceRangeLoading(true);
+    try {
+      await loadAttendanceRecords(nextRange);
+    } catch (requestError) {
+      memberAttendanceRange.current = previousRange;
+      setMemberAttendanceFromDate(previousRange.from);
+      setMemberAttendanceToDate(previousRange.to);
+      setError(requestError instanceof Error ? requestError.message : "Unable to load attendance for this range.");
+    } finally {
+      setMemberAttendanceRangeLoading(false);
+    }
+  }
+
+  async function refreshMemberAttendance() {
+    setMemberAttendanceFromDate(memberAttendanceRange.current.from);
+    setMemberAttendanceToDate(memberAttendanceRange.current.to);
+    setError("");
+    setMemberAttendanceRangeLoading(true);
+    try {
+      await loadAttendanceRecords();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to refresh attendance.");
+    } finally {
+      setMemberAttendanceRangeLoading(false);
+    }
+  }
 
   const refresh = useCallback(async () => {
     setError("");
@@ -955,7 +1445,8 @@ function DashboardWorkspace({
     try {
       await loadPortal();
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(active)) {
+      if (active === "shift-management") setShiftRefreshKey((current) => current + 1);
+      if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
         await loadPlatform();
       }
       await loadRecords(active);
@@ -1033,11 +1524,19 @@ function DashboardWorkspace({
   }, [ticketNotificationStorageKey]);
 
   const activeFees = useMemo(() => feeOptions.filter((fee) => fee.active), [feeOptions]);
+  const visibleNavigation = navigation[principal.role].filter(
+    (item) => !portal?.disabledMenus.includes(`${principal.role}:${item.id}`),
+  );
   const nav = principal.role === "USER" && !onboardingComplete
-    ? navigation.USER.filter((item) => item.id === "profile")
-    : navigation[principal.role];
+    ? visibleNavigation.filter((item) => item.id === "profile")
+    : visibleNavigation;
 
   function navigate(module: Module) {
+    if (
+      principal.role !== "PLATFORM_ADMIN" &&
+      portal?.disabledMenus.includes(`${principal.role}:${module}`)
+    ) return;
+    if (["ADMIN", "TRAINER"].includes(principal.role) && !adminOnboardingComplete) return;
     if (principal.role === "USER" && !onboardingComplete && module !== "profile") return;
     if (module === "tickets") markTicketNotificationsSeen();
     setActive(module);
@@ -1049,11 +1548,11 @@ function DashboardWorkspace({
         : {},
     );
     setEditing(null);
-    if (moduleForResource(module)) {
+    if (moduleForResource(module) && !(principal.role === "USER" && module === "attendance")) {
       void loadRecords(module).catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load records.");
       });
-    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "system-settings", "activity"].includes(module)) {
+    } else if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(module)) {
       void loadPlatform().catch((requestError: unknown) => {
         setError(requestError instanceof Error ? requestError.message : "Unable to load platform data.");
       });
@@ -1078,7 +1577,7 @@ function DashboardWorkspace({
     setError("");
     setNotice("");
     try {
-      const payload = buildRecordPayload(active, draft, principal.role, editing);
+      const payload = buildRecordPayload(active, draft, principal.role, editing, timeZone);
       const response = await apiRequest<{ record: Row; emailSent?: boolean }>(
         editing ? `/api/records/${resource}/${editing.id}` : `/api/records/${resource}`,
         editing ? "PATCH" : "POST",
@@ -1089,12 +1588,13 @@ function DashboardWorkspace({
       setDraft({});
       await loadRecords(active);
       await loadPortal();
-      if (active === "members" && response.record?.id) {
+      if (["members", "trainer-management"].includes(active) && response.record?.id) {
         if (response.emailSent === false) {
           setNotice("");
-          setError("Member account created, but Resend could not deliver the login email. The member has not received their credentials.");
+          const accountType = active === "members" ? "member" : "Trainer";
+          setError(`${accountType} account created, but Resend could not deliver the login email. The account holder has not received their credentials.`);
         } else {
-          setNotice("Member account created and login email sent.");
+          setNotice(active === "members" ? "Member account created and login email sent." : "Trainer account created and login email sent.");
         }
       }
     } catch (requestError) {
@@ -1149,6 +1649,7 @@ function DashboardWorkspace({
   }
 
   const title = titles[active];
+  const displayName = portal?.user.name ?? principal.name;
   if (loading) {
     return <main className="loading-screen"><span className="spinner" /> Loading your portal…</main>;
   }
@@ -1202,8 +1703,8 @@ function DashboardWorkspace({
             <p>Consistency is the strongest plan.</p>
           </div>
           <button className="user-chip" onClick={() => principal.role === "USER" ? navigate("profile") : undefined}>
-            <span className="avatar">{initials(principal.name)}</span>
-            <span className="user-chip-text"><strong>{principal.name}</strong><small>{principal.email}</small></span>
+            <span className="avatar">{initials(displayName)}</span>
+            <span className="user-chip-text"><strong>{displayName}</strong><small>{principal.email}</small></span>
             <span className="user-menu-dot" aria-hidden="true">···</span>
           </button>
         </div>
@@ -1213,7 +1714,8 @@ function DashboardWorkspace({
         <header className="topbar">
           <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
-            <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())}</span>
+            <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(new Date())}</span>
+            <ThemeToggle />
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
             <button className="button button-quiet button-signout" onClick={() => void signOut()}>Sign out</button>
           </div>
@@ -1246,44 +1748,141 @@ function DashboardWorkspace({
         <section className="page-content">
           <div className="page-heading">
             <div>
-              <span className="eyebrow">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : "MEMBER SPACE"}</span>
-              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting()}, ${firstName(principal.name)}.` : title}</h1>
+              <span className="eyebrow">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM CONTROL" : principal.role === "ADMIN" ? "GYM OPERATIONS" : principal.role === "TRAINER" ? "TRAINER SPACE" : "MEMBER SPACE"}</span>
+              <h1>{active === "overview" ? principal.role === "PLATFORM_ADMIN" ? "Platform Overview" : `Good ${greeting(timeZone)}, ${firstName(displayName)}.` : title}</h1>
               <p>{pageDescription(active, principal.role, portal?.gym?.name)}</p>
             </div>
-            {active === "overview" && principal.role === "ADMIN" && (
-              <button className="button button-primary" onClick={() => setActive("members")}>＋ Add a member</button>
+            {active === "overview" && ["ADMIN", "TRAINER"].includes(principal.role) && (
+              <button className="button button-primary" onClick={() => navigate("members")}>＋ Add a member</button>
+            )}
+            {active === "overview" && principal.role === "USER" && onboardingComplete && (
+              <button
+                className="member-home-scanner-icon"
+                type="button"
+                aria-label="Scan attendance QR code to check in"
+                title="Scan attendance QR code to check in"
+                onClick={() => setMemberScannerOpen(true)}
+              >
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+                  <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h2v2H8zM14 9h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M18 13v3M13 18h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
+              </button>
             )}
           </div>
 
+          {memberScannerOpen && principal.role === "USER" && (
+            <MemberQrScanner
+              onScan={(token) => {
+                setMemberScannerOpen(false);
+                router.push(`/attendance/scan?autoCheckIn=1#${encodeURIComponent(token)}`);
+              }}
+              onClose={() => setMemberScannerOpen(false)}
+            />
+          )}
           {error && <div className="alert alert-error" role="alert"><span>!</span>{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
           {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
           {active === "overview" && (
             <Overview principal={principal} portal={portal} onNavigate={navigate} />
           )}
-          {moduleForResource(active) && (
-            <ResourcePanel
-              module={active}
-              role={principal.role}
-              records={records}
-              members={memberOptions}
-              fees={activeFees}
-              draft={draft}
-              editing={editing}
-              busy={busy}
-              onField={setField}
-              onSubmit={saveRecord}
-              onEdit={(row) => {
-                setEditing(row);
-                setDraft(editDraft(active, row));
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              onCancelEdit={() => { setEditing(null); setDraft({}); }}
-              onUpdate={updateRecord}
-              onDelete={deleteRecord}
-              onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
-            />
+          {principal.role === "ADMIN" && active === "attendance" && (
+            <div className="attendance-view-switch" role="group" aria-label="Attendance type">
+              <span className="card-kicker">ATTENDANCE FOR</span>
+              <button
+                type="button"
+                className={`button ${adminAttendanceView === "members" ? "button-primary" : "button-outline"}`}
+                aria-pressed={adminAttendanceView === "members"}
+                onClick={() => setAdminAttendanceView("members")}
+              >
+                Member attendance
+              </button>
+              <button
+                type="button"
+                className={`button ${adminAttendanceView === "trainers" ? "button-primary" : "button-outline"}`}
+                aria-pressed={adminAttendanceView === "trainers"}
+                onClick={() => setAdminAttendanceView("trainers")}
+              >
+                Trainer attendance
+              </button>
+            </div>
           )}
+          {principal.role === "ADMIN" && active === "attendance-qr" && (
+            <AttendanceQrManagement gymName={portal?.gym?.name ?? principal.gymName ?? "Your gym"} logoUrl={portal?.gym?.logoUrl ?? null} />
+          )}
+          {principal.role === "USER" && active === "attendance" && (
+            <MemberAttendancePanel principal={principal} />
+          )}
+          {principal.role === "USER" && active === "training" && (
+            <MemberShiftSchedulePanel timeZone={timeZone} onError={setError} />
+          )}
+          {moduleForResource(active) &&
+            !(principal.role === "USER" && active === "attendance") && (
+            principal.role === "ADMIN" && active === "attendance" && adminAttendanceView === "trainers" ? (
+              <AdminTrainerAttendancePanel principal={principal} trainers={trainerOptions} />
+            ) : (
+              <ResourcePanel
+                module={active}
+                role={principal.role}
+                timeZone={timeZone}
+                records={records}
+                members={memberOptions}
+                trainers={trainerOptions}
+                fees={activeFees}
+                attendanceRange={
+                  principal.role === "ADMIN" && active === "attendance"
+                    ? {
+                        fromDate: memberAttendanceFromDate,
+                        toDate: memberAttendanceToDate,
+                        maxDate: memberAttendanceToday,
+                        loading: memberAttendanceRangeLoading,
+                        onFromDateChange: setMemberAttendanceFromDate,
+                        onToDateChange: setMemberAttendanceToDate,
+                        onSubmit: (event) => void applyMemberAttendanceRange(event),
+                        onRefresh: () => void refreshMemberAttendance(),
+                      }
+                    : undefined
+                }
+                draft={draft}
+                editing={editing}
+                busy={busy}
+                onField={setField}
+                onSubmit={saveRecord}
+                onEdit={(row) => {
+                  setEditing(row);
+                  setDraft(editDraft(active, row, timeZone));
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                onCancelEdit={() => { setEditing(null); setDraft({}); }}
+                onUpdate={updateRecord}
+                onDelete={deleteRecord}
+                onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
+                onExportError={setError}
+              />
+            )
+          )}
+          {principal.role === "TRAINER" && active === "trainer-attendance" && (
+            <TrainerAttendancePanel principal={principal} />
+          )}
+          {active === "shift-management" &&
+            (principal.role === "ADMIN" || principal.role === "TRAINER") && (
+              <ShiftManagementPanel
+                role={principal.role}
+                timeZone={timeZone}
+                refreshKey={shiftRefreshKey}
+                onNotice={setNotice}
+                onError={setError}
+              />
+            )}
+          {active === "member-shift-management" &&
+            (principal.role === "ADMIN" || principal.role === "TRAINER") && (
+              <MemberShiftManagementPanel
+                role={principal.role}
+                timeZone={timeZone}
+                onNotice={setNotice}
+                onError={setError}
+              />
+            )}
           {active === "gym-settings" && principal.role === "ADMIN" && (
             <GymSettings
               gym={gymSettings}
@@ -1325,15 +1924,35 @@ function DashboardWorkspace({
           {principal.role === "PLATFORM_ADMIN" && active === "platform" && platform && (
             <PlatformPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
+          {principal.role === "PLATFORM_ADMIN" && active === "menu-management" && platform && (
+            <MenuManagementPanel data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
+          )}
           {principal.role === "PLATFORM_ADMIN" && active === "system-settings" && platform && (
             <SystemSettings data={platform} onReload={loadPlatform} onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "PLATFORM_ADMIN" && active === "activity" && platform && (
             <ActivityPanel audits={platform.audits} />
           )}
+          {principal.role === "ADMIN" && active === "expenditure-management" && (
+            <ExpenditurePanel onNotice={setNotice} onError={setError} />
+          )}
+          {principal.role === "ADMIN" && active === "monthly-revenue" && (
+            <MonthlyRevenuePanel onError={setError} />
+          )}
+          {principal.role === "USER" && active === "smart-explorer" && (
+            <SmartMuscleExplorer
+              timeZone={timeZone}
+              memberContext={memberProfile ? {
+                fitnessGoals: memberProfile.profile.fitnessGoals,
+                fitnessExperienceLevel: memberProfile.profile.fitnessExperienceLevel,
+                physicalLimitations: memberProfile.profile.physicalLimitations,
+              } : null}
+            />
+          )}
           {active === "tickets" && (
             <TicketPanel
               role={principal.role}
+              timeZone={timeZone}
               phone={portal?.user.phone ?? principal.phone ?? null}
               refreshKey={ticketRefreshKey}
               onActivity={markTicketNotificationsSeen}
@@ -1348,7 +1967,7 @@ function DashboardWorkspace({
             "available-memberships",
             "my-subscription",
           ].includes(active) && (
-            <SubscriptionPanel module={active} role={principal.role} onNotice={setNotice} onError={setError} />
+            <SubscriptionPanel module={active} role={principal.role} timeZone={timeZone} onNotice={setNotice} onError={setError} />
           )}
           {principal.role === "USER" && active === "profile" && memberProfile && (
             <ProfilePanel
@@ -1366,6 +1985,9 @@ function DashboardWorkspace({
               onUpdated={loadPortal}
             />
           )}
+          {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
+            <GymAdminProfilePage profile={adminProfile} onSaved={setAdminProfile} />
+          )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
         {memberProfileView && (
@@ -1374,7 +1996,700 @@ function DashboardWorkspace({
             onClose={() => setMemberProfileView(null)}
           />
         )}
+        {["ADMIN", "TRAINER"].includes(principal.role) && !adminOnboardingComplete && initialAdminProfile && (
+          <StaffOnboardingDialog
+            initialProfile={initialAdminProfile}
+            role={principal.role === "TRAINER" ? "TRAINER" : "ADMIN"}
+            onComplete={(savedProfile) => {
+              setAdminProfile(savedProfile);
+              setAdminOnboardingComplete(true);
+              setNotice("Your profile is complete.");
+              void loadPortal();
+            }}
+          />
+        )}
       </main>
+    </div>
+  );
+}
+
+function GymAdminProfilePage({
+  profile: initialProfile,
+  onSaved,
+}: {
+  profile: GymAdminProfileResponse;
+  onSaved: (profile: GymAdminProfileResponse) => void;
+}) {
+  const [profile, setProfile] = useState(initialProfile);
+  const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
+  const [busy, setBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+
+  function updateField<K extends keyof MemberProfile>(key: K, value: MemberProfile[K]) {
+    setProfile((current) => ({
+      ...current,
+      profile: { ...current.profile, [key]: value },
+    }));
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const saved = await apiRequest<GymAdminProfileResponse>("/api/admin-profile", "PATCH", {
+        firstName: profile.profile.firstName,
+        lastName: profile.profile.lastName,
+        dateOfBirth: profile.profile.dateOfBirth,
+        gender: profile.profile.gender,
+        mobileNumber,
+        bloodGroup: profile.profile.bloodGroup,
+        occupation: profile.profile.occupation,
+        preferredLanguage: profile.profile.preferredLanguage,
+        addressLine1: profile.profile.addressLine1,
+        addressLine2: profile.profile.addressLine2,
+        city: profile.profile.city,
+        state: profile.profile.state,
+        pinCode: profile.profile.pinCode,
+        country: profile.profile.country,
+      });
+      setProfile(saved);
+      setMobileNumber(saved.mobileNumber ?? "");
+      onSaved(saved);
+      setMessage("Profile changes saved.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to save your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadPhoto(event: FormEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "PUT",
+        credentials: "include",
+        body: form,
+      });
+      const result = await readApiJson<{ error?: string; profilePhotoUrl?: string; warning?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
+      const updated = {
+        ...profile,
+        profile: {
+          ...profile.profile,
+          profilePhotoUrl: result.profilePhotoUrl ?? profile.profile.profilePhotoUrl,
+        },
+      };
+      setProfile(updated);
+      onSaved(updated);
+      setMessage(result.warning ?? "Profile photo updated.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to upload your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+      input.value = "";
+    }
+  }
+
+  async function removePhoto() {
+    setPhotoBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ warning?: string }>("/api/member-profile/photo", "DELETE");
+      const updated = {
+        ...profile,
+        profile: { ...profile.profile, profilePhotoUrl: null },
+      };
+      setProfile(updated);
+      onSaved(updated);
+      setMessage(result.warning ?? "Profile photo removed.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to remove your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordBusy(true);
+    setPasswordError("");
+    setPasswordMessage("");
+    try {
+      await apiRequest("/api/account", "PATCH", { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordMessage("Password updated.");
+    } catch (requestError) {
+      setPasswordError(requestError instanceof Error ? requestError.message : "Unable to update your password.");
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
+
+  return (
+    <div className="member-profile-layout">
+      <form className="member-profile-form" onSubmit={(event) => void saveProfile(event)}>
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
+        {message && <div className="alert alert-success" role="status">{message}</div>}
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">PERSONAL INFORMATION</span>
+          <h2>Your profile</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Member ID</span><input value={profile.profile.memberId} readOnly /></label>
+            <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
+            <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
+            <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.profile.gender ?? ""} onChange={(event) => updateField("gender", event.target.value || null)}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
+            <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.profile.bloodGroup ?? ""} onChange={(event) => updateField("bloodGroup", event.target.value || null)} /></label>
+            <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.profile.occupation ?? ""} onChange={(event) => updateField("occupation", event.target.value || null)} /></label>
+            <label className="field"><span>Preferred language (optional)</span><input maxLength={80} value={profile.profile.preferredLanguage ?? ""} onChange={(event) => updateField("preferredLanguage", event.target.value || null)} /></label>
+            <div className="profile-photo-field">
+              <span className="field-label">Profile photo (optional)</span>
+              <div className="profile-photo-controls">
+                {profile.profile.profilePhotoUrl
+                  ? <Image src={apiUrl(profile.profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : <div className="profile-photo-placeholder">Photo</div>}
+                <label className="button button-outline upload-label">
+                  {photoBusy ? "Uploading..." : profile.profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
+                </label>
+                {profile.profile.profilePhotoUrl && <button className="button button-quiet" type="button" onClick={() => void removePhoto()} disabled={busy || photoBusy}>Remove</button>}
+              </div>
+              <small className="field-hint">PNG, JPEG, or WebP up to 2 MB.</small>
+            </div>
+          </div>
+        </section>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">ADDRESS INFORMATION</span>
+          <h2>Where to find you</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Address line 1 <b aria-label="Required">*</b></span><input required maxLength={200} value={profile.profile.addressLine1 ?? ""} onChange={(event) => updateField("addressLine1", event.target.value || null)} /></label>
+            <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={profile.profile.addressLine2 ?? ""} onChange={(event) => updateField("addressLine2", event.target.value || null)} /></label>
+            <label className="field"><span>City <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.city ?? ""} onChange={(event) => updateField("city", event.target.value || null)} /></label>
+            <label className="field"><span>State <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.state ?? ""} onChange={(event) => updateField("state", event.target.value || null)} /></label>
+            <label className="field"><span>PIN code <b aria-label="Required">*</b></span><input required maxLength={20} value={profile.profile.pinCode ?? ""} onChange={(event) => updateField("pinCode", event.target.value || null)} /></label>
+            <label className="field"><span>Country <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.country ?? ""} onChange={(event) => updateField("country", event.target.value || null)} /></label>
+          </div>
+        </section>
+        <button className="button button-primary profile-save-button" disabled={busy || photoBusy}>
+          {busy ? "Saving profile..." : "Save changes"}
+        </button>
+      </form>
+      <section className="section-card settings-card profile-section-card password-section">
+        <span className="card-kicker">CHANGE PASSWORD</span>
+        <form className="form-stack settings-form" onSubmit={(event) => void changePassword(event)}>
+          <label className="field">
+            <span>Current password</span>
+            <input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span>New password</span>
+            <input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+          </label>
+          <button className="button button-outline" disabled={passwordBusy}>
+            {passwordBusy ? "Updating..." : "Update password"}
+          </button>
+        </form>
+        {passwordError && <p className="inline-feedback alert-error" role="alert">{passwordError}</p>}
+        {passwordMessage && <p className="inline-feedback" role="status">{passwordMessage}</p>}
+      </section>
+    </div>
+  );
+}
+
+function StaffOnboardingDialog({
+  initialProfile,
+  role,
+  onComplete,
+}: {
+  initialProfile: GymAdminProfileResponse;
+  role: "ADMIN" | "TRAINER";
+  onComplete: (profile: GymAdminProfileResponse) => void;
+}) {
+  const [profile, setProfile] = useState(initialProfile.profile);
+  const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
+  const [busy, setBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  async function uploadPhoto(event: FormEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    setFormError("");
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch(apiUrl("/api/member-profile/photo"), {
+        method: "PUT",
+        credentials: "include",
+        body: form,
+      });
+      const result = await readApiJson<{ error?: string; profilePhotoUrl?: string }>(response);
+      if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
+      setProfile((current) => ({
+        ...current,
+        profilePhotoUrl: result.profilePhotoUrl ?? current.profilePhotoUrl,
+      }));
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Unable to upload your profile photo.");
+    } finally {
+      setPhotoBusy(false);
+      input.value = "";
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    try {
+      const savedProfile = await apiRequest<GymAdminProfileResponse>("/api/admin-profile", "PATCH", {
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        dateOfBirth: profile.dateOfBirth,
+        gender: profile.gender,
+        mobileNumber,
+        bloodGroup: profile.bloodGroup,
+        occupation: profile.occupation,
+        preferredLanguage: profile.preferredLanguage,
+        addressLine1: profile.addressLine1,
+        addressLine2: profile.addressLine2,
+        city: profile.city,
+        state: profile.state,
+        pinCode: profile.pinCode,
+        country: profile.country,
+      });
+      onComplete(savedProfile);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Unable to save your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="platform-modal-card member-profile-wizard-dialog gym-admin-onboarding-dialog"
+      aria-labelledby="staff-onboarding-title"
+      onCancel={(event) => event.preventDefault()}
+    >
+      <header className="platform-modal-heading">
+        <div>
+          <span className="card-kicker">{role === "TRAINER" ? "TRAINER" : "GYM ADMINISTRATOR"} · ACCOUNT SETUP</span>
+          <h2 id="staff-onboarding-title">Complete your profile</h2>
+          <p className="muted">Fields marked with * are required before you can access your dashboard.</p>
+        </div>
+      </header>
+      {formError && <div className="alert alert-error" role="alert">{formError}</div>}
+      <form className="member-profile-form" onSubmit={(event) => void submit(event)}>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">PERSONAL INFORMATION</span>
+          <h2>Your profile</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>{role === "TRAINER" ? "Trainer ID" : "Profile ID"} <b aria-label="Required">*</b></span><input value={profile.memberId} readOnly /></label>
+            <label className="field"><span>Email address <b aria-label="Required">*</b></span><input type="email" value={initialProfile.email} readOnly /></label>
+            <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
+            <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.lastName ?? ""} onChange={(event) => setProfile({ ...profile, lastName: event.target.value || null })} /></label>
+            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value || null })}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
+            <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.bloodGroup ?? ""} onChange={(event) => setProfile({ ...profile, bloodGroup: event.target.value || null })} /></label>
+            <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.occupation ?? ""} onChange={(event) => setProfile({ ...profile, occupation: event.target.value || null })} /></label>
+            <label className="field"><span>Preferred language (optional)</span><input maxLength={80} value={profile.preferredLanguage ?? ""} onChange={(event) => setProfile({ ...profile, preferredLanguage: event.target.value || null })} /></label>
+            <div className="profile-photo-field">
+              <span className="field-label">Profile photo (optional)</span>
+              <div className="profile-photo-controls">
+                {profile.profilePhotoUrl
+                  ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : <div className="profile-photo-placeholder">Photo</div>}
+                <label className="button button-outline upload-label">
+                  {photoBusy ? "Uploading..." : profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
+                </label>
+              </div>
+              <small className="field-hint">PNG, JPEG, or WebP up to 2 MB.</small>
+            </div>
+          </div>
+        </section>
+        <section className="section-card settings-card profile-section-card">
+          <span className="card-kicker">ADDRESS INFORMATION</span>
+          <h2>Where to find you</h2>
+          <div className="profile-fields-grid">
+            <label className="field"><span>Address line 1 <b aria-label="Required">*</b></span><input required maxLength={200} value={profile.addressLine1 ?? ""} onChange={(event) => setProfile({ ...profile, addressLine1: event.target.value || null })} /></label>
+            <label className="field"><span>Address line 2 (optional)</span><input maxLength={200} value={profile.addressLine2 ?? ""} onChange={(event) => setProfile({ ...profile, addressLine2: event.target.value || null })} /></label>
+            <label className="field"><span>City <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.city ?? ""} onChange={(event) => setProfile({ ...profile, city: event.target.value || null })} /></label>
+            <label className="field"><span>State <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.state ?? ""} onChange={(event) => setProfile({ ...profile, state: event.target.value || null })} /></label>
+            <label className="field"><span>PIN code <b aria-label="Required">*</b></span><input required maxLength={20} value={profile.pinCode ?? ""} onChange={(event) => setProfile({ ...profile, pinCode: event.target.value || null })} /></label>
+            <label className="field"><span>Country <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.country ?? ""} onChange={(event) => setProfile({ ...profile, country: event.target.value || null })} /></label>
+          </div>
+        </section>
+        <button className="button button-primary profile-save-button" disabled={busy || photoBusy}>
+          {busy ? "Saving profile..." : "Save and continue to dashboard"}
+        </button>
+      </form>
+    </dialog>
+  );
+}
+
+type ExpenditureData = {
+  categories: Array<{ id: string; name: string; subcategories: Array<{ id: string; name: string }> }>;
+  vendors: Array<{ id: string; name: string; mobile?: string | null; gstin?: string | null; active: boolean }>;
+  expenses: Array<Record<string, unknown>>;
+  recurring: Array<Record<string, unknown>>;
+  budgets: Array<Record<string, unknown>>;
+  payments: Array<Record<string, unknown>>;
+  dashboard: {
+    totalExpensesMinor: number;
+    paidExpensesMinor: number;
+    outstandingMinor: number;
+    overdueMinor: number;
+    upcomingMinor: number;
+    recurringMinor: number;
+    totalRevenueMinor: number;
+    netOperatingProfitMinor: number;
+    expenseToRevenuePercent: number;
+    capitalExpenditureMinor: number;
+    categoryTotals: Array<{ name: string; amountMinor: number }>;
+  };
+};
+
+function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) => void; onError: (message: string) => void }) {
+  const [data, setData] = useState<ExpenditureData | null>(null);
+  const [tab, setTab] = useState("dashboard");
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [paymentExpense, setPaymentExpense] = useState<Record<string, unknown> | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    try {
+      const params = search ? `?search=${encodeURIComponent(search)}` : "";
+      setData(await apiRequest<ExpenditureData>(`/api/gym/expenditures${params}`));
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to load expenditure data.");
+    } finally {
+      setBusy(false);
+    }
+  }, [onError, search]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), 0);
+    return () => window.clearTimeout(timer);
+  }, [reload]);
+
+  async function submitAction(action: string, payload: Record<string, unknown>) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest("/api/gym/expenditures", "POST", { action, ...payload });
+      onNotice(action === "record-payment" ? "Payment recorded." : "Expenditure record saved.");
+      setDraft({});
+      setExpenseOpen(false);
+      setPaymentExpense(null);
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to save expenditure record.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveExpense(event: React.FormEvent) {
+    event.preventDefault();
+    const categoryId = draft.categoryId;
+    if (!categoryId) return;
+    void submitAction("create-expense", {
+      title: draft.title,
+      categoryId,
+      subcategoryId: draft.subcategoryId || null,
+      vendorId: draft.vendorId || null,
+      expenseDate: draft.expenseDate,
+      branchId: draft.branchId || null,
+      classification: draft.classification || "OPERATING",
+      nature: draft.nature || "VARIABLE",
+      invoiceNumber: draft.invoiceNumber || null,
+      baseAmount: Number(draft.baseAmount),
+      discountAmount: Number(draft.discountAmount || 0),
+      taxApplicable: draft.taxApplicable === "true",
+      taxType: draft.taxType || "NONE",
+      taxRatePercent: Number(draft.taxRatePercent || 0),
+      paidAmount: Number(draft.paidAmount || 0),
+      paymentMethod: draft.paidAmount && Number(draft.paidAmount) > 0 ? draft.paymentMethod || "CASH" : null,
+      paymentDate: draft.paymentDate || null,
+      dueDate: draft.dueDate || null,
+      transactionRef: draft.transactionRef || null,
+      description: draft.description || null,
+      notes: draft.notes || null,
+      recurring: draft.recurring === "true",
+    });
+  }
+
+  function exportCsv() {
+    if (!data) return;
+    const rows = data.expenses.map((expense) => [
+      expense.expenseNumber,
+      expense.expenseDate,
+      expense.title,
+      (expense.category as { name?: string } | undefined)?.name ?? "",
+      (expense.vendor as { name?: string } | undefined)?.name ?? "",
+      expense.totalAmountMinor,
+      expense.paidAmountMinor,
+      expense.outstandingMinor,
+      expense.paymentStatus,
+    ]);
+    downloadCsv(
+      ["Expense ID", "Expense Date", "Title", "Category", "Vendor", "Total (minor)", "Paid (minor)", "Outstanding (minor)", "Status"],
+      rows,
+      "gym-expenses.csv",
+    );
+  }
+
+  if (!data) return <div className="empty-state">{busy ? "Loading expenditure records..." : "Expenditure information is unavailable."}</div>;
+
+  const dashboard = data.dashboard;
+  const categoryTotals = dashboard.categoryTotals.slice(0, 5);
+  const selectedCategory = data.categories.find((category) => category.id === draft.categoryId);
+
+  return (
+    <div className="expenditure-layout">
+      <div className="expenditure-toolbar">
+        <div className="expenditure-tabs" role="tablist" aria-label="Expenditure sections">
+          {[
+            ["dashboard", "Expense Dashboard"],
+            ["expenses", "All Expenses"],
+            ["recurring", "Recurring Expenses"],
+            ["upcoming", "Upcoming Payments"],
+            ["categories", "Categories"],
+            ["vendors", "Vendors & Suppliers"],
+            ["budgets", "Budgets"],
+            ["reports", "Reports"],
+          ].map(([id, label]) => (
+            <button type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} key={id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+        <button type="button" className="button button-primary" onClick={() => { setDraft({ expenseDate: new Date().toISOString().slice(0, 10), taxApplicable: "false", recurring: "false", classification: "OPERATING", nature: "VARIABLE", paymentMethod: "CASH" }); setExpenseOpen(true); }}>+ Add Expense</button>
+      </div>
+
+      {tab === "dashboard" && (
+        <>
+          <div className="stat-grid stat-grid-five expenditure-summary">
+            <StatCard label="Total expenses" value={money(dashboard.totalExpensesMinor)} note="Management total" icon="＄" tone="green" />
+            <StatCard label="Paid expenses" value={money(dashboard.paidExpensesMinor)} note="Recorded payments" icon="✓" tone="blue" />
+            <StatCard label="Outstanding" value={money(dashboard.outstandingMinor)} note="Unsettled liabilities" icon="!" tone="orange" />
+            <StatCard label="Overdue" value={money(dashboard.overdueMinor)} note="Past due amount" icon="!" tone="orange" />
+            <StatCard label="Upcoming" value={money(dashboard.upcomingMinor)} note="Scheduled payments" icon="◷" tone="purple" />
+            <StatCard label="Recurring monthly" value={money(dashboard.recurringMinor)} note="Active schedules" icon="↻" tone="purple" />
+            <StatCard label="Total revenue" value={money(dashboard.totalRevenueMinor)} note="Recognized payments" icon="↗" tone="green" />
+            <StatCard label="Net operating profit" value={money(dashboard.netOperatingProfitMinor)} note="Management estimate" icon="◎" tone="blue" />
+            <StatCard label="Expense / revenue" value={`${dashboard.expenseToRevenuePercent}%`} note="Operating ratio" icon="%" tone="orange" />
+            <StatCard label="Capital expenditure" value={money(dashboard.capitalExpenditureMinor)} note="Capital classification" icon="▦" tone="purple" />
+          </div>
+          <div className="expenditure-analytics">
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">CATEGORY DISTRIBUTION</span><h3>Top expense categories</h3></div></div>
+              {categoryTotals.length ? <div className="expenditure-bars">
+                {categoryTotals.map((item) => {
+                  const max = categoryTotals[0]?.amountMinor || 1;
+                  return <div className="expenditure-bar-row" key={item.name}><span>{item.name}</span><div><i style={{ width: `${Math.max(3, (item.amountMinor / max) * 100)}%` }} /></div><strong>{money(item.amountMinor)}</strong></div>;
+                })}
+              </div> : <div className="empty-state">No expense activity for this view.</div>}
+            </section>
+            <section className="section-card expenditure-chart">
+              <div className="panel-title-row"><div><span className="card-kicker">FINANCIAL SUMMARY</span><h3>Revenue vs expenditure</h3></div></div>
+              <div className="revenue-chart">
+                <div><span>Revenue</span><strong>{money(dashboard.totalRevenueMinor)}</strong></div>
+                <div><span>Operating expenses</span><strong>{money(dashboard.totalExpensesMinor)}</strong></div>
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
+      {tab === "expenses" && (
+        <section className="section-card records-card expenditure-records">
+          <div className="panel-title-row">
+            <div><span className="card-kicker">ALL EXPENSES</span><h2>Expense transactions</h2></div>
+            <div className="expenditure-search"><input aria-label="Search expenses" placeholder="Search expenses..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+          </div>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Expense</th><th>Date</th><th>Category</th><th>Vendor</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {data.expenses.map((expense) => (
+                  <tr key={String(expense.id)}>
+                    <td><strong className="cell-title">{String(expense.title)}</strong><small className="cell-subtitle">{String(expense.expenseNumber)}</small></td>
+                    <td>{String(expense.expenseDate).slice(0, 10)}</td>
+                    <td>{(expense.category as { name?: string })?.name ?? "—"}</td>
+                    <td>{(expense.vendor as { name?: string } | null)?.name ?? "—"}</td>
+                    <td className="amount-cell">{money(Number(expense.totalAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.paidAmountMinor))}</td>
+                    <td className="amount-cell">{money(Number(expense.outstandingMinor))}</td>
+                    <td><span className={`status-pill ${expense.paymentStatus === "PAID" ? "status-good" : "status-muted"}`}><i />{humanize(String(expense.paymentStatus))}</span></td>
+                    <td className="row-actions">
+                      {expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0 && <button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button>}
+                      {expense.recordStatus === "ACTIVE" && <button type="button" className="action-button action-warn" onClick={() => { const reason = window.prompt("Reason for cancelling this expense"); if (reason) void submitAction("cancel-expense", { expenseId: expense.id, reason }); }}>Cancel</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!data.expenses.length && <div className="empty-state">No expenses match this view.</div>}
+          </div>
+        </section>
+      )}
+
+      {tab === "recurring" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SCHEDULES</span><h2>Recurring expenses</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Schedule title</span><input value={draft.recurringTitle || ""} onChange={(event) => setDraft({ ...draft, recurringTitle: event.target.value })} /></label>
+            <label className="field"><span>Category</span><select value={draft.recurringCategoryId || ""} onChange={(event) => setDraft({ ...draft, recurringCategoryId: event.target.value })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+            <label className="field"><span>Expected amount</span><input type="number" min="0.01" step="0.01" value={draft.recurringAmount || ""} onChange={(event) => setDraft({ ...draft, recurringAmount: event.target.value })} /></label>
+            <label className="field"><span>Frequency</span><select value={draft.recurringFrequency || "MONTHLY"} onChange={(event) => setDraft({ ...draft, recurringFrequency: event.target.value })}>{["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "HALF_YEARLY", "ANNUALLY", "CUSTOM"].map((frequency) => <option key={frequency} value={frequency}>{humanize(frequency)}</option>)}</select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.recurringStart || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringStart: event.target.value })} /></label>
+            <label className="field"><span>Next due date</span><input type="date" value={draft.recurringDue || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, recurringDue: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.recurringTitle || !draft.recurringCategoryId || !draft.recurringAmount || busy} onClick={() => void submitAction("create-recurring", { title: draft.recurringTitle, categoryId: draft.recurringCategoryId, expectedAmount: Number(draft.recurringAmount), fixedAmount: true, startDate: draft.recurringStart || new Date().toISOString().slice(0, 10), nextDueDate: draft.recurringDue || new Date().toISOString().slice(0, 10), frequency: draft.recurringFrequency || "MONTHLY", autoGenerate: true, reminderDays: 3 })}>Create schedule</button>
+          </form>
+          {data.recurring.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Title</th><th>Frequency</th><th>Next due</th><th>Expected amount</th><th>Status</th></tr></thead><tbody>{data.recurring.map((item) => <tr key={String(item.id)}><td><strong>{String(item.title)}</strong></td><td>{humanize(String(item.frequency))}</td><td>{String(item.nextDueDate).slice(0, 10)}</td><td className="amount-cell">{money(Number(item.expectedAmountMinor))}</td><td><span className={`status-pill ${item.active ? "status-good" : "status-muted"}`}><i />{item.active ? "Active" : "Paused"}</span></td></tr>)}</tbody></table></div> : <div className="empty-state">No recurring expense schedules configured.</div>}
+        </section>
+      )}
+
+      {tab === "upcoming" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">PAYMENT DUE</span><h2>Upcoming and overdue payments</h2></div></div>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Expense</th><th>Due date</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.expenses.filter((expense) => expense.recordStatus === "ACTIVE" && Number(expense.outstandingMinor) > 0).map((expense) => <tr key={String(expense.id)}><td><strong>{String(expense.title)}</strong></td><td>{expense.dueDate ? String(expense.dueDate).slice(0, 10) : "No due date"}</td><td className="amount-cell">{money(Number(expense.outstandingMinor))}</td><td>{humanize(String(expense.paymentStatus))}</td><td><button type="button" className="action-button" onClick={() => setPaymentExpense(expense)}>Record payment</button></td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "categories" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CLASSIFICATION</span><h2>Expense categories</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Category name</span><input value={draft.categoryName || ""} onChange={(event) => setDraft({ ...draft, categoryName: event.target.value })} placeholder="e.g. Vehicle expenses" /></label>
+            <label className="field"><span>Subcategory (optional)</span><input value={draft.subcategoryName || ""} onChange={(event) => setDraft({ ...draft, subcategoryName: event.target.value })} placeholder="e.g. Vehicle insurance" /></label>
+            <button type="button" className="button button-primary" disabled={!draft.categoryName || busy} onClick={() => void submitAction("create-category", { name: draft.categoryName, subcategory: draft.subcategoryName || undefined })}>Add category</button>
+          </form>
+          <div className="category-grid">{data.categories.map((category) => <article className="category-card" key={category.id}><strong>{category.name}</strong><ul>{category.subcategories.map((subcategory) => <li key={subcategory.id}>{subcategory.name}</li>)}</ul></article>)}</div>
+        </section>
+      )}
+
+      {tab === "vendors" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">SUPPLIERS</span><h2>Vendors and suppliers</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Vendor name</span><input value={draft.vendorName || ""} onChange={(event) => setDraft({ ...draft, vendorName: event.target.value })} /></label>
+            <label className="field"><span>Mobile</span><input value={draft.vendorMobile || ""} onChange={(event) => setDraft({ ...draft, vendorMobile: event.target.value })} /></label>
+            <label className="field"><span>GSTIN</span><input value={draft.vendorGstin || ""} onChange={(event) => setDraft({ ...draft, vendorGstin: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.vendorName || busy} onClick={() => void submitAction("create-vendor", { name: draft.vendorName, mobile: draft.vendorMobile || undefined, gstin: draft.vendorGstin || undefined })}>Add vendor</button>
+          </form>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th>Vendor</th><th>Mobile</th><th>GSTIN</th><th>Status</th></tr></thead><tbody>{data.vendors.map((vendor) => <tr key={vendor.id}><td><strong>{vendor.name}</strong></td><td>{vendor.mobile || "—"}</td><td>{vendor.gstin || "—"}</td><td>{vendor.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {tab === "budgets" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">CONTROL</span><h2>Expenditure budgets</h2></div></div>
+          <form className="expenditure-inline-form" onSubmit={(event) => event.preventDefault()}>
+            <label className="field"><span>Budget name</span><input value={draft.budgetName || ""} onChange={(event) => setDraft({ ...draft, budgetName: event.target.value })} /></label>
+            <label className="field"><span>Period</span><select value={draft.budgetPeriod || "MONTHLY"} onChange={(event) => setDraft({ ...draft, budgetPeriod: event.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="CATEGORY">Category</option><option value="BRANCH">Branch</option><option value="CUSTOM">Custom</option></select></label>
+            <label className="field"><span>Start date</span><input type="date" value={draft.budgetStart || ""} onChange={(event) => setDraft({ ...draft, budgetStart: event.target.value })} /></label>
+            <label className="field"><span>End date</span><input type="date" value={draft.budgetEnd || ""} onChange={(event) => setDraft({ ...draft, budgetEnd: event.target.value })} /></label>
+            <label className="field"><span>Allocated amount</span><input type="number" min="0.01" step="0.01" value={draft.budgetAmount || ""} onChange={(event) => setDraft({ ...draft, budgetAmount: event.target.value })} /></label>
+            <button type="button" className="button button-primary" disabled={!draft.budgetName || !draft.budgetStart || !draft.budgetEnd || !draft.budgetAmount || busy} onClick={() => void submitAction("create-budget", { name: draft.budgetName, periodType: draft.budgetPeriod || "MONTHLY", startDate: draft.budgetStart, endDate: draft.budgetEnd, allocatedAmount: Number(draft.budgetAmount) })}>Create budget</button>
+          </form>
+          <div className="budget-grid">{data.budgets.length ? data.budgets.map((budget) => <article className="budget-card" key={String(budget.id)}><strong>{String(budget.name)}</strong><span>{money(Number(budget.allocatedMinor))} allocated</span><small>{humanize(String(budget.periodType))} · {String(budget.startDate).slice(0, 10)} to {String(budget.endDate).slice(0, 10)}</small></article>) : <div className="empty-state">No budgets created.</div>}</div>
+        </section>
+      )}
+
+      {tab === "reports" && (
+        <section className="section-card records-card">
+          <div className="panel-title-row"><div><span className="card-kicker">EXPORT</span><h2>Expense reports</h2></div><button type="button" className="button button-outline" onClick={exportCsv}>Download CSV</button></div>
+          <div className="report-grid">
+            <article><strong>Category report</strong><span>{data.categories.length} categories</span></article>
+            <article><strong>Vendor report</strong><span>{data.vendors.length} vendors</span></article>
+            <article><strong>Outstanding report</strong><span>{money(dashboard.outstandingMinor)}</span></article>
+            <article><strong>Overdue report</strong><span>{money(dashboard.overdueMinor)}</span></article>
+          </div>
+        </section>
+      )}
+
+      {expenseOpen && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={saveExpense}>
+            <div className="panel-title-row"><div><span className="card-kicker">QUICK EXPENSE</span><h2>Add expenditure</h2></div><button type="button" className="dialog-close" onClick={() => setExpenseOpen(false)} aria-label="Close">×</button></div>
+            <div className="editor-form">
+              <label className="field"><span>Expense title</span><input required value={draft.title || ""} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+              <label className="field"><span>Category</span><select required value={draft.categoryId || ""} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value, subcategoryId: "" })}><option value="">Choose category</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <label className="field"><span>Subcategory</span><select value={draft.subcategoryId || ""} onChange={(event) => setDraft({ ...draft, subcategoryId: event.target.value })}><option value="">Not specified</option>{selectedCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name}</option>)}</select></label>
+              <label className="field"><span>Vendor</span><select value={draft.vendorId || ""} onChange={(event) => setDraft({ ...draft, vendorId: event.target.value })}><option value="">No vendor</option>{data.vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label>
+              <label className="field"><span>Expense date</span><input required type="date" value={draft.expenseDate || ""} onChange={(event) => setDraft({ ...draft, expenseDate: event.target.value })} /></label>
+              <label className="field"><span>Base amount (INR)</span><input required type="number" min="0.01" step="0.01" value={draft.baseAmount || ""} onChange={(event) => setDraft({ ...draft, baseAmount: event.target.value })} /></label>
+              <label className="field"><span>Discount (INR)</span><input type="number" min="0" step="0.01" value={draft.discountAmount || ""} onChange={(event) => setDraft({ ...draft, discountAmount: event.target.value })} /></label>
+              <label className="field"><span>Tax applicable</span><select value={draft.taxApplicable || "false"} onChange={(event) => setDraft({ ...draft, taxApplicable: event.target.value })}><option value="false">No</option><option value="true">Yes</option></select></label>
+              <label className="field"><span>GST treatment</span><select value={draft.taxType || "NONE"} onChange={(event) => setDraft({ ...draft, taxType: event.target.value })}><option value="NONE">None</option><option value="CGST_SGST">CGST + SGST</option><option value="IGST">IGST</option></select></label>
+              <label className="field"><span>Tax rate (%)</span><input type="number" min="0" max="100" step="0.01" value={draft.taxRatePercent || ""} onChange={(event) => setDraft({ ...draft, taxRatePercent: event.target.value })} /></label>
+              <label className="field"><span>Paid amount (INR)</span><input type="number" min="0" step="0.01" value={draft.paidAmount || ""} onChange={(event) => setDraft({ ...draft, paidAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Payment date</span><input type="date" value={draft.paymentDate || ""} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Due date</span><input type="date" value={draft.dueDate || ""} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value })} /></label>
+              <label className="field"><span>Classification</span><select value={draft.classification || "OPERATING"} onChange={(event) => setDraft({ ...draft, classification: event.target.value })}><option value="OPERATING">Operating</option><option value="CAPITAL">Capital</option><option value="OTHER_CASH_OUTFLOW">Other cash outflow</option></select></label>
+              <label className="field"><span>Expense nature</span><select value={draft.nature || "VARIABLE"} onChange={(event) => setDraft({ ...draft, nature: event.target.value })}><option value="VARIABLE">Variable</option><option value="FIXED">Fixed</option></select></label>
+              <label className="field"><span>Invoice / bill number</span><input value={draft.invoiceNumber || ""} onChange={(event) => setDraft({ ...draft, invoiceNumber: event.target.value })} /></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Description</span><textarea value={draft.description || ""} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setExpenseOpen(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Save expense</button></div>
+          </form>
+        </dialog>
+      )}
+
+      {paymentExpense && (
+        <dialog open className="expenditure-dialog">
+          <form onSubmit={(event) => { event.preventDefault(); void submitAction("record-payment", { expenseId: paymentExpense.id, amount: Number(draft.paymentAmount), paymentDate: draft.paymentDate || new Date().toISOString().slice(0, 10), paymentMethod: draft.paymentMethod || "CASH", transactionRef: draft.transactionRef || null, notes: draft.notes || null }); }}>
+            <div className="panel-title-row"><div><span className="card-kicker">PAYMENT</span><h2>Record payment</h2></div><button type="button" className="dialog-close" onClick={() => setPaymentExpense(null)} aria-label="Close">×</button></div>
+            <p className="expenditure-payment-total">Outstanding: <strong>{money(Number(paymentExpense.outstandingMinor))}</strong></p>
+            <div className="editor-form">
+              <label className="field"><span>Amount (INR)</span><input required type="number" min="0.01" max={(Number(paymentExpense.outstandingMinor) / 100).toFixed(2)} step="0.01" value={draft.paymentAmount || ""} onChange={(event) => setDraft({ ...draft, paymentAmount: event.target.value })} /></label>
+              <label className="field"><span>Payment date</span><input required type="date" value={draft.paymentDate || new Date().toISOString().slice(0, 10)} onChange={(event) => setDraft({ ...draft, paymentDate: event.target.value })} /></label>
+              <label className="field"><span>Payment method</span><select value={draft.paymentMethod || "CASH"} onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}>{["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "AUTO_DEBIT", "OTHER"].map((method) => <option key={method} value={method}>{humanize(method)}</option>)}</select></label>
+              <label className="field"><span>Transaction reference</span><input value={draft.transactionRef || ""} onChange={(event) => setDraft({ ...draft, transactionRef: event.target.value })} /></label>
+              <label className="field field-wide"><span>Notes</span><textarea value={draft.notes || ""} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
+            </div>
+            <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={() => setPaymentExpense(null)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>Record payment</button></div>
+          </form>
+        </dialog>
+      )}
     </div>
   );
 }
@@ -1398,11 +2713,12 @@ function Overview({
           <div className="banner-orbit">C</div>
           <button className="button button-light" onClick={() => onNavigate("platform")}>Manage workspaces <span>→</span></button>
         </div>
-        <div className="stat-grid stat-grid-four">
-          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" />
-          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" />
-          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" />
-          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Total workspaces" value={metrics.gyms ?? 0} note="Across the platform" icon="▦" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active workspaces" value={metrics.activeGyms ?? 0} note="Currently operating" icon="↗" tone="blue" onClick={() => onNavigate("platform")} />
+          <StatCard label="Gym administrators" value={metrics.admins ?? 0} note="Trainer accounts" icon="◎" tone="purple" onClick={() => onNavigate("platform")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Across all gyms" icon="◈" tone="green" onClick={() => onNavigate("platform")} />
+          <StatCard label="Member accounts" value={metrics.members ?? 0} note="Across all gyms" icon="◌" tone="orange" onClick={() => onNavigate("platform")} />
         </div>
         <div className="section-card platform-shortcut">
           <div><span className="card-kicker">PLATFORM CARE</span><h3>Keep the details in good shape</h3><p>Manage workspace access, platform settings, and a traceable history of sensitive changes.</p></div>
@@ -1419,11 +2735,12 @@ function Overview({
           <div className="banner-orbit">✳</div>
           <button className="button button-light" onClick={() => onNavigate("training")}>Build a training plan <span>→</span></button>
         </div>
-        <div className="stat-grid">
-          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" />
-          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" />
-          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" />
-          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" />
+        <div className="stat-grid stat-grid-five">
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" onClick={() => onNavigate("members")} />
+          <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Available for assignments" icon="◈" tone="purple" onClick={() => onNavigate("trainer-management")} />
+          <StatCard label="Checked in today" value={metrics.attendanceToday ?? 0} note="Local gym day" icon="◷" tone="blue" onClick={() => onNavigate("attendance")} />
+          <StatCard label="Paid this month" value={metrics.paidMembers ?? 0} note={metrics.billingMonth ?? "Current billing month"} icon="✓" tone="purple" onClick={() => onNavigate("payments")} />
+          <StatCard label="Needs follow-up" value={metrics.unpaidMembers ?? 0} note="Unpaid or no record" icon="!" tone="orange" onClick={() => onNavigate("payments")} />
         </div>
         {(metrics.unassignedFees ?? 0) > 0 && (
           <div className="inline-note"><span>↗</span><div><strong>{metrics.unassignedFees} member{metrics.unassignedFees === 1 ? "" : "s"} need a fee structure.</strong><p>Members without an active fee are not included in the monthly paid/unpaid totals.</p></div><button onClick={() => onNavigate("members")}>Review members →</button></div>
@@ -1438,6 +2755,22 @@ function Overview({
     );
   }
 
+  if (principal.role === "TRAINER") {
+    return (
+      <>
+        <div className="welcome-banner">
+          <div><span className="eyebrow eyebrow-light">YOUR TRAINING WORKSPACE</span><h2>Help every member make progress.</h2><p>Build and update plans for active members at {portal?.gym?.name ?? "your gym"}.</p></div>
+          <div className="banner-orbit">↗</div>
+          <button className="button button-light" onClick={() => onNavigate("training")}>Manage training plans <span>→</span></button>
+        </div>
+        <div className="stat-grid">
+          <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Across your gym" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+          <StatCard label="Active members" value={metrics.members ?? 0} note="Available for assignment" icon="◎" tone="blue" onClick={() => onNavigate("members")} />
+        </div>
+      </>
+    );
+  }
+
   const paymentStatus = metrics.paymentStatus ?? "UNRECORDED";
   return (
     <>
@@ -1447,10 +2780,10 @@ function Overview({
         <button className="button button-light" onClick={() => onNavigate("training")}>See my training <span>→</span></button>
       </div>
       <div className="stat-grid">
-        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" />
-        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" />
-        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" />
-        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} />
+        <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" onClick={() => onNavigate("training")} />
+        <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" onClick={() => onNavigate("diets")} />
+        <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" onClick={() => onNavigate("attendance")} />
+        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} onClick={() => onNavigate("payments")} />
       </div>
       <div className={`member-reminder${paymentStatus === "PAID" ? " reminder-paid" : ""}`}>
         <div className="reminder-symbol">{paymentStatus === "PAID" ? "✓" : "＄"}</div>
@@ -1466,19 +2799,20 @@ function Overview({
         <QuickCard icon="✳" title="Offers" text="See what’s new at your gym." onClick={() => onNavigate("offers")} />
         <QuickCard icon="◈" title="Equipment" text="Explore the tools you can use." onClick={() => onNavigate("equipment")} />
         <QuickCard icon="◷" title="Attendance" text="Keep your streak going." onClick={() => onNavigate("attendance")} />
+        <QuickCard icon="◎" title="Smart Muscle Explorer" text="Explore muscle groups and exercise ideas." onClick={() => onNavigate("smart-explorer")} />
       </div>
     </>
   );
 }
 
-function StatCard({ label, value, note, icon, tone }: { label: string; value: string | number; note: string; icon: string; tone: string }) {
+function StatCard({ label, value, note, icon, tone, onClick }: { label: string; value: string | number; note: string; icon: string; tone: string; onClick?: () => void }) {
   return (
-    <article className="stat-card">
+    <button type="button" className="stat-card" onClick={onClick} disabled={!onClick}>
       <div className={`stat-icon tone-${tone}`}>{icon}</div>
       <span className="stat-label">{label}</span>
       <strong className="stat-value">{value}</strong>
       <span className="stat-note">{note}</span>
-    </article>
+    </button>
   );
 }
 
@@ -1489,9 +2823,12 @@ function QuickCard({ icon, title, text, onClick }: { icon: string; title: string
 function ResourcePanel({
   module,
   role,
+  timeZone,
   records,
   members,
+  trainers,
   fees,
+  attendanceRange,
   draft,
   editing,
   busy,
@@ -1502,12 +2839,16 @@ function ResourcePanel({
   onUpdate,
   onDelete,
   onViewMemberProfile,
+  onExportError,
 }: {
   module: Module;
   role: Role;
+  timeZone: string;
   records: Row[];
   members: Row[];
+  trainers: Row[];
   fees: Row[];
+  attendanceRange?: AttendanceRangeControls;
   draft: Record<string, string>;
   editing: Row | null;
   busy: boolean;
@@ -1518,12 +2859,102 @@ function ResourcePanel({
   onUpdate: (resource: string, id: string, payload: unknown) => void;
   onDelete: (resource: string, id: string) => void;
   onViewMemberProfile: (row: Row) => void;
+  onExportError: (message: string) => void;
 }) {
+  const [memberSearch, setMemberSearch] = useState("");
+  const [trainerSearch, setTrainerSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
   const resource = moduleForResource(module);
   if (!resource) return null;
   const admin = role === "ADMIN";
+  const searchable = admin && (module === "members" || module === "trainer-management");
+  const search = module === "members" ? memberSearch : trainerSearch;
+  const filteredRecords = !searchable
+    ? records
+    : records.filter((row) =>
+        module === "members"
+          ? matchesSearch(
+              search,
+              row.name,
+              row.memberCode,
+              row.email,
+              row.fee?.name,
+              row.fee ? money(row.fee.amountCents) : undefined,
+              row.status,
+            )
+          : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
+      );
+  async function exportRecords(format: "csv" | "xlsx") {
+    const headers = tableHeaders(module, role);
+    const rows = filteredRecords.map((row) => {
+      if (module === "members") {
+        const fee = fees.find((option) => option.id === row.feeId);
+        return [
+          row.name ?? "Member",
+          row.memberCode ?? "—",
+          row.email ?? "",
+          fee ? `${fee.name} · ${money(fee.amountCents)}` : "No fee",
+          humanize(row.status ?? "—"),
+        ];
+      }
+      return [
+        row.name ?? "Trainer",
+        row.trainerCode ?? "—",
+        row.email ?? "",
+        row.phone || "—",
+        humanize(row.status ?? "—"),
+      ];
+    });
+    const fileName = `${module === "members" ? "members" : "trainers"}-${new Date().toISOString().slice(0, 10)}`;
+    setExporting(true);
+    try {
+      if (format === "csv") {
+        downloadCsv(headers, rows, `${fileName}.csv`);
+        return;
+      }
+
+      const ExcelJS = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet(module === "members" ? "Members" : "Trainers");
+      worksheet.addRow(headers);
+      worksheet.getRow(1).font = { bold: true };
+      worksheet.addRows(rows);
+      worksheet.columns.forEach((column, index) => {
+        column.width = Math.max(headers[index].length + 2, 18);
+      });
+      const buffer = await workbook.xlsx.writeBuffer();
+      downloadFile(
+        new Blob([buffer], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+        `${fileName}.xlsx`,
+      );
+    } catch (exportError) {
+      onExportError(exportError instanceof Error ? exportError.message : "Unable to export records.");
+    } finally {
+      setExporting(false);
+    }
+  }
+  const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
+  const canCreate = canManage || (role === "TRAINER" && module === "members");
+  const attendanceTotals = module === "attendance" && admin
+    ? {
+        visits: records.length,
+        members: new Set(records.map((row) => row.user?.id).filter(Boolean)).size,
+        present: records.filter((row) => !row.checkedOutAt).length,
+        averageMinutes: Math.round(
+          records
+            .filter((row) => typeof row.durationMinutes === "number")
+            .reduce((total, row) => total + (row.durationMinutes ?? 0), 0) /
+            Math.max(1, records.filter((row) => typeof row.durationMinutes === "number").length),
+        ),
+        qrVisits: records.filter((row) => row.attendanceMethod === "STATIC_QR").length,
+        manualVisits: records.filter((row) => row.attendanceMethod === "MANUAL").length,
+      }
+    : null;
   const emptyText: Record<string, string> = {
     members: "Your member list is ready for its first name.",
+    "trainer-management": "Add a trainer to manage training at your gym.",
     training: "No training plans here yet.",
     diets: "Diet guidance will show up here when it’s assigned.",
     attendance: "Your check-ins will appear here.",
@@ -1534,11 +2965,11 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {admin && (
+      {canCreate && module !== "attendance" && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
-            {editorFields(module, members, fees, draft, onField, Boolean(editing))}
+            {editorFields(module, members, trainers, fees, draft, onField, Boolean(editing), role, timeZone)}
             <button className="button button-primary" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : submitLabel(module)}</button>
           </form>
         </section>
@@ -1550,31 +2981,1220 @@ function ResourcePanel({
           <form onSubmit={onSubmit}><button className="button button-primary" disabled={busy}>{busy ? "Checking in..." : "Check in today"}</button></form>
         </section>
       )}
+      {module === "attendance" && admin && attendanceRange && (
+        <section className="section-card settings-card">
+          <form className="panel-title-row attendance-range-form" onSubmit={attendanceRange.onSubmit}>
+            <div><span className="card-kicker">MEMBER ATTENDANCE</span><h2>Choose date range</h2></div>
+            <div className="attendance-range-fields">
+              <label>
+                From Date
+                <input
+                  type="date"
+                  aria-label="Member attendance from date"
+                  max={attendanceRange.maxDate}
+                  required
+                  value={attendanceRange.fromDate}
+                  onChange={(event) => attendanceRange.onFromDateChange(event.target.value)}
+                />
+              </label>
+              <label>
+                To Date
+                <input
+                  type="date"
+                  aria-label="Member attendance to date"
+                  max={attendanceRange.maxDate}
+                  required
+                  value={attendanceRange.toDate}
+                  onChange={(event) => attendanceRange.onToDateChange(event.target.value)}
+                />
+              </label>
+              <button className="button button-primary" disabled={attendanceRange.loading}>View Attendance</button>
+              <button className="button button-outline" type="button" disabled={attendanceRange.loading} onClick={attendanceRange.onRefresh}>Refresh</button>
+            </div>
+          </form>
+          <small className="field-hint">Attendance dates follow your gym’s local timezone.</small>
+        </section>
+      )}
+      {attendanceTotals && (
+        <section className="attendance-summary-grid" aria-label="Attendance summary for the selected dates">
+          <div className="section-card attendance-summary-card"><span>Visits</span><strong>{attendanceTotals.visits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Unique members</span><strong>{attendanceTotals.members}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Currently checked in</span><strong>{attendanceTotals.present}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Average completed visit</span><strong>{attendanceTotals.averageMinutes} min</strong></div>
+          <div className="section-card attendance-summary-card"><span>Static QR visits</span><strong>{attendanceTotals.qrVisits}</strong></div>
+          <div className="section-card attendance-summary-card"><span>Manual visits</span><strong>{attendanceTotals.manualVisits}</strong></div>
+        </section>
+      )}
       {module === "payments" && role === "ADMIN" && (
-        <div className="policy-callout"><span>i</span><p><strong>{currentMonthLabel()}</strong> counts a member as paid only when a PAID record covers the full assigned fee. Partial, refunded, overdue, or unrecorded members remain unpaid.</p></div>
+        <div className="policy-callout"><span>i</span><p><strong>{currentMonthLabel(timeZone)}</strong> counts a member as paid only when a PAID record covers the full assigned fee. Partial, refunded, overdue, or unrecorded members remain unpaid.</p></div>
       )}
       <section className="section-card records-card">
         <div className="panel-title-row">
-          <div><span className="card-kicker">{admin ? "GYM RECORDS" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>
+          <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
+          {!searchable && <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>}
         </div>
-        {records.length === 0 ? <div className="empty-state"><span className="empty-mark">◌</span><strong>Nothing to show just yet</strong><p>{emptyText[module]}</p></div> : (
+        {searchable && (
+          <div className="platform-table-tools record-export-tools">
+            <input
+              className="platform-search-input"
+              type="search"
+              aria-label={module === "members" ? "Search members" : "Search trainers"}
+              placeholder={module === "members"
+                ? "Search by name, ID, email, fee, or status"
+                : "Search by name, trainer ID, email, contact, or status"}
+              value={search}
+              onChange={(event) => {
+                if (module === "members") setMemberSearch(event.target.value);
+                else setTrainerSearch(event.target.value);
+              }}
+            />
+            <div className="record-export-actions">
+              <span className="record-count">{filteredRecords.length} shown</span>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={exporting || filteredRecords.length === 0}
+                onClick={() => void exportRecords("xlsx")}
+              >
+                {exporting ? "Preparing..." : "Download Excel"}
+              </button>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={exporting || filteredRecords.length === 0}
+                onClick={() => void exportRecords("csv")}
+              >
+                {exporting ? "Preparing..." : "Download CSV"}
+              </button>
+            </div>
+          </div>
+        )}
+        {filteredRecords.length === 0 ? (
+          <div className="empty-state">
+            <span className="empty-mark">◌</span>
+            <strong>{searchable && records.length > 0 ? `No ${module === "members" ? "members" : "trainers"} found` : "Nothing to show just yet"}</strong>
+            <p>{searchable && records.length > 0 ? "Try a different search." : emptyText[module]}</p>
+          </div>
+        ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr>{tableHeaders(module, admin).map((header) => <th key={header}>{header}</th>)}{admin && <th className="actions-heading">Actions</th>}</tr></thead>
+              <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{canManage && <th className="actions-heading">Actions</th>}</tr></thead>
               <tbody>
-                {records.map((row) => (
+                {filteredRecords.map((row) => (
                   <tr key={row.id}>
-                    {tableCells(module, row, admin, fees, onUpdate)}
-                    {admin && <td className="row-actions">
+                    {tableCells(module, row, role, fees, onUpdate, timeZone)}
+                    {canManage && <td className="row-actions">
                       {module !== "attendance" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
                       {module === "members" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
+                      {module === "trainer-management" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
                       {module === "members" && <button className="action-button" onClick={() => onViewMemberProfile(row)}>View profile</button>}
                       {module === "fees" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { active: !row.active })}>{row.active ? "Deactivate" : "Activate"}</button>}
                       {module === "offers" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { enabled: !row.enabled })}>{row.enabled ? "Disable" : "Enable"}</button>}
                       {module === "payments" && row.status !== "PAID" && row.amountCents !== undefined && row.expectedCents !== undefined && row.amountCents >= row.expectedCents && <button className="action-button" onClick={() => onUpdate(resource, row.id, { status: "PAID" })}>Mark paid</button>}
                       {["training", "diets", "attendance", "offers", "equipment"].includes(module) && <button className="action-button action-warn" onClick={() => onDelete(resource, row.id)}>Delete</button>}
                     </td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ShiftManagementPanel({
+  role,
+  timeZone,
+  refreshKey,
+  onNotice,
+  onError,
+}: {
+  role: "ADMIN" | "TRAINER";
+  timeZone: string;
+  refreshKey: number;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [shifts, setShifts] = useState<ShiftRecord[]>([]);
+  const [members, setMembers] = useState<Row[]>([]);
+  const [trainers, setTrainers] = useState<Row[]>([]);
+  const [draft, setDraft] = useState<ShiftDraft>(emptyShiftDraft);
+  const [editing, setEditing] = useState<ShiftRecord | null>(null);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const admin = role === "ADMIN";
+  const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
+  const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  const loadData = useCallback(async () => {
+    const trainerRequest = role === "ADMIN"
+      ? apiRequest<{ records: Row[] }>("/api/records/trainers")
+      : Promise.resolve({ records: [] as Row[] });
+    const memberRequest = role === "TRAINER"
+      ? apiRequest<{ records: Row[] }>("/api/records/members")
+      : Promise.resolve({ records: [] as Row[] });
+    const [shiftResult, memberResult, trainerResult] = await Promise.all([
+      apiRequest<{ shifts: ShiftRecord[] }>("/api/shifts"),
+      memberRequest,
+      trainerRequest,
+    ]);
+    setShifts(shiftResult.shifts);
+    setMembers(memberResult.records);
+    setTrainers(trainerResult.records);
+  }, [role]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(loadData)
+      .catch((requestError: unknown) => {
+        if (active) onError(requestError instanceof Error ? requestError.message : "Unable to load shifts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [loadData, onError, refreshKey]);
+
+  async function saveShift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(
+        editing ? `/api/shifts/${editing.id}` : "/api/shifts",
+        editing ? "PATCH" : "POST",
+        {
+          ...draft,
+          scheduledDate: draft.scheduledDate || null,
+          weekdays: shiftWeekdays
+            .map((day) => day.value)
+            .filter((day) => draft.weekdays.includes(day)),
+        },
+      );
+      onNotice(editing ? "Shift updated." : "Shift created and assigned to the Trainer.");
+      setDraft({ ...emptyShiftDraft, weekdays: [] });
+      setEditing(null);
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to save this shift.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editShift(shift: ShiftRecord) {
+    setEditing(shift);
+    setDraft({
+      name: shift.name,
+      trainerId: shift.trainerId,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      scheduledDate: shift.scheduledDate ?? "",
+      weekdays: [...shift.weekdays],
+      notes: shift.notes,
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function setShiftActive(shift: ShiftRecord) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/shifts/${shift.id}`, "PATCH", { active: !shift.active });
+      onNotice(shift.active ? "Shift deactivated." : "Shift activated.");
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to update this shift.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignMember(shift: ShiftRecord) {
+    const memberId = assignmentDrafts[shift.id];
+    if (!memberId) return;
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/shifts/${shift.id}/members`, "POST", { memberId });
+      setAssignmentDrafts((current) => ({ ...current, [shift.id]: "" }));
+      onNotice("Member assigned to shift.");
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to assign this member.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(shift: ShiftRecord, member: ShiftRecord["assignments"][number]["member"]) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/shifts/${shift.id}/members`, "DELETE", { memberId: member.id });
+      onNotice(`${member.name} removed from shift.`);
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to remove this member.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="shift-management-layout">
+      {admin && (
+        <section className="section-card editor-card">
+          <div className="panel-title-row">
+            <div>
+              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
+              <h2>{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
+              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+            </div>
+            {editing && <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft({ ...emptyShiftDraft, weekdays: [] }); }}>Cancel edit</button>}
+          </div>
+          <form className="editor-form" onSubmit={(event) => void saveShift(event)}>
+            <label className="field">
+              <span>Shift name</span>
+              <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
+            </label>
+            <label className="field">
+              <span>Trainer</span>
+              <select required value={draft.trainerId} onChange={(event) => setDraft({ ...draft, trainerId: event.target.value })}>
+                <option value="">Select an active Trainer</option>
+                {activeTrainers.map((trainer) => <option key={trainer.id} value={trainer.id}>{trainer.name ?? trainer.email ?? "Trainer"}{trainer.trainerCode ? ` · ${trainer.trainerCode}` : ""}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Start time</span>
+              <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
+            </label>
+            <label className="field">
+              <span>End time</span>
+              <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
+            </label>
+            <label className="field">
+              <span>Specific date (optional)</span>
+              <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
+            </label>
+            <div className="field field-span">
+              <span>Repeats on (optional)</span>
+              <div className="shift-weekday-grid">
+                {shiftWeekdays.map((day) => (
+                  <label className="check-field" key={day.value}>
+                    <input
+                      type="checkbox"
+                      checked={draft.weekdays.includes(day.value)}
+                      onChange={(event) => setDraft({
+                        ...draft,
+                        weekdays: event.target.checked
+                          ? [...draft.weekdays, day.value]
+                          : draft.weekdays.filter((weekday) => weekday !== day.value),
+                      })}
+                    />
+                    <span>{day.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <label className="field field-span">
+              <span>Notes (optional)</span>
+              <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
+            </label>
+            <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
+              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+            </button>
+            {activeTrainers.length === 0 && <p className="field-hint">Create an active Trainer account before adding a shift.</p>}
+          </form>
+        </section>
+      )}
+
+      <section className="shift-list">
+        {loading ? (
+          <div className="empty-state">Loading shifts...</div>
+        ) : shifts.length === 0 ? (
+          <div className="empty-state">
+            <strong>{admin ? "No shifts created yet" : "No shifts assigned to you"}</strong>
+            <p>{admin ? "Create a shift and assign it to an active Trainer." : "Your Gym Admin can assign shifts to you."}</p>
+          </div>
+        ) : shifts.map((shift) => {
+          const assignedIds = new Set(shift.assignments.map((assignment) => assignment.memberId));
+          const availableMembers = activeMembers.filter((member) => !assignedIds.has(member.id));
+          return (
+            <section className="section-card shift-card" key={shift.id}>
+              <div className="panel-title-row">
+                <div>
+                  <span className="card-kicker">{shift.trainer.trainerCode ?? "TRAINER"} · {shiftScheduleText(shift)}</span>
+                  <h2>{shift.name}</h2>
+                  {admin && <p className="field-hint">Trainer: {shift.trainer.name}</p>}
+                </div>
+                <div className="shift-management-actions">
+                  <span className={`status-pill ${shift.active ? "status-good" : "status-muted"}`}><i />{shift.active ? "Active" : "Inactive"}</span>
+                  {admin && (
+                    <>
+                      <button className="action-button" type="button" onClick={() => editShift(shift)}>Edit</button>
+                      <button className="action-button" type="button" disabled={busy} onClick={() => void setShiftActive(shift)}>{shift.active ? "Deactivate" : "Activate"}</button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {shift.notes && <p className="shift-notes">{shift.notes}</p>}
+              {!admin && (
+                <>
+                  <div className="shift-assignment-heading">
+                    <div><span className="card-kicker">ASSIGNED MEMBERS</span><strong>{shift.assignments.length} {shift.assignments.length === 1 ? "member" : "members"}</strong></div>
+                  </div>
+                  <form className="shift-assignment-controls" onSubmit={(event) => { event.preventDefault(); void assignMember(shift); }}>
+                    <label className="field">
+                      <span>Assign an active Member</span>
+                      <select
+                        required
+                        disabled={busy || !shift.active || availableMembers.length === 0}
+                        value={assignmentDrafts[shift.id] ?? ""}
+                        onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [shift.id]: event.target.value }))}
+                      >
+                        <option value="">{availableMembers.length ? "Select a member" : "No unassigned active members"}</option>
+                        {availableMembers.map((member) => (
+                          <option key={member.id} value={member.id}>
+                            {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="button button-outline" disabled={busy || !shift.active || availableMembers.length === 0}>
+                      {busy ? "Saving..." : "Assign member"}
+                    </button>
+                  </form>
+                  {shift.assignments.length === 0 ? (
+                    <p className="field-hint">No members are assigned to this shift.</p>
+                  ) : (
+                    <ul className="shift-assignment-list">
+                      {shift.assignments.map((assignment) => (
+                        <li key={assignment.id}>
+                          <span>
+                            <strong>{assignment.member.name}</strong>
+                            {assignment.member.memberCode && <small>{assignment.member.memberCode}</small>}
+                            {assignment.member.status !== "ACTIVE" && <small className="status-muted-text">Inactive member</small>}
+                          </span>
+                          <button className="action-button action-warn" type="button" disabled={busy} onClick={() => void removeMember(shift, assignment.member)}>Remove</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </section>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
+function MemberShiftSchedulePanel({
+  timeZone,
+  onError,
+}: {
+  timeZone: string;
+  onError: (message: string) => void;
+}) {
+  const [trainerShifts, setTrainerShifts] = useState<MemberTrainerShiftRecord[]>([]);
+  const [memberShifts, setMemberShifts] = useState<MemberShiftPortalRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(() => Promise.all([
+        apiRequest<{ shifts: MemberTrainerShiftRecord[] }>("/api/shifts"),
+        apiRequest<{ shifts: MemberShiftPortalRecord[] }>("/api/member-shifts"),
+      ]))
+      .then(([trainerResult, memberResult]) => {
+        if (active) {
+          setTrainerShifts(trainerResult.shifts);
+          setMemberShifts(memberResult.shifts);
+        }
+      })
+      .catch((requestError: unknown) => {
+        if (active) onError(requestError instanceof Error ? requestError.message : "Unable to load your assigned shifts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [onError]);
+
+  const shifts = [
+    ...trainerShifts.map((shift) => ({
+      ...shift,
+      kind: "Trainer shift",
+      managerLabel: "Trainer",
+      managerName: shift.trainer.name,
+      managerDetail: shift.trainer.trainerCode,
+    })),
+    ...memberShifts.map((shift) => ({
+      ...shift,
+      kind: "Member shift",
+      managerLabel: "Created by",
+      managerName: shift.createdBy.name,
+      managerDetail: humanize(shift.createdBy.role),
+    })),
+  ];
+
+  return (
+    <section className="section-card member-shift-panel">
+      <div className="panel-title-row">
+        <div><span className="card-kicker">MY SCHEDULE</span><h2>Assigned shifts</h2></div>
+        <span className="field-hint">Times use your gym timezone ({timeZone}).</span>
+      </div>
+      {loading ? (
+        <div className="empty-state">Loading your shifts...</div>
+      ) : shifts.length === 0 ? (
+        <div className="empty-state">
+          <strong>No shifts assigned yet</strong>
+          <p>Your assigned shift schedule will appear here.</p>
+        </div>
+      ) : (
+        <div className="shift-list">
+          {shifts.map((shift) => (
+            <article className="section-card shift-card" key={shift.id}>
+              <div className="panel-title-row">
+                <div><span className="card-kicker">{shift.kind.toUpperCase()}</span><h3>{shift.name}</h3></div>
+                <span className={`status-pill ${shift.active ? "status-good" : "status-muted"}`}>
+                  <i />{shift.active ? "Active" : "Inactive"}
+                </span>
+              </div>
+              <dl className="member-shift-details">
+                <div>
+                  <dt>{shift.managerLabel}</dt>
+                  <dd>{shift.managerName}{shift.managerDetail ? ` · ${shift.managerDetail}` : ""}</dd>
+                </div>
+                <div>
+                  <dt>Schedule</dt>
+                  <dd>{shiftScheduleText(shift)}</dd>
+                </div>
+              </dl>
+              {shift.notes && <p className="shift-notes">{shift.notes}</p>}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MemberShiftManagementPanel({
+  role,
+  timeZone,
+  onNotice,
+  onError,
+}: {
+  role: "ADMIN" | "TRAINER";
+  timeZone: string;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [shifts, setShifts] = useState<MemberShiftRecord[]>([]);
+  const [members, setMembers] = useState<Row[]>([]);
+  const [draft, setDraft] = useState<MemberShiftDraft>(emptyMemberShiftDraft);
+  const [editing, setEditing] = useState<MemberShiftRecord | null>(null);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const admin = role === "ADMIN";
+  const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  const loadData = useCallback(async () => {
+    const [shiftResult, memberResult] = await Promise.all([
+      apiRequest<{ shifts: MemberShiftRecord[] }>("/api/member-shifts"),
+      apiRequest<{ records: Row[] }>("/api/records/members"),
+    ]);
+    setShifts(shiftResult.shifts);
+    setMembers(memberResult.records);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(loadData)
+      .catch((requestError: unknown) => {
+        if (active) onError(requestError instanceof Error ? requestError.message : "Unable to load member shifts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [loadData, onError]);
+
+  async function saveMemberShift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(
+        editing ? `/api/member-shifts/${editing.id}` : "/api/member-shifts",
+        editing ? "PATCH" : "POST",
+        {
+          ...draft,
+          scheduledDate: draft.scheduledDate || null,
+          weekdays: shiftWeekdays
+            .map((day) => day.value)
+            .filter((day) => draft.weekdays.includes(day)),
+        },
+      );
+      onNotice(editing ? "Member shift updated." : "Member shift created.");
+      setDraft(emptyMemberShiftDraft);
+      setEditing(null);
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to save this member shift.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editMemberShift(shift: MemberShiftRecord) {
+    setEditing(shift);
+    setDraft({
+      name: shift.name,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      scheduledDate: shift.scheduledDate ?? "",
+      weekdays: [...shift.weekdays],
+      notes: shift.notes,
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function setMemberShiftActive(shift: MemberShiftRecord) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/member-shifts/${shift.id}`, "PATCH", { active: !shift.active });
+      onNotice(shift.active ? "Member shift deactivated." : "Member shift activated.");
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to update this member shift.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignMember(shift: MemberShiftRecord) {
+    const memberId = assignmentDrafts[shift.id];
+    if (!memberId) return;
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/member-shifts/${shift.id}/members`, "POST", { memberId });
+      setAssignmentDrafts((current) => ({ ...current, [shift.id]: "" }));
+      onNotice("Member assigned to shift.");
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to assign this member.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(shift: MemberShiftRecord, member: MemberShiftRecord["assignments"][number]["member"]) {
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/member-shifts/${shift.id}/members`, "DELETE", { memberId: member.id });
+      onNotice(`${member.name} removed from member shift.`);
+      await loadData();
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to remove this member.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="shift-management-layout">
+      <section className="section-card editor-card">
+        <div className="panel-title-row">
+          <div>
+            <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
+            <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
+            <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+          </div>
+          {editing && (
+            <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
+              Cancel edit
+            </button>
+          )}
+        </div>
+        <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
+          <label className="field">
+            <span>Shift name</span>
+            <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
+          </label>
+          <label className="field">
+            <span>Start time</span>
+            <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
+          </label>
+          <label className="field">
+            <span>End time</span>
+            <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
+          </label>
+          <label className="field">
+            <span>Specific date (optional)</span>
+            <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
+          </label>
+          <div className="field field-span">
+            <span>Repeat on (optional)</span>
+            <div className="shift-weekday-grid">
+              {shiftWeekdays.map((day) => (
+                <label className="check-field" key={day.value}>
+                  <input
+                    type="checkbox"
+                    checked={draft.weekdays.includes(day.value)}
+                    onChange={(event) => setDraft({
+                      ...draft,
+                      weekdays: event.target.checked
+                        ? [...draft.weekdays, day.value]
+                        : draft.weekdays.filter((weekday) => weekday !== day.value),
+                    })}
+                  />
+                  <span>{day.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <label className="field field-span">
+            <span>Notes (optional)</span>
+            <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
+          </label>
+          <button className="button button-primary" disabled={busy}>
+            {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+          </button>
+        </form>
+      </section>
+
+      <section className="shift-list">
+        {loading ? (
+          <div className="empty-state">Loading member shifts...</div>
+        ) : shifts.length === 0 ? (
+          <div className="empty-state">
+            <strong>No member shifts created yet</strong>
+            <p>Create a shift, then assign active Members from your gym.</p>
+          </div>
+        ) : shifts.map((shift) => {
+          const assignedIds = new Set(shift.assignments.map((assignment) => assignment.memberId));
+          const availableMembers = activeMembers.filter((member) => !assignedIds.has(member.id));
+          return (
+            <section className="section-card shift-card" key={shift.id}>
+              <div className="panel-title-row">
+                <div>
+                  <span className="card-kicker">{shiftScheduleText(shift)}</span>
+                  <h2>{shift.name}</h2>
+                  {admin && <p className="field-hint">Created by: {shift.createdBy.name} · {humanize(shift.createdBy.role)}</p>}
+                </div>
+                <div className="shift-management-actions">
+                  <span className={`status-pill ${shift.active ? "status-good" : "status-muted"}`}><i />{shift.active ? "Active" : "Inactive"}</span>
+                  <button className="action-button" type="button" onClick={() => editMemberShift(shift)}>Edit</button>
+                  <button className="action-button" type="button" disabled={busy} onClick={() => void setMemberShiftActive(shift)}>{shift.active ? "Deactivate" : "Activate"}</button>
+                </div>
+              </div>
+              {shift.notes && <p className="shift-notes">{shift.notes}</p>}
+              <div className="shift-assignment-heading">
+                <div><span className="card-kicker">ASSIGNED MEMBERS</span><strong>{shift.assignments.length} {shift.assignments.length === 1 ? "member" : "members"}</strong></div>
+              </div>
+              <form className="shift-assignment-controls" onSubmit={(event) => { event.preventDefault(); void assignMember(shift); }}>
+                <label className="field">
+                  <span>Assign an active Member</span>
+                  <select
+                    required
+                    disabled={busy || !shift.active || availableMembers.length === 0}
+                    value={assignmentDrafts[shift.id] ?? ""}
+                    onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [shift.id]: event.target.value }))}
+                  >
+                    <option value="">{availableMembers.length ? "Select a member" : "No unassigned active members"}</option>
+                    {availableMembers.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="button button-outline" disabled={busy || !shift.active || availableMembers.length === 0}>
+                  {busy ? "Saving..." : "Assign member"}
+                </button>
+              </form>
+              {shift.assignments.length === 0 ? (
+                <p className="field-hint">No members are assigned to this shift.</p>
+              ) : (
+                <ul className="shift-assignment-list">
+                  {shift.assignments.map((assignment) => (
+                    <li key={assignment.id}>
+                      <span>
+                        <strong>{assignment.member.name}</strong>
+                        {assignment.member.memberCode && <small>{assignment.member.memberCode}</small>}
+                        {assignment.member.status !== "ACTIVE" && <small className="status-muted-text">Inactive member</small>}
+                      </span>
+                      <button className="action-button action-warn" type="button" disabled={busy} onClick={() => void removeMember(shift, assignment.member)}>Remove</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
+function shiftScheduleText(shift: Pick<ShiftRecord, "scheduledDate" | "weekdays" | "startTime" | "endTime">): string {
+  const schedule = [
+    shift.scheduledDate ? `Date ${shift.scheduledDate}` : "",
+    shift.weekdays.length ? shift.weekdays.map(humanize).join(", ") : "",
+  ].filter(Boolean).join(" · ") || "Flexible schedule";
+  const overnight = shift.endTime < shift.startTime ? " (+1 day)" : "";
+  return `${schedule} · ${shift.startTime}–${shift.endTime}${overnight}`;
+}
+
+function attendanceDateForTimeZone(timeZone: string): string {
+  return calendarDateForTimeZone(new Date(), timeZone);
+}
+
+function attendanceMinutes(
+  record: AttendanceSessionRecord,
+  activeAttendanceId: string | null,
+  now: number,
+): number {
+  const start = new Date(record.checkedInAt).getTime();
+  const end = record.checkedOutAt
+    ? new Date(record.checkedOutAt).getTime()
+    : record.id === activeAttendanceId
+      ? now
+      : start;
+  return Math.max(0, Math.round((end - start) / 60_000));
+}
+
+function formatAttendanceDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+}
+
+function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Principal; trainers: Row[] }) {
+  const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const today = attendanceDateForTimeZone(timeZone);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const [fromDate, setFromDate] = useState(monthStart);
+  const [toDate, setToDate] = useState(today);
+  const [appliedFromDate, setAppliedFromDate] = useState(monthStart);
+  const [appliedToDate, setAppliedToDate] = useState(today);
+  const [data, setData] = useState<AdminTrainerAttendanceData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [checkInBusy, setCheckInBusy] = useState(false);
+  const [now, setNow] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selectedTrainerId, setSelectedTrainerId] = useState("");
+
+  const loadAttendance = useCallback(async () => {
+    const query = `from=${encodeURIComponent(appliedFromDate)}&to=${encodeURIComponent(appliedToDate)}`;
+    return apiRequest<AdminTrainerAttendanceData>(`/api/gym/trainer-attendance?${query}`);
+  }, [appliedFromDate, appliedToDate]);
+
+  useEffect(() => {
+    let active = true;
+    loadAttendance()
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : "Unable to load trainer attendance.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [loadAttendance]);
+
+  const hasOpenAttendance = data?.records.some((record) => !record.checkedOutAt) ?? false;
+  useEffect(() => {
+    if (!hasOpenAttendance) return;
+    const initialUpdate = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      window.clearInterval(timer);
+    };
+  }, [hasOpenAttendance]);
+
+  function applyDateRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (fromDate > toDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
+    setError("");
+    if (fromDate === appliedFromDate && toDate === appliedToDate) {
+      void refresh();
+      return;
+    }
+    setLoading(true);
+    setData(null);
+    setAppliedFromDate(fromDate);
+    setAppliedToDate(toDate);
+  }
+
+  async function refresh() {
+    setError("");
+    setLoading(true);
+    setData(null);
+    try {
+      setData(await loadAttendance());
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to refresh trainer attendance.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function recordTrainerCheckIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedTrainerId) return;
+    setError("");
+    setNotice("");
+    setCheckInBusy(true);
+    try {
+      await apiRequest("/api/gym/trainer-attendance", "POST", { trainerId: selectedTrainerId });
+      setNow(Date.now());
+      const trainerName = trainers.find((trainer) => trainer.id === selectedTrainerId)?.name ?? "Trainer";
+      if (appliedFromDate <= today && today <= appliedToDate) {
+        setNotice(`${trainerName} checked in.`);
+        await refresh();
+      } else {
+        setNotice(`${trainerName} checked in. Choose a date range that includes ${formatAttendanceDate(today)} to view the record.`);
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to record trainer check-in.");
+    } finally {
+      setCheckInBusy(false);
+    }
+  }
+
+  return (
+    <div className="resource-layout">
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+      <section className="section-card editor-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">ADD TO YOUR GYM</span><h2>Record a trainer check-in</h2></div>
+        </div>
+        {trainers.length === 0 ? (
+          <div className="empty-state"><strong>No active trainers available</strong><p>Create or reactivate a trainer account before recording attendance.</p></div>
+        ) : (
+          <form className="editor-form" onSubmit={(event) => void recordTrainerCheckIn(event)}>
+            <label className="field field-span">
+              <span>Trainer <b aria-label="Required">*</b></span>
+              <select required value={selectedTrainerId} onChange={(event) => setSelectedTrainerId(event.target.value)}>
+                <option value="">Choose a trainer</option>
+                {trainers.map((trainer) => (
+                  <option key={trainer.id} value={trainer.id}>{trainer.name ?? trainer.email ?? "Trainer"}</option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-primary" disabled={checkInBusy || !selectedTrainerId}>
+              {checkInBusy ? "Recording check-in..." : "Record check-in"}
+            </button>
+          </form>
+        )}
+      </section>
+      <section className="section-card settings-card">
+        <form className="panel-title-row attendance-range-form" onSubmit={applyDateRange}>
+          <div><span className="card-kicker">TRAINER ATTENDANCE</span><h2>Choose date range</h2></div>
+          <div className="attendance-range-fields">
+            <label>
+              From Date
+              <input type="date" aria-label="From Date" max={today} required value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label>
+              To Date
+              <input type="date" aria-label="To Date" max={today} required value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+            <button className="button button-primary" disabled={loading}>View Attendance</button>
+            <button className="button button-outline" type="button" disabled={loading} onClick={() => void refresh()}>Refresh</button>
+          </div>
+        </form>
+        <small className="field-hint">Attendance dates follow {principal.gymName ?? "your gym"}’s local timezone.</small>
+      </section>
+
+      <section className="section-card records-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">TRAINER RECORDS</span><h2>{formatAttendanceDate(appliedFromDate)} – {formatAttendanceDate(appliedToDate)}</h2></div>
+          {!loading && <span className="record-count">{data?.records.length ?? 0} records</span>}
+        </div>
+        {loading ? (
+          <div className="empty-state"><span className="spinner" /> Loading trainer attendance…</div>
+        ) : !data ? (
+          <div className="empty-state"><strong>Trainer attendance is unavailable</strong><p>Try refreshing the selected date range.</p></div>
+        ) : data.records.length === 0 ? (
+          <div className="empty-state"><strong>No trainer attendance recorded</strong><p>Trainer check-in and checkout records for this date range will appear here.</p></div>
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>Trainer</th><th>Trainer ID</th><th>Gym date</th><th>Checked in</th><th>Checked out</th><th>Working hours</th></tr></thead>
+                <tbody>
+                  {data.records.map((record) => (
+                    <tr key={record.id}>
+                      <td><strong>{record.trainer.name}</strong><small>{record.trainer.email}</small></td>
+                      <td>{record.trainer.trainerCode}</td>
+                      <td>{formatAttendanceDate(record.localDate)}</td>
+                      <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
+                      <td>{record.checkedOutAt ? formatDateTimeForTimeZone(record.checkedOutAt, timeZone) : <span className="status-pill status-good"><i />In progress</span>}</td>
+                      <td>{formatAttendanceDuration(attendanceMinutes(record, record.checkedOutAt ? null : record.id, now))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {data.hasMore && <p className="field-hint">Showing the 500 most recent records. Narrow the date range to see older attendance.</p>}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function TrainerAttendancePanel({ principal }: { principal: Principal }) {
+  return <PersonalAttendancePanel principal={principal} apiPath="/api/trainer/attendance" />;
+}
+
+function MemberAttendancePanel({ principal }: { principal: Principal }) {
+  return <PersonalAttendancePanel principal={principal} apiPath="/api/member/attendance" />;
+}
+
+function PersonalAttendancePanel({
+  principal,
+  apiPath,
+}: {
+  principal: Principal;
+  apiPath: string;
+}) {
+  const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
+  const today = attendanceDateForTimeZone(timeZone);
+  const [fromDate, setFromDate] = useState(`${today.slice(0, 7)}-01`);
+  const [toDate, setToDate] = useState(today);
+  const [appliedFromDate, setAppliedFromDate] = useState(`${today.slice(0, 7)}-01`);
+  const [appliedToDate, setAppliedToDate] = useState(today);
+  const [summaryVisible, setSummaryVisible] = useState(false);
+  const [data, setData] = useState<PersonalAttendanceData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const openAttendanceId = data?.openAttendance?.id;
+
+  const loadAttendance = useCallback(async () => {
+    return apiRequest<PersonalAttendanceData>(
+      `${apiPath}?from=${encodeURIComponent(appliedFromDate)}&to=${encodeURIComponent(appliedToDate)}`,
+    );
+  }, [apiPath, appliedFromDate, appliedToDate]);
+
+  useEffect(() => {
+    let active = true;
+    loadAttendance()
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : "Unable to load attendance.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [loadAttendance]);
+
+  useEffect(() => {
+    if (!openAttendanceId) return;
+    const initialUpdate = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      window.clearInterval(timer);
+    };
+  }, [openAttendanceId]);
+
+  function applyDateRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (fromDate > toDate) {
+      setError("Start date must be on or before end date.");
+      return;
+    }
+    setError("");
+    setSummaryVisible(true);
+    if (fromDate === appliedFromDate && toDate === appliedToDate) {
+      if (data?.from !== fromDate || data.to !== toDate) void refresh();
+      return;
+    }
+    setAppliedFromDate(fromDate);
+    setAppliedToDate(toDate);
+    setLoading(true);
+  }
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      setData(await loadAttendance());
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to refresh attendance.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function checkOut() {
+    if (!data?.openAttendance) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiRequest(
+        `${apiPath}/${encodeURIComponent(data.openAttendance.id)}`,
+        "PATCH",
+        {},
+      );
+      setNotice("You are checked out.");
+      setNow(Date.now());
+      setError("");
+      await refresh();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to check out.");
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const dataMatchesRange = data?.from === appliedFromDate && data.to === appliedToDate;
+  const rangeRecords = dataMatchesRange ? data.records : [];
+  const daysPresent = new Set(rangeRecords.map((record) => record.localDate)).size;
+  const workingMinutes = rangeRecords.reduce(
+    (total, record) => total + attendanceMinutes(record, data?.openAttendance?.id ?? null, now),
+    0,
+  );
+  const checkedInStatus = data?.openAttendance
+    ? "Checked in"
+    : data?.todayAttendance
+    ? data.todayAttendance.checkedOutAt ? "Completed" : "Checked in"
+    : "Not checked in";
+
+  return (
+    <div className="resource-layout">
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+      <section className="section-card settings-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">DAILY ATTENDANCE · {data?.today ?? "GYM LOCAL DATE"}</span><h2>Today’s attendance</h2></div>
+          <span className={`status-pill ${data?.todayAttendance ? "status-good" : "status-muted"}`}><i />{checkedInStatus}</span>
+        </div>
+        {data?.openAttendance && (
+          <p className="muted">
+            Open shift started {formatDateTimeForTimeZone(data.openAttendance.checkedInAt, timeZone)}
+            {data.openAttendance.localDate !== data.today ? ` · ${data.openAttendance.localDate}` : ""}.
+          </p>
+        )}
+        {!data?.openAttendance && data?.todayAttendance?.checkedOutAt && (
+          <p className="muted">You checked out at {formatDateTimeForTimeZone(data.todayAttendance.checkedOutAt, timeZone)}.</p>
+        )}
+        <div className="form-actions">
+          {data?.openAttendance ? (
+            <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkOut()}>
+              {busy ? "Checking out..." : "Check out"}
+            </button>
+          ) : <p className="field-hint">To check in, scan the static attendance QR code displayed at your gym entrance.</p>}
+          <button className="button button-outline" type="button" disabled={busy || loading} onClick={() => void refresh()}>
+            Refresh attendance
+          </button>
+        </div>
+        <small className="field-hint">Attendance dates follow {principal.gymName ?? "your gym"}’s local timezone.</small>
+      </section>
+
+      <section className="section-card settings-card">
+        <form className="panel-title-row attendance-range-form" onSubmit={applyDateRange}>
+          <div><span className="card-kicker">ATTENDANCE SUMMARY</span><h2>Choose date range</h2></div>
+          <div className="attendance-range-fields">
+            <label>
+              From Date
+              <input
+                type="date"
+                aria-label="From Date"
+                max={today}
+                required
+                value={fromDate}
+                onChange={(event) => {
+                  setFromDate(event.target.value);
+                  setSummaryVisible(false);
+                }}
+              />
+            </label>
+            <label>
+              To Date
+              <input
+                type="date"
+                aria-label="To Date"
+                max={today}
+                required
+                value={toDate}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  setSummaryVisible(false);
+                }}
+              />
+            </label>
+            <button className="button button-outline" type="submit" disabled={loading || busy || !fromDate || !toDate}>
+              View Summary
+            </button>
+          </div>
+        </form>
+        {summaryVisible && loading && (
+          <div className="empty-state"><span className="spinner" /> Generating attendance summary…</div>
+        )}
+        {summaryVisible && !loading && dataMatchesRange && (
+          <div className="stat-grid">
+            <StatCard label="Days present" value={daysPresent} note={`${formatAttendanceDate(appliedFromDate)} – ${formatAttendanceDate(appliedToDate)}`} icon="◷" tone="blue" />
+            <StatCard label="Working hours" value={formatAttendanceDuration(workingMinutes)} note="Based on check-in and checkout times" icon="↗" tone="green" />
+          </div>
+        )}
+      </section>
+
+      <section className="section-card records-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">ATTENDANCE HISTORY</span><h2>{formatAttendanceDate(appliedFromDate)} – {formatAttendanceDate(appliedToDate)}</h2></div>
+          <span className="record-count">{rangeRecords.length} {rangeRecords.length === 1 ? "day" : "days"}</span>
+        </div>
+        {loading ? <div className="empty-state"><span className="spinner" /> Loading attendance…</div> : rangeRecords.length === 0 ? (
+          <div className="empty-state"><strong>No attendance recorded</strong><p>Check-in and checkout history for this date range will appear here.</p></div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>Gym date</th><th>{principal.role === "TRAINER" ? "Trainer ID" : "Member ID"}</th><th>Check-in</th><th>Check-out</th><th>Working time</th></tr></thead>
+              <tbody>
+                {rangeRecords.map((record) => (
+                  <tr key={record.id}>
+                    <td>{formatAttendanceDate(record.localDate)}</td>
+                    <td>{principal.role === "TRAINER" ? principal.trainerCode ?? "—" : principal.memberCode ?? "—"}</td>
+                    <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
+                    <td>{record.checkedOutAt ? formatDateTimeForTimeZone(record.checkedOutAt, timeZone) : record.id === data?.openAttendance?.id ? "In progress" : "Not recorded"}</td>
+                    <td>{formatAttendanceDuration(attendanceMinutes(record, data?.openAttendance?.id ?? null, now))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1722,6 +4342,7 @@ function editorTitle(module: Module, editing: boolean): string {
   if (editing) return `Update ${singularLabel(module)}`;
   const titlesByModule: Partial<Record<Module, string>> = {
     members: "Create a member account",
+    "trainer-management": "Create a trainer account",
     training: "Create a training plan",
     diets: "Add diet guidance",
     attendance: "Record a member check-in",
@@ -1736,10 +4357,13 @@ function editorTitle(module: Module, editing: boolean): string {
 function editorFields(
   module: Module,
   members: Row[],
+  trainers: Row[],
   fees: Row[],
   draft: Record<string, string>,
   onField: (name: string, value: string) => void,
   editing: boolean,
+  role: Role,
+  timeZone: string,
 ) {
   const input = (name: string, label: string, options: { type?: string; required?: boolean; placeholder?: string; min?: string; minLength?: number; step?: string; autoComplete?: string } = {}) => (
     <label className="field" key={name}><span>{label}</span><input type={options.type ?? "text"} required={options.required ?? true} placeholder={options.placeholder} min={options.min} minLength={options.minLength} step={options.step} autoComplete={options.autoComplete} value={draft[name] ?? ""} onChange={(event) => onField(name, event.target.value)} /></label>
@@ -1749,6 +4373,45 @@ function editorFields(
   );
   const select = (name: string, label: string, choices: Array<{ id: string; name: string }>, placeholder: string) => (
     <label className="field" key={name}><span>{label}</span><select required value={draft[name] ?? ""} onChange={(event) => onField(name, event.target.value)}><option value="">{placeholder}</option>{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
+  );
+  const presetTitleField = (fieldId: string, options: string[], placeholder: string) => (
+    <div className="field" key={`${fieldId}-choice`}>
+      <label htmlFor={fieldId}>Title</label>
+      <div className="preset-title-control">
+        {draft.titleChoice === "Custom" ? (
+          <input
+            id={fieldId}
+            required
+            placeholder={placeholder}
+            value={draft.title ?? ""}
+            onChange={(event) => onField("title", event.target.value)}
+          />
+        ) : (
+          <select
+            id={fieldId}
+            required
+            value={draft.titleChoice ?? ""}
+            onChange={(event) => {
+              onField("titleChoice", event.target.value);
+              onField("title", event.target.value);
+            }}
+          >
+            <option value="">Select a title</option>
+            {options.map((title) => <option key={title} value={title}>{title}</option>)}
+          </select>
+        )}
+        <button
+          className="button button-outline"
+          type="button"
+          onClick={() => {
+            onField("titleChoice", draft.titleChoice === "Custom" ? "" : "Custom");
+            onField("title", "");
+          }}
+        >
+          {draft.titleChoice === "Custom" ? "Use presets" : "Custom"}
+        </button>
+      </div>
+    </div>
   );
   const fields: React.ReactNode[] = [];
 
@@ -1762,10 +4425,46 @@ function editorFields(
     fields.push(
       <label className="field" key="feeId"><span>Membership fee</span><select value={draft.feeId ?? ""} onChange={(event) => onField("feeId", event.target.value)}><option value="">Not assigned</option>{fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name} · {money(fee.amountCents)}</option>)}</select></label>,
     );
+  } else if (module === "trainer-management") {
+    fields.push(input("name", "Full name", { placeholder: "e.g. Maya Chen" }));
+    fields.push(input("email", "Email address", { type: "email", placeholder: "maya@example.com" }));
+    fields.push(input("phone", "Contact number (optional)", { type: "tel", placeholder: "+1 555 123 4567", required: false, autoComplete: "tel" }));
+    fields.push(input("password", editing ? "New password (optional)" : "Temporary password", {
+      type: "password",
+      minLength: 12,
+      required: !editing,
+      placeholder: editing ? "Leave blank to keep current password" : "At least 12 characters",
+      autoComplete: "new-password",
+    }));
   } else if (module === "training" || module === "diets") {
-    fields.push(select("memberId", "Assign to member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
-    fields.push(input("title", "Title", { placeholder: module === "training" ? "e.g. Strength foundations" : "e.g. Everyday fuel" }));
-    fields.push(textarea("details", module === "training" ? "Plan details" : "Guidance", "Add clear, supportive details."));
+    const availableMembers = role === "ADMIN"
+      ? members.filter((member) => member.status === "ACTIVE")
+      : members;
+    fields.push(select("memberId", "Assign to member", availableMembers.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
+    if (module === "training" && role === "ADMIN") {
+      fields.push(select("trainerId", "Assign to trainer", trainers.map((trainer) => ({ id: trainer.id, name: trainer.name ?? trainer.email ?? "Trainer" })), "Choose a trainer"));
+    } else if (module === "diets" && role === "ADMIN") {
+      fields.push(
+        <label className="field" key="trainerId">
+          <span>Assign to trainer</span>
+          <select value={draft.trainerId ?? ""} onChange={(event) => onField("trainerId", event.target.value)}>
+            <option value="">Not assigned</option>
+            {trainers.map((trainer) => <option key={trainer.id} value={trainer.id}>{trainer.name ?? trainer.email ?? "Trainer"}</option>)}
+          </select>
+        </label>,
+      );
+    }
+    if (role === "ADMIN" || role === "TRAINER") {
+      fields.push(module === "training"
+        ? presetTitleField("training-plan-title", trainingTitleOptions, "Enter a training title")
+        : presetTitleField("diet-guidance-title", dietTitleOptions, "Enter a diet guidance title"));
+    } else {
+      fields.push(input("title", "Title", { placeholder: module === "training" ? "e.g. Strength foundations" : "e.g. Everyday fuel" }));
+    }
+    fields.push(textarea("details", module === "training" ? "Workout plan details" : "Guidance", "Add clear, supportive details."));
+    if (module === "training") {
+      fields.push(textarea("schedule", "Training schedule", "Add preferred workout days and times."));
+    }
   } else if (module === "attendance") {
     fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
   } else if (module === "fees") {
@@ -1776,7 +4475,7 @@ function editorFields(
     if (!editing) {
       fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
     }
-    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: currentMonthLabel() }));
+    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: currentMonthLabel(timeZone) }));
     fields.push(input("amount", "Amount received", { type: "number", min: "0", step: "0.01", placeholder: "e.g. 49.00" }));
     fields.push(
       <label className="field" key="status"><span>Payment status</span><select required value={draft.status ?? "PAID"} onChange={(event) => onField("status", event.target.value)}><option value="PAID">Paid in full</option><option value="PARTIAL">Partial</option><option value="OVERDUE">Overdue</option><option value="REFUNDED">Refunded</option></select></label>,
@@ -1795,7 +4494,13 @@ function editorFields(
   return fields;
 }
 
-function buildRecordPayload(module: Module, draft: Record<string, string>, role: Role, editing: Row | null) {
+function buildRecordPayload(
+  module: Module,
+  draft: Record<string, string>,
+  role: Role,
+  editing: Row | null,
+  timeZone: string,
+) {
   if (module === "members") {
     const payload: Record<string, unknown> = { feeId: draft.feeId || null };
     if (!editing) Object.assign(payload, {
@@ -1806,8 +4511,30 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
     });
     return payload;
   }
-  if (module === "training" || module === "diets") {
-    return { title: draft.title, details: draft.details, memberId: draft.memberId };
+  if (module === "trainer-management") {
+    return {
+      name: draft.name,
+      email: draft.email,
+      phone: draft.phone?.trim() || null,
+      ...(!editing || draft.password ? { password: draft.password } : {}),
+    };
+  }
+  if (module === "training") {
+    return {
+      title: draft.title,
+      details: draft.details,
+      schedule: draft.schedule,
+      memberId: draft.memberId,
+      ...(role === "ADMIN" ? { trainerId: draft.trainerId } : {}),
+    };
+  }
+  if (module === "diets") {
+    return {
+      title: draft.title,
+      details: draft.details,
+      memberId: draft.memberId,
+      ...(role === "ADMIN" ? { trainerId: draft.trainerId || null } : {}),
+    };
   }
   if (module === "attendance") return role === "ADMIN" ? { memberId: draft.memberId } : {};
   if (module === "fees") {
@@ -1819,7 +4546,7 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
       billingMonth: draft.billingMonth,
       amountCents: Math.round(Number(draft.amount) * 100),
       status: draft.status || "PAID",
-      dueAt: draft.dueAt ? new Date(`${draft.dueAt}T12:00:00`).toISOString() : null,
+      dueAt: draft.dueAt ? dateTimeLocalToISOString(`${draft.dueAt}T12:00`, timeZone) : null,
     };
   }
   if (module === "offers") {
@@ -1827,17 +4554,38 @@ function buildRecordPayload(module: Module, draft: Record<string, string>, role:
       title: draft.title,
       description: draft.description ?? "",
       enabled: draft.enabled === "true",
-      startsAt: draft.startsAt ? new Date(draft.startsAt).toISOString() : null,
-      endsAt: draft.endsAt ? new Date(draft.endsAt).toISOString() : null,
+      startsAt: draft.startsAt ? dateTimeLocalToISOString(draft.startsAt, timeZone) : null,
+      endsAt: draft.endsAt ? dateTimeLocalToISOString(draft.endsAt, timeZone) : null,
     };
   }
   return { name: draft.name, description: draft.description ?? "" };
 }
 
-function editDraft(module: Module, row: Row): Record<string, string> {
+function editDraft(module: Module, row: Row, timeZone: string): Record<string, string> {
   if (module === "members") return { feeId: row.feeId ?? "" };
-  if (module === "training" || module === "diets") {
-    return { title: row.title ?? "", details: row.details ?? "", memberId: row.memberId ?? row.member?.id ?? "" };
+  if (module === "trainer-management") {
+    return { name: row.name ?? "", email: row.email ?? "", phone: row.phone ?? "", password: "" };
+  }
+  if (module === "training") {
+    const title = row.title ?? "";
+    return {
+      title,
+      titleChoice: trainingTitleOptions.includes(title) ? title : "Custom",
+      details: row.details ?? "",
+      memberId: row.memberId ?? row.member?.id ?? "",
+      trainerId: row.trainerId ?? row.trainer?.id ?? "",
+      schedule: row.schedule ?? "",
+    };
+  }
+  if (module === "diets") {
+    const title = row.title ?? "";
+    return {
+      title,
+      titleChoice: dietTitleOptions.includes(title) ? title : "Custom",
+      details: row.details ?? "",
+      memberId: row.memberId ?? row.member?.id ?? "",
+      trainerId: row.trainerId ?? row.trainer?.id ?? "",
+    };
   }
   if (module === "fees") {
     return { name: row.name ?? "", amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2), description: row.description ?? "" };
@@ -1846,18 +4594,31 @@ function editDraft(module: Module, row: Row): Record<string, string> {
     return { amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2), status: row.status ?? "PARTIAL", dueAt: row.dueAt?.slice(0, 10) ?? "" };
   }
   if (module === "offers") {
-    return { title: row.title ?? "", description: row.description ?? "", enabled: String(row.enabled ?? false), startsAt: dateTimeInput(row.startsAt), endsAt: dateTimeInput(row.endsAt) };
+    return { title: row.title ?? "", description: row.description ?? "", enabled: String(row.enabled ?? false), startsAt: dateTimeInput(row.startsAt, timeZone), endsAt: dateTimeInput(row.endsAt, timeZone) };
   }
   if (module === "equipment") return { name: row.name ?? "", description: row.description ?? "" };
   return {};
 }
 
-function tableHeaders(module: Module, admin: boolean): string[] {
+function tableHeaders(module: Module, role: Role): string[] {
+  const admin = role === "ADMIN";
   const values: Record<string, string[]> = {
-    members: ["Member", "Email", "Membership fee", "Status"],
-    training: [admin ? "Plan" : "Training plan", ...(admin ? ["Member"] : []), "Details"],
-    diets: [admin ? "Guidance" : "Diet guidance", ...(admin ? ["Member"] : []), "Details"],
-    attendance: [admin ? "Member" : "Check-in date", ...(admin ? ["Gym day"] : []), "Checked in"],
+    members: role === "TRAINER"
+      ? ["Member", "Member ID"]
+      : ["Member", "Member ID", "Email", "Membership fee", "Status"],
+    "trainer-management": ["Trainer", "Trainer ID", "Email", "Contact", "Status"],
+    training: role === "USER"
+      ? ["Training plan", "Trainer", "Schedule", "Workout details"]
+      : ["Plan", "Member", "Trainer", "Schedule", "Workout details"],
+    diets: [
+      admin ? "Guidance" : "Diet guidance",
+      ...(role !== "USER" ? ["Member"] : []),
+      ...(admin ? ["Trainer"] : []),
+      "Details",
+    ],
+    attendance: admin
+      ? ["Member", "Member ID", "Gym day", "Checked in", "Checked out", "Duration", "Method", "GPS"]
+      : ["Check-in date", "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
     payments: [...(admin ? ["Member"] : []), "Billing month", "Amount", "Status", "Due date"],
     offers: ["Offer", "Details", "Validity", "Status"],
@@ -1866,31 +4627,73 @@ function tableHeaders(module: Module, admin: boolean): string[] {
   return values[module] ?? [];
 }
 
-function tableCells(module: Module, row: Row, admin: boolean, fees: Row[], onUpdate: (resource: string, id: string, payload: unknown) => void) {
+function tableCells(
+  module: Module,
+  row: Row,
+  role: Role,
+  fees: Row[],
+  onUpdate: (resource: string, id: string, payload: unknown) => void,
+  timeZone: string,
+) {
+  const admin = role === "ADMIN";
   const nameCell = (title: string, subtitle?: string) => <td><strong className="cell-title">{title}</strong>{subtitle && <small className="cell-subtitle">{subtitle}</small>}</td>;
   const status = (value: string | undefined, good = value === "ACTIVE" || value === "PAID" || value === "ENABLED") => <span className={`status-pill ${good ? "status-good" : "status-muted"}`}><i />{humanize(value ?? "—")}</span>;
   if (module === "members") {
+    if (role === "TRAINER") {
+      return <>{nameCell(row.name ?? "Member")}<td>{row.memberCode ?? "—"}</td></>;
+    }
     return <>
       {nameCell(row.name ?? "Member")}
+      <td>{row.memberCode ?? "—"}</td>
       <td>{row.email}</td>
       <td>{admin ? <select aria-label={`Fee for ${row.name}`} className="inline-select" value={row.feeId ?? ""} onChange={(event) => onUpdate("members", row.id, { feeId: event.target.value || null })}><option value="">No fee</option>{fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name} · {money(fee.amountCents)}</option>)}</select> : row.fee?.name ?? "Not assigned"}</td>
       <td>{status(row.status)}</td>
     </>;
   }
-  if (module === "training" || module === "diets") {
-    return <>{nameCell(row.title ?? "Plan")}{admin && <td>{row.member?.name ?? "Member"}</td>}<td className="details-cell">{row.details}</td></>;
+  if (module === "trainer-management") {
+    return <>{nameCell(row.name ?? "Trainer")}<td>{row.trainerCode ?? "—"}</td><td>{row.email}</td><td>{row.phone || "—"}</td><td>{status(row.status)}</td></>;
+  }
+  if (module === "training") {
+    return <>
+      {nameCell(row.title ?? "Plan")}
+      {role !== "USER" && <td>{row.member?.name ?? "Member"}</td>}
+      <td>{row.trainer?.name ?? "Unassigned"}</td>
+      <td className="details-cell">{row.schedule || "Not set"}</td>
+      <td className="details-cell">{row.details}</td>
+    </>;
+  }
+  if (module === "diets") {
+    return <>
+      {nameCell(row.title ?? "Plan")}
+      {role !== "USER" && <td>{row.member?.name ?? "Member"}</td>}
+      {admin && <td>{row.trainer?.name ?? "Unassigned"}</td>}
+      <td className="details-cell">{row.details}</td>
+    </>;
   }
   if (module === "attendance") {
-    return <>{nameCell(admin ? row.user?.name ?? "Member" : row.localDate ?? "Check-in")}{admin && <td>{row.localDate}</td>}<td>{formatDate(row.checkedAt)}</td></>;
+    if (admin) {
+      const duration = typeof row.durationMinutes === "number" ? `${row.durationMinutes} min` : "In progress";
+      return <>
+        {nameCell(row.user?.name ?? "Member")}
+        <td>{row.user?.memberCode ?? "—"}</td>
+        <td>{row.localDate}</td>
+        <td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td>
+        <td>{row.checkedOutAt ? formatDateTimeForTimeZone(row.checkedOutAt, timeZone) : "Open"}</td>
+        <td>{duration}</td>
+        <td>{row.attendanceMethod === "STATIC_QR" ? "Static QR" : "Manual"}</td>
+        <td>{row.locationVerified === true ? "Verified" : row.locationVerified === false ? "Not verified" : "—"}</td>
+      </>;
+    }
+    return <>{nameCell(row.localDate ?? "Check-in")}<td>{row.checkedAt ? formatDateTimeForTimeZone(row.checkedAt, timeZone) : "—"}</td></>;
   }
   if (module === "fees") {
     return <>{nameCell(row.name ?? "Membership")}{<td className="amount-cell">{money(row.amountCents)}<small> / month</small></td>}<td className="details-cell">{row.description || "—"}</td><td>{status(row.active ? "ACTIVE" : "INACTIVE")}</td></>;
   }
   if (module === "payments") {
-    return <>{admin && nameCell(row.member?.name ?? "Member")}<td>{row.billingMonth}</td><td className="amount-cell">{money(row.amountCents)}{row.expectedCents !== undefined && row.amountCents !== row.expectedCents && <small> of {money(row.expectedCents)}</small>}</td><td>{status(row.status, row.status === "PAID" && (row.amountCents ?? 0) >= (row.expectedCents ?? 0))}</td><td>{formatDate(row.dueAt)}</td></>;
+    return <>{admin && nameCell(row.member?.name ?? "Member")}<td>{row.billingMonth}</td><td className="amount-cell">{money(row.amountCents)}{row.expectedCents !== undefined && row.amountCents !== row.expectedCents && <small> of {money(row.expectedCents)}</small>}</td><td>{status(row.status, row.status === "PAID" && (row.amountCents ?? 0) >= (row.expectedCents ?? 0))}</td><td>{formatDate(row.dueAt, timeZone)}</td></>;
   }
   if (module === "offers") {
-    return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
+    return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt, timeZone) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt, timeZone)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
   }
   return <>{nameCell(row.name ?? "Equipment")}<td className="details-cell">{row.description || "—"}</td></>;
 }
@@ -1907,7 +4710,7 @@ function GymSettings({
   onRemoveLogo: () => Promise<void>;
 }) {
   const [name, setName] = useState(gym?.name ?? "");
-  const [timezone, setTimezone] = useState(gym?.timezone ?? "UTC");
+  const [timezone, setTimezone] = useState(gym?.timezone ?? DEFAULT_TIME_ZONE);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -1931,6 +4734,7 @@ function GymSettings({
       <section className="section-card settings-card">
         <span className="card-kicker">GYM PROFILE</span><h2>Make it yours</h2><p className="muted">Your name and timezone shape how your team sees check-ins and daily activity.</p>
         <form className="form-stack settings-form" onSubmit={(event) => void save(event)}>
+          <label className="field"><span>Gym ID</span><input value={gym?.code ?? ""} readOnly /></label>
           <label className="field"><span>Gym name</span><input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={100} /></label>
           <label className="field"><span>Timezone</span><input value={timezone} onChange={(event) => setTimezone(event.target.value)} required placeholder="America/Los_Angeles" /></label>
           <small className="field-hint">Use an IANA timezone, like America/Los_Angeles or Asia/Kolkata.</small>
@@ -1946,6 +4750,30 @@ function GymSettings({
       </section>
     </div>
   );
+}
+
+function downloadFile(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadCsv(headers: string[], rows: unknown[][], fileName: string) {
+  const csv = [headers, ...rows]
+    .map((row) => row.map((cell) => {
+      const value = String(cell ?? "");
+      const safeValue = typeof cell === "string" && /^[\t\r\n ]*[=+\-@]/.test(value)
+        ? `'${value}`
+        : value;
+      return `"${safeValue.replace(/"/g, '""')}"`;
+    }).join(","))
+    .join("\r\n");
+  downloadFile(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }), fileName);
 }
 
 function matchesSearch(query: string, ...values: Array<string | null | undefined>): boolean {
@@ -1964,7 +4792,7 @@ function PlatformPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const [gymDraft, setGymDraft] = useState({ name: "", slug: "", timezone: "UTC" });
+  const [gymDraft, setGymDraft] = useState({ name: "", slug: "", timezone: DEFAULT_TIME_ZONE });
   const [accountDraft, setAccountDraft] = useState({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
   const [activeModal, setActiveModal] = useState<"workspace" | "account" | null>(null);
   const [formError, setFormError] = useState("");
@@ -1975,10 +4803,20 @@ function PlatformPanel({
   const [workspaceSearch, setWorkspaceSearch] = useState("");
   const [accountSearch, setAccountSearch] = useState("");
   const filteredGyms = data.gyms.filter((gym) =>
-    matchesSearch(workspaceSearch, gym.name, gym.slug, gym.timezone, gym.status),
+    matchesSearch(workspaceSearch, gym.name, gym.code, gym.slug, gym.timezone, gym.status),
   );
   const filteredAccounts = data.accounts.filter((account) =>
-    matchesSearch(accountSearch, account.name, account.email, account.role, account.status, account.gym?.name),
+    matchesSearch(
+      accountSearch,
+      account.name,
+      account.email,
+      account.memberCode,
+      account.trainerCode,
+      account.role,
+      account.status,
+      account.gym?.name,
+      account.gym?.code,
+    ),
   );
 
   useEffect(() => {
@@ -2014,8 +4852,9 @@ function PlatformPanel({
               phone: accountDraft.phone.trim() || null,
             },
       );
-      if (action === "create-account" && accountDraft.role === "ADMIN" && result.emailSent === false) {
-        onError("Account created, but Resend could not deliver the login email. The Gym Admin has not received their credentials.");
+      if (action === "create-account" && ["ADMIN", "TRAINER"].includes(accountDraft.role) && result.emailSent === false) {
+        const accountType = accountDraft.role === "ADMIN" ? "Gym Admin" : "Trainer";
+        onError(`Account created, but Resend could not deliver the login email. The ${accountType} has not received their credentials.`);
       } else {
         onNotice(
           action === "create-gym"
@@ -2024,10 +4863,12 @@ function PlatformPanel({
               ? "Platform Administrator account created. Share the temporary password securely."
               : accountDraft.role === "ADMIN"
                 ? "Account created and login email sent."
+                : accountDraft.role === "TRAINER"
+                  ? "Trainer account created and login email sent."
                 : "Account created.",
         );
       }
-      if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: "UTC" });
+      if (action === "create-gym") setGymDraft({ name: "", slug: "", timezone: DEFAULT_TIME_ZONE });
       else setAccountDraft({ name: "", email: "", password: "", phone: "", role: "ADMIN", gymId: "" });
       setActiveModal(null);
       try {
@@ -2065,7 +4906,7 @@ function PlatformPanel({
               <div>
                 <span className="card-kicker">{activeModal === "workspace" ? "NEW WORKSPACE" : "NEW ACCOUNT"}</span>
                 <h2 id="platform-modal-title">{activeModal === "workspace" ? "Bring a gym on board" : "Give a team member access"}</h2>
-                <p className="muted">{activeModal === "workspace" ? "Each workspace is isolated from other gyms." : "Gym Admins receive their login email. Platform Administrators use the temporary password you set; share it securely."}</p>
+                <p className="muted">{activeModal === "workspace" ? "Each workspace is isolated from other gyms." : "Gym Admins and Trainers receive their login email. Platform Administrators and Members use the temporary password you set; share it securely."}</p>
               </div>
               <button className="platform-modal-close" type="button" onClick={closeModal} disabled={busy} aria-label="Close popup">×</button>
             </header>
@@ -2074,7 +4915,7 @@ function PlatformPanel({
               <form className="form-stack" onSubmit={(event) => void submit(event, "create-gym")}>
                 <label className="field"><span>Gym name</span><input autoFocus required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => setGymDraft({ ...gymDraft, name: event.target.value })} placeholder="Northside Strength" /></label>
                 <label className="field"><span>Workspace slug</span><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} onChange={(event) => setGymDraft({ ...gymDraft, slug: event.target.value.toLowerCase() })} placeholder="northside-strength" /></label>
-                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="America/Los_Angeles" /></label>
+                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="Asia/Kolkata" /></label>
                 <button className="button button-primary" disabled={busy}>{busy ? "Creating..." : "Create workspace"}</button>
               </form>
             ) : (
@@ -2083,7 +4924,7 @@ function PlatformPanel({
                 <label className="field"><span>Email</span><input required type="email" value={accountDraft.email} onChange={(event) => setAccountDraft({ ...accountDraft, email: event.target.value })} /></label>
                 <label className="field"><span>Contact number (optional)</span><input type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={accountDraft.phone} onChange={(event) => setAccountDraft({ ...accountDraft, phone: event.target.value })} placeholder="+1 555 123 4567" /></label>
                 <label className="field"><span>Temporary password</span><input required type="password" minLength={12} autoComplete="new-password" value={accountDraft.password} onChange={(event) => setAccountDraft({ ...accountDraft, password: event.target.value })} /></label>
-                <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value, gymId: event.target.value === "PLATFORM_ADMIN" ? "" : accountDraft.gymId })}><option value="PLATFORM_ADMIN">Platform Administrator</option><option value="ADMIN">Gym administrator</option><option value="USER">Member</option></select></label>
+                <label className="field"><span>Role</span><select value={accountDraft.role} onChange={(event) => setAccountDraft({ ...accountDraft, role: event.target.value, gymId: event.target.value === "PLATFORM_ADMIN" ? "" : accountDraft.gymId })}><option value="PLATFORM_ADMIN">Platform Administrator</option><option value="ADMIN">Gym administrator</option><option value="TRAINER">Trainer</option><option value="USER">Member</option></select></label>
                 {accountDraft.role !== "PLATFORM_ADMIN" && <label className="field"><span>Workspace</span><select required value={accountDraft.gymId} onChange={(event) => setAccountDraft({ ...accountDraft, gymId: event.target.value })}><option value="">Choose a gym</option>{data.gyms.filter((gym) => gym.status === "ACTIVE").map((gym) => <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>}
                 <button className="button button-primary" disabled={busy || (accountDraft.role !== "PLATFORM_ADMIN" && data.gyms.every((gym) => gym.status !== "ACTIVE"))}>{busy ? "Creating..." : "Create account"}</button>
               </form>
@@ -2127,7 +4968,7 @@ function PlatformPanel({
             </article>
             <article className="workspace-detail-item">
               <span>Created</span>
-              <strong>{formatDate(selectedWorkspace.createdAt)}</strong>
+              <strong>{formatDate(selectedWorkspace.createdAt, selectedWorkspace.timezone)}</strong>
             </article>
           </div>
         </dialog>
@@ -2152,7 +4993,7 @@ function PlatformPanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Gym</th><th>Timezone</th><th>Accounts</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Gym</th><th>Gym ID</th><th>Timezone</th><th>Accounts</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {filteredGyms.map((gym) => (
                   <tr key={gym.id} className="platform-workspace-row" onClick={() => setSelectedWorkspace(gym)}>
@@ -2161,6 +5002,7 @@ function PlatformPanel({
                         <strong className="cell-title">{gym.name}</strong><small className="cell-subtitle">{gym.slug}</small>
                       </button>
                     </td>
+                    <td>{gym.code}</td>
                     <td>{gym.timezone}</td>
                     <td>{gym._count.users}</td>
                     <td><span className={`status-pill ${gym.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(gym.status)}</span></td>
@@ -2182,7 +5024,7 @@ function PlatformPanel({
             className="platform-search-input"
             type="search"
             aria-label="Search platform accounts"
-            placeholder="Search by name, email, role, workspace, or status"
+            placeholder="Search by name, email, ID, role, workspace, or status"
             value={accountSearch}
             onChange={(event) => setAccountSearch(event.target.value)}
           />
@@ -2196,13 +5038,14 @@ function PlatformPanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Account</th><th>Role</th><th>Workspace</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Account</th><th>Account ID</th><th>Role</th><th>Workspace</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {filteredAccounts.map((account) => (
                   <tr key={account.id}>
                     <td><strong className="cell-title">{account.name}</strong><small className="cell-subtitle">{account.email}</small></td>
+                    <td>{account.memberCode ?? account.trainerCode ?? "—"}</td>
                     <td>{humanize(account.role)}</td>
-                    <td>{account.gym?.name ?? "—"}</td>
+                    <td>{account.gym ? `${account.gym.name} (${account.gym.code})` : "—"}</td>
                     <td><span className={`status-pill ${account.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(account.status)}</span></td>
                     <td>
                       <button className="action-button" onClick={() => void patchPlatform({ target: "account", id: account.id, status: account.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError)}>{account.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>
@@ -2267,6 +5110,85 @@ function SystemSettings({ data, onReload, onNotice, onError }: { data: PlatformD
     }
   }
   return <section className="section-card settings-card narrow-settings"><span className="card-kicker">PLATFORM CONFIGURATION</span><h2>Set the tone</h2><p className="muted">Only known, non-secret settings can be managed here. Sensitive actions are recorded.</p><form className="form-stack settings-form" onSubmit={(event) => void save(event)}><label className="field"><span>Platform name</span><input required maxLength={80} value={draft.platform_name} onChange={(event) => setDraft({ ...draft, platform_name: event.target.value })} /></label><label className="field"><span>Support email</span><input type="email" value={draft.support_email} onChange={(event) => setDraft({ ...draft, support_email: event.target.value })} placeholder="help@example.com" /></label><label className="field"><span>Maintenance mode</span><select value={draft.maintenance_mode} onChange={(event) => setDraft({ ...draft, maintenance_mode: event.target.value })}><option value="false">Off</option><option value="true">On</option></select><small className="field-hint">This setting is informational; it does not block sign-in.</small></label><button className="button button-primary">Save settings</button></form></section>;
+}
+
+function MenuManagementPanel({
+  data,
+  onReload,
+  onNotice,
+  onError,
+}: {
+  data: PlatformData;
+  onReload: () => Promise<void>;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const roles: Array<{ id: ManagedRole; label: string }> = [
+    { id: "ADMIN", label: "Gym Admin menus" },
+    { id: "TRAINER", label: "Trainer menus" },
+    { id: "USER", label: "Member menus" },
+  ];
+
+  async function setMenuVisibility(role: ManagedRole, menuId: string, enabled: boolean) {
+    const key = roleMenuKey(role, menuId);
+    setSavingKey(key);
+    try {
+      await apiRequest("/api/platform", "POST", {
+        action: "set-menu-visibility",
+        role,
+        menuId,
+        enabled,
+      });
+      await onReload();
+      onNotice(`${enabled ? "Enabled" : "Hidden"} ${menuId} for ${role === "ADMIN" ? "Gym Admins" : role === "TRAINER" ? "Trainers" : "Members"}.`);
+    } catch (requestError) {
+      onError(requestError instanceof Error ? requestError.message : "Unable to update menu visibility.");
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  return (
+    <section className="role-menu-management">
+      <div className="section-card settings-card role-menu-intro">
+        <span className="card-kicker">ROLE MENU VISIBILITY</span>
+        <h2>Choose what each role can see</h2>
+        <p className="muted">Hide incomplete features from a role without changing their visibility for other roles. Gym Admin, Trainer, and Member settings are independent.</p>
+      </div>
+      <div className="role-menu-groups">
+        {roles.map(({ id: role, label }) => (
+          <section className="section-card settings-card role-menu-group" key={role}>
+            <div className="role-menu-group-heading">
+              <h2>{label}</h2>
+              <span>{ROLE_MENUS[role].length} menus</span>
+            </div>
+            <div className="role-menu-list">
+              {ROLE_MENUS[role].map((item) => {
+                const key = roleMenuKey(role, item.id);
+                const enabled = !data.disabledMenus.includes(key);
+                return (
+                  <label className="role-menu-row" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={savingKey !== null}
+                      onChange={(event) => void setMenuVisibility(role, item.id, event.target.checked)}
+                    />
+                    <span className="role-menu-icon" aria-hidden="true">{item.icon}</span>
+                    <span className="role-menu-label">{item.label}</span>
+                    <span className={`role-menu-state${enabled ? " role-menu-enabled" : ""}`}>
+                      {savingKey === key ? "Saving…" : enabled ? "Visible" : "Hidden"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function ActivityPanel({ audits }: { audits: PlatformData["audits"] }) {
@@ -2448,7 +5370,8 @@ function onboardingFieldsForStep(
       dietaryPreference: profile.dietaryPreference,
     };
   }
-  return { fitnessGoals: profile.fitnessGoals };
+  if (step === 5) return { fitnessGoals: profile.fitnessGoals };
+  return {};
 }
 
 function ProfilePanel({
@@ -2471,18 +5394,13 @@ function ProfilePanel({
   onUpdated: () => Promise<void>;
 }) {
   const [profile, setProfile] = useState(initialProfile.profile);
+  const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [wizardError, setWizardError] = useState("");
-  const onboardingDialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = onboardingDialogRef.current;
-    if (!onboardingComplete && dialog && !dialog.open) dialog.showModal();
-  }, [onboardingComplete]);
 
   function updateTextField<K extends MemberProfileTextField>(key: K, value: MemberProfile[K]) {
     setProfile((current) => ({ ...current, [key]: value }));
@@ -2512,6 +5430,10 @@ function ProfilePanel({
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (profile.fitnessGoals.length === 0) {
+      onError("Select at least one fitness goal before saving your profile.");
+      return;
+    }
     setBusy(true);
     onError("");
     try {
@@ -2541,6 +5463,24 @@ function ProfilePanel({
 
   async function submitOnboardingStep(skip: boolean, event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    if (
+      !skip &&
+      onboardingStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX &&
+      !declarationAccepted
+    ) {
+      setWizardError("Accept the member declaration to continue.");
+      onError("Accept the member declaration to continue.");
+      return;
+    }
+    if (
+      !skip &&
+      onboardingStep === MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1 &&
+      profile.fitnessGoals.length === 0
+    ) {
+      setWizardError("Select at least one fitness goal to continue.");
+      onError("Select at least one fitness goal to continue.");
+      return;
+    }
     setBusy(true);
     setWizardError("");
     onError("");
@@ -2551,6 +5491,9 @@ function ProfilePanel({
         {
           stepIndex: onboardingStep,
           skip,
+          ...(onboardingStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX
+            ? { declarationAccepted }
+            : {}),
           profile: skip
             ? {}
             : onboardingFieldsForStep(onboardingStep, profile, mobileNumber),
@@ -2702,7 +5645,8 @@ function ProfilePanel({
     </section>,
     <section className="section-card settings-card profile-section-card" key="goals">
       <span className="card-kicker">FITNESS GOALS</span>
-      <h2>What would you like to work toward?</h2>
+      <h2>What would you like to work toward? <b className="required-field-mark">Required</b></h2>
+      {profile.fitnessGoals.length === 0 && <p className="profile-required-notice muted">Select at least one fitness goal.</p>}
       <div className="fitness-goals-grid">
         {FITNESS_GOALS.map((goal) => (
           <label className="fitness-goal-option" key={goal}>
@@ -2727,12 +5671,7 @@ function ProfilePanel({
     const activeStep = Math.min(onboardingStep, MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1);
     return (
       <div className="member-profile-onboarding">
-        <dialog
-          ref={onboardingDialogRef}
-          className="platform-modal-card member-profile-wizard-dialog"
-          aria-labelledby="member-profile-wizard-title"
-          onCancel={(event) => event.preventDefault()}
-        >
+        <section className="section-card settings-card profile-section-card member-profile-wizard" aria-labelledby="member-profile-wizard-title">
           <header className="platform-modal-heading">
             <div>
               <span className="card-kicker">MEMBER ONBOARDING · STEP {activeStep + 1} OF {MEMBER_PROFILE_ONBOARDING_SECTIONS.length}</span>
@@ -2746,8 +5685,21 @@ function ProfilePanel({
           {wizardError && <div className="alert alert-error" role="alert">{wizardError}</div>}
           <form onSubmit={(event) => void submitOnboardingStep(false, event)}>
             {sectionContent[activeStep]}
+            {activeStep === MEMBER_PROFILE_DECLARATION_STEP_INDEX && (
+              <label className="member-declaration-checkbox member-declaration-submit">
+                <input
+                  type="checkbox"
+                  required
+                  checked={declarationAccepted}
+                  onChange={(event) => setDeclarationAccepted(event.target.checked)}
+                />
+                <span>I hereby confirm that the information provided is accurate and complete. I agree to follow the gym rules, safety guidelines, and trainer instructions. I understand that fitness activities involve physical risks and participate at my own responsibility.</span>
+              </label>
+            )}
             <div className="profile-wizard-actions">
-              {activeStep > 0 && (
+              {activeStep > 0 &&
+                activeStep < MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1 &&
+                activeStep !== MEMBER_PROFILE_DECLARATION_STEP_INDEX && (
                 <button className="button button-quiet" type="button" disabled={busy} onClick={() => void submitOnboardingStep(true)}>
                   Skip section
                 </button>
@@ -2761,7 +5713,7 @@ function ProfilePanel({
               </button>
             </div>
           </form>
-        </dialog>
+        </section>
       </div>
     );
   }
@@ -2769,7 +5721,9 @@ function ProfilePanel({
   return (
     <div className="member-profile-layout">
       <form className="member-profile-form" onSubmit={(event) => void saveProfile(event)}>
-        {sectionContent}
+        {sectionContent[0]}
+        {sectionContent[5]}
+        {sectionContent.slice(1, 5)}
         <button className="button button-primary profile-save-button" disabled={busy}>
           {busy ? "Saving profile..." : "Save profile"}
         </button>
@@ -2789,20 +5743,31 @@ function ProfilePanel({
 }
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
-  if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
+  if (module === "shift-management") return role === "ADMIN" ? "Create Trainer shifts and manage gym schedules." : "View your shifts and manage member assignments.";
+  if (module === "member-shift-management") return "Create and manage member schedules for your gym.";
+  if (module === "members" && role === "TRAINER") return "Create member accounts and view active members at your gym.";
+  if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";
+  if (module === "monthly-revenue") return "Review monthly membership revenue, refunds, payment methods, and transaction-level reports.";
+  if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
+  if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
+  if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
-  if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : "A quick view of gym check-ins and daily momentum.";
+  if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : role === "ADMIN" ? "Switch between member and trainer attendance to monitor your gym." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
+  if (module === "smart-explorer") return "Explore muscle groups, exercise ideas, and your trainer-assigned workouts.";
+  if (module === "admin-profile") return "View the personal and address details saved to your administrator profile.";
   return "Everything you need, with access scoped to the right people.";
 }
 
 function recordHeading(module: Module, count: number): string {
   if (module === "members") return `${count} ${count === 1 ? "member" : "members"}`;
+  if (module === "trainer-management") return `${count} ${count === 1 ? "trainer" : "trainers"}`;
   if (module === "training") return "Training plans";
   if (module === "diets") return "Diet guidance";
   if (module === "attendance") return "Check-in history";
@@ -2815,6 +5780,7 @@ function recordHeading(module: Module, count: number): string {
 function submitLabel(module: Module): string {
   const labels: Partial<Record<Module, string>> = {
     members: "Create member",
+    "trainer-management": "Create Trainer",
     training: "Add training plan",
     diets: "Add diet guidance",
     attendance: "Record check-in",
@@ -2829,6 +5795,7 @@ function submitLabel(module: Module): string {
 function singularLabel(module: Module): string {
   const labels: Partial<Record<Module, string>> = {
     members: "member",
+    "trainer-management": "Trainer",
     training: "training plan",
     diets: "diet guidance",
     fees: "fee structure",
@@ -2851,11 +5818,11 @@ function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "there";
 }
 
-function greeting(): string {
-  const hour = new Date().getHours();
+function greeting(timeZone = DEFAULT_TIME_ZONE): string {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
   return hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
 }
 
-function currentMonthLabel(): string {
-  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(new Date());
+function currentMonthLabel(timeZone = DEFAULT_TIME_ZONE): string {
+  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone }).format(new Date());
 }

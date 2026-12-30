@@ -1,8 +1,6 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
-import { logoDirectory } from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { readStoredMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ gymId: string }> };
@@ -30,8 +28,9 @@ async function getGymBranding(_request: Request, context: RouteContext) {
     if (!contentType || !gym?.logoUrl) {
       throw new ApiError("Logo not found.", 404);
     }
-    const bytes = await readFile(path.join(/*turbopackIgnore: true*/ logoDirectory, gym.logoUrl));
-    return new NextResponse(new Uint8Array(bytes), {
+    const bytes = await readStoredMedia("logos", gym.logoUrl);
+    if (!bytes) throw new ApiError("Logo not found.", 404);
+    return new NextResponse(bytes, {
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",

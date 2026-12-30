@@ -2,17 +2,22 @@ import { z } from "zod";
 import { handleApiError, readJson, requirePrincipal, requireRoles, ApiError } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import {
+  assertMemberDeclarationAccepted,
   ensureMemberProfile,
   memberProfileResponse,
   memberProfileUpdateSchema,
 } from "@/lib/member-profile";
 import { contactPhoneSchema } from "@/lib/validation";
-import { MEMBER_PROFILE_ONBOARDING_SECTIONS } from "@clieto-fit/shared/member-profile";
+import {
+  MEMBER_PROFILE_DECLARATION_STEP_INDEX,
+  MEMBER_PROFILE_ONBOARDING_SECTIONS,
+} from "@clieto-fit/shared/member-profile";
 import { NextResponse } from "next/server";
 
 const onboardingStepRequestSchema = z.object({
   stepIndex: z.number().int().min(0).max(MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1),
   skip: z.boolean().optional().default(false),
+  declarationAccepted: z.boolean().optional(),
   profile: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
@@ -70,8 +75,10 @@ async function submitOnboardingStep(request: Request) {
   try {
     const principal = await requirePrincipal();
     requireRoles(principal, ["USER"]);
-    const { stepIndex, skip, profile: rawFields } =
+    const { stepIndex, skip, declarationAccepted, profile: rawFields } =
       onboardingStepRequestSchema.parse(await readJson(request));
+    const isFinalStep = stepIndex === MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1;
+    const requiresDeclaration = stepIndex === MEMBER_PROFILE_DECLARATION_STEP_INDEX;
     const allowedFields = stepFields[stepIndex];
     const submittedFields = Object.keys(rawFields);
     const allowedFieldSet: ReadonlySet<string> = new Set(allowedFields);
@@ -83,6 +90,18 @@ async function submitOnboardingStep(request: Request) {
     }
     if (stepIndex === 0 && skip) {
       throw new ApiError("Complete the required personal information to continue.", 400);
+    }
+    if (requiresDeclaration && skip) {
+      throw new ApiError("Accept the member declaration to continue.", 400);
+    }
+    if (isFinalStep && skip) {
+      throw new ApiError("Select at least one fitness goal to continue.", 400);
+    }
+    if (
+      !requiresDeclaration &&
+      declarationAccepted !== undefined
+    ) {
+      throw new ApiError("The declaration can only be accepted in the fitness profile section.", 400);
     }
     const fields: MemberProfileUpdate = submittedFields.length
       ? memberProfileUpdateSchema.parse(rawFields)
@@ -120,8 +139,14 @@ async function submitOnboardingStep(request: Request) {
     ) {
       throw new ApiError("Enter your first name, date of birth, and a valid mobile number to continue.", 400);
     }
+    if (
+      isFinalStep &&
+      (!fields.fitnessGoals || fields.fitnessGoals.length === 0)
+    ) {
+      throw new ApiError("Select at least one fitness goal to continue.", 400);
+    }
+    if (requiresDeclaration) assertMemberDeclarationAccepted(declarationAccepted);
 
-    const isFinalStep = stepIndex === MEMBER_PROFILE_ONBOARDING_SECTIONS.length - 1;
     const updated = await db.$transaction(async (transaction) => {
       const saved = await transaction.memberProfile.updateMany({
         where: {
@@ -139,7 +164,11 @@ async function submitOnboardingStep(request: Request) {
               }
             : {}),
           onboardingStep: stepIndex + 1,
-          ...(isFinalStep ? { onboardingCompletedAt: new Date() } : {}),
+          ...(isFinalStep
+            ? {
+                onboardingCompletedAt: new Date(),
+              }
+            : {}),
         },
       });
       if (saved.count !== 1) {
@@ -156,7 +185,14 @@ async function submitOnboardingStep(request: Request) {
               name: [nextFirstName, nextLastName].filter(Boolean).join(" "),
               ...(mobileNumber !== undefined ? { phone: mobileNumber } : {}),
             },
-            select: { id: true, email: true, phone: true },
+            select: {
+              id: true,
+              email: true,
+              phone: true,
+              role: true,
+              memberCode: true,
+              trainerCode: true,
+            },
           })
         : user;
       return { profile: savedProfile, user: savedUser };

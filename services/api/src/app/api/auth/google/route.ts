@@ -65,7 +65,7 @@ function base64urlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
 
 async function verifyGoogleIdToken(
   idToken: string,
-  clientId: string,
+  allowedClientIds: string[],
 ): Promise<GoogleTokenPayload> {
   const parts = idToken.split(".");
   if (parts.length !== 3) throw new ApiError("Invalid Google ID token format.", 401);
@@ -93,7 +93,7 @@ async function verifyGoogleIdToken(
   if (!["accounts.google.com", "https://accounts.google.com"].includes(payload.iss)) {
     throw new ApiError("Invalid Google token issuer.", 401);
   }
-  if (payload.aud !== clientId) {
+  if (!allowedClientIds.includes(payload.aud)) {
     throw new ApiError("Google token audience mismatch.", 401);
   }
   if (!payload.email_verified) {
@@ -140,6 +140,13 @@ function googleClientId(): string {
   return id;
 }
 
+function googleClientIds(): string[] {
+  return [
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_MOBILE_CLIENT_ID,
+  ].filter((id): id is string => Boolean(id));
+}
+
 const bodySchema = z.object({
   idToken: z.string().min(1),
   client: z.enum(["web", "mobile"]).default("web"),
@@ -147,12 +154,17 @@ const bodySchema = z.object({
 
 async function googleLogin(request: Request) {
   try {
-    const clientId = googleClientId();
     const input = bodySchema.parse(await readJson(request));
+    const allowedClientIds = input.client === "mobile"
+      ? googleClientIds()
+      : [googleClientId()];
+    if (!allowedClientIds.length) {
+      throw new Error("Google OAuth client configuration is missing.");
+    }
 
     let payload: GoogleTokenPayload;
     try {
-      payload = await verifyGoogleIdToken(input.idToken, clientId);
+      payload = await verifyGoogleIdToken(input.idToken, allowedClientIds);
     } catch (err) {
       if (err instanceof ApiError) throw err;
       throw new ApiError("Google sign-in failed. Please try again.", 401);

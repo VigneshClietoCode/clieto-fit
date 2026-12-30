@@ -13,13 +13,17 @@
   "dependencies": {
     "@clieto-fit/shared": "1.0.0",
     "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
+    "html5-qrcode": "^2.3.9",
     "next": "^16.0.0",
+    "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
     "@opennextjs/cloudflare": "^1.20.17",
     "@types/node": "^24.10.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "typescript": "^5.9.3",

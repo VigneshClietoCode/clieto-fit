@@ -1,4 +1,6 @@
 import type { TicketStatus } from "@clieto-fit/shared/ticket-types";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import { attendanceGpsDistanceMeters } from "@/lib/attendance";
 
 export function localDateForTimeZone(date: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -11,6 +13,14 @@ export function localDateForTimeZone(date: Date, timeZone: string): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+export function isValidLocalDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export { attendanceGpsDistanceMeters };
+
 export function isPaymentFullyPaid(
   status: string,
   amountCents: number,
@@ -20,11 +30,48 @@ export function isPaymentFullyPaid(
 }
 
 export function currentBillingMonth(date = new Date()): string {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  return billingMonthForTimeZone(date, DEFAULT_TIME_ZONE);
 }
 
 export function billingMonthForTimeZone(date: Date, timeZone: string): string {
   return localDateForTimeZone(date, timeZone).slice(0, 7);
+}
+
+export type TrainerAttendanceRecord = {
+  id: string;
+  localDate: string;
+  checkedInAt: Date;
+  checkedOutAt: Date | null;
+};
+
+export type TrainerAttendanceMonthSummary = {
+  month: string;
+  daysPresent: number;
+  totalMinutes: number;
+};
+
+export function summarizeTrainerAttendance(
+  records: TrainerAttendanceRecord[],
+  activeAttendanceId: string | null,
+  now: Date,
+): TrainerAttendanceMonthSummary[] {
+  const summaries = new Map<string, { days: Set<string>; totalMilliseconds: number }>();
+  for (const record of records) {
+    const month = record.localDate.slice(0, 7);
+    const summary = summaries.get(month) ?? { days: new Set<string>(), totalMilliseconds: 0 };
+    const endTime = record.checkedOutAt
+      ?? (record.id === activeAttendanceId ? now : record.checkedInAt);
+    summary.days.add(record.localDate);
+    summary.totalMilliseconds += Math.max(0, endTime.getTime() - record.checkedInAt.getTime());
+    summaries.set(month, summary);
+  }
+  return [...summaries.entries()]
+    .map(([month, summary]) => ({
+      month,
+      daysPresent: summary.days.size,
+      totalMinutes: Math.round(summary.totalMilliseconds / 60_000),
+    }))
+    .sort((left, right) => right.month.localeCompare(left.month));
 }
 
 export function canTransitionTicketStatus(
