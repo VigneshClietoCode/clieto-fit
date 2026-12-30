@@ -1569,13 +1569,14 @@ function DashboardWorkspace({
     setDraft((current) => ({ ...current, [name]: value }));
   }
 
-  async function saveRecord(event: FormEvent<HTMLFormElement>) {
+  async function saveRecord(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault();
     const resource = moduleForResource(active);
-    if (!resource) return;
+    if (!resource) return false;
     setBusy(true);
     setError("");
     setNotice("");
+    let saveSucceeded = false;
     try {
       const payload = buildRecordPayload(active, draft, principal.role, editing, timeZone);
       const response = await apiRequest<{ record: Row; emailSent?: boolean }>(
@@ -1583,6 +1584,7 @@ function DashboardWorkspace({
         editing ? "PATCH" : "POST",
         payload,
       );
+      saveSucceeded = true;
       setNotice(editing ? "Changes saved." : "Record added.");
       setEditing(null);
       setDraft({});
@@ -1597,8 +1599,10 @@ function DashboardWorkspace({
           setNotice(active === "members" ? "Member account created and login email sent." : "Trainer account created and login email sent.");
         }
       }
+      return true;
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not save this record.");
+      return saveSucceeded;
     } finally {
       setBusy(false);
     }
@@ -2853,7 +2857,7 @@ function ResourcePanel({
   editing: Row | null;
   busy: boolean;
   onField: (name: string, value: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onEdit: (row: Row) => void;
   onCancelEdit: () => void;
   onUpdate: (resource: string, id: string, payload: unknown) => void;
@@ -2864,8 +2868,28 @@ function ResourcePanel({
   const [memberSearch, setMemberSearch] = useState("");
   const [trainerSearch, setTrainerSearch] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const createDialogRef = useRef<HTMLDialogElement>(null);
   const resource = moduleForResource(module);
+  useEffect(() => {
+    const dialog = createDialogRef.current;
+    if (!dialog) return;
+    if (createDialogOpen && !dialog.open) dialog.showModal();
+    else if (!createDialogOpen && dialog.open) dialog.close();
+  }, [createDialogOpen]);
   if (!resource) return null;
+
+  function closeCreateDialog() {
+    if (busy) return;
+    setCreateDialogOpen(false);
+    onCancelEdit();
+  }
+
+  async function submitCreateDialog(event: FormEvent<HTMLFormElement>) {
+    const saved = await onSubmit(event);
+    if (saved) setCreateDialogOpen(false);
+  }
+
   const admin = role === "ADMIN";
   const searchable = admin && (module === "members" || module === "trainer-management");
   const search = module === "members" ? memberSearch : trainerSearch;
@@ -2965,7 +2989,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canCreate && module !== "attendance" && (
+      {canCreate && module !== "attendance" && !(admin && !editing) && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -3031,7 +3055,18 @@ function ResourcePanel({
       <section className="section-card records-card">
         <div className="panel-title-row">
           <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          {!searchable && <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>}
+          {admin && canCreate && module !== "attendance" && !editing ? (
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => {
+                onCancelEdit();
+                setCreateDialogOpen(true);
+              }}
+            >
+              ＋ {submitLabel(module)}
+            </button>
+          ) : !searchable ? <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span> : null}
         </div>
         {searchable && (
           <div className="platform-table-tools record-export-tools">
@@ -3058,16 +3093,48 @@ function ResourcePanel({
               >
                 {exporting ? "Preparing..." : "Download Excel"}
               </button>
-              <button
-                className="button button-outline"
-                type="button"
-                disabled={exporting || filteredRecords.length === 0}
-                onClick={() => void exportRecords("csv")}
-              >
-                {exporting ? "Preparing..." : "Download CSV"}
-              </button>
+              {module !== "members" && (
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={exporting || filteredRecords.length === 0}
+                  onClick={() => void exportRecords("csv")}
+                >
+                  {exporting ? "Preparing..." : "Download CSV"}
+                </button>
+              )}
             </div>
           </div>
+        )}
+        {admin && canCreate && module !== "attendance" && (
+          <dialog
+            ref={createDialogRef}
+            className="platform-modal-card resource-create-dialog"
+            aria-labelledby="resource-create-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeCreateDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeCreateDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">ADD TO YOUR GYM</span>
+                <h2 id="resource-create-dialog-title">{editorTitle(module, false)}</h2>
+                <p className="muted">Enter the details below to add this to your gym.</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeCreateDialog} disabled={busy} aria-label="Close create form">×</button>
+            </header>
+            <form onSubmit={(event) => void submitCreateDialog(event)} className="editor-form">
+              {editorFields(module, members, trainers, fees, draft, onField, false, role, timeZone)}
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeCreateDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : submitLabel(module)}</button>
+              </div>
+            </form>
+          </dialog>
         )}
         {filteredRecords.length === 0 ? (
           <div className="empty-state">
@@ -3125,9 +3192,18 @@ function ShiftManagementPanel({
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const shiftDialogRef = useRef<HTMLDialogElement>(null);
   const admin = role === "ADMIN";
   const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  useEffect(() => {
+    const dialog = shiftDialogRef.current;
+    if (!dialog) return;
+    if (shiftDialogOpen && !dialog.open) dialog.showModal();
+    else if (!shiftDialogOpen && dialog.open) dialog.close();
+  }, [shiftDialogOpen]);
 
   const loadData = useCallback(async () => {
     const trainerRequest = role === "ADMIN"
@@ -3175,6 +3251,7 @@ function ShiftManagementPanel({
             .filter((day) => draft.weekdays.includes(day)),
         },
       );
+      setShiftDialogOpen(false);
       onNotice(editing ? "Shift updated." : "Shift created and assigned to the Trainer.");
       setDraft({ ...emptyShiftDraft, weekdays: [] });
       setEditing(null);
@@ -3197,7 +3274,14 @@ function ShiftManagementPanel({
       weekdays: [...shift.weekdays],
       notes: shift.notes,
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setShiftDialogOpen(true);
+  }
+
+  function closeShiftDialog() {
+    if (busy) return;
+    setShiftDialogOpen(false);
+    setEditing(null);
+    setDraft({ ...emptyShiftDraft, weekdays: [] });
   }
 
   async function setShiftActive(shift: ShiftRecord) {
@@ -3247,16 +3331,45 @@ function ShiftManagementPanel({
 
   return (
     <div className="shift-management-layout">
-      {admin && (
+      {admin && !editing && (
         <section className="section-card editor-card">
           <div className="panel-title-row">
             <div>
-              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
-              <h2>{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
+              <span className="card-kicker">TRAINER SHIFTS</span>
+              <h2>Manage Trainer schedules</h2>
               <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
             </div>
-            {editing && <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft({ ...emptyShiftDraft, weekdays: [] }); }}>Cancel edit</button>}
+            <button className="button button-primary" type="button" onClick={() => {
+              setEditing(null);
+              setDraft({ ...emptyShiftDraft, weekdays: [] });
+              setShiftDialogOpen(true);
+            }}>
+              Create shift
+            </button>
           </div>
+        </section>
+      )}
+      {admin && (
+        <dialog
+          ref={shiftDialogRef}
+          className="platform-modal-card resource-create-dialog shift-create-dialog"
+          aria-labelledby="shift-dialog-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeShiftDialog();
+          }}
+          onCancel={(event) => {
+            event.preventDefault();
+            closeShiftDialog();
+          }}
+        >
+          <header className="platform-modal-heading">
+            <div>
+              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
+              <h2 id="shift-dialog-title">{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
+              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+            </div>
+            <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close shift form">×</button>
+          </header>
           <form className="editor-form" onSubmit={(event) => void saveShift(event)}>
             <label className="field">
               <span>Shift name</span>
@@ -3305,12 +3418,15 @@ function ShiftManagementPanel({
               <span>Notes (optional)</span>
               <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
             </label>
-            <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
-              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
-            </button>
+            <div className="resource-create-actions">
+              <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
+              <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
+                {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+              </button>
+            </div>
             {activeTrainers.length === 0 && <p className="field-hint">Create an active Trainer account before adding a shift.</p>}
           </form>
-        </section>
+        </dialog>
       )}
 
       <section className="shift-list">
@@ -3505,8 +3621,17 @@ function MemberShiftManagementPanel({
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const shiftDialogRef = useRef<HTMLDialogElement>(null);
   const admin = role === "ADMIN";
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  useEffect(() => {
+    const dialog = shiftDialogRef.current;
+    if (!dialog) return;
+    if (shiftDialogOpen && !dialog.open) dialog.showModal();
+    else if (!shiftDialogOpen && dialog.open) dialog.close();
+  }, [shiftDialogOpen]);
 
   const loadData = useCallback(async () => {
     const [shiftResult, memberResult] = await Promise.all([
@@ -3546,6 +3671,7 @@ function MemberShiftManagementPanel({
             .filter((day) => draft.weekdays.includes(day)),
         },
       );
+      if (admin) setShiftDialogOpen(false);
       onNotice(editing ? "Member shift updated." : "Member shift created.");
       setDraft(emptyMemberShiftDraft);
       setEditing(null);
@@ -3567,7 +3693,15 @@ function MemberShiftManagementPanel({
       weekdays: [...shift.weekdays],
       notes: shift.notes,
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (admin) setShiftDialogOpen(true);
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function closeShiftDialog() {
+    if (busy) return;
+    setShiftDialogOpen(false);
+    setEditing(null);
+    setDraft(emptyMemberShiftDraft);
   }
 
   async function setMemberShiftActive(shift: MemberShiftRecord) {
@@ -3615,67 +3749,126 @@ function MemberShiftManagementPanel({
     }
   }
 
+  const memberShiftFormFields = (
+    <>
+      <label className="field">
+        <span>Shift name</span>
+        <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
+      </label>
+      <label className="field">
+        <span>Start time</span>
+        <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
+      </label>
+      <label className="field">
+        <span>End time</span>
+        <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
+      </label>
+      <label className="field">
+        <span>Specific date (optional)</span>
+        <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
+      </label>
+      <div className="field field-span">
+        <span>Repeat on (optional)</span>
+        <div className="shift-weekday-grid">
+          {shiftWeekdays.map((day) => (
+            <label className="check-field" key={day.value}>
+              <input
+                type="checkbox"
+                checked={draft.weekdays.includes(day.value)}
+                onChange={(event) => setDraft({
+                  ...draft,
+                  weekdays: event.target.checked
+                    ? [...draft.weekdays, day.value]
+                    : draft.weekdays.filter((weekday) => weekday !== day.value),
+                })}
+              />
+              <span>{day.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <label className="field field-span">
+        <span>Notes (optional)</span>
+        <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
+      </label>
+    </>
+  );
+
   return (
     <div className="shift-management-layout">
-      <section className="section-card editor-card">
-        <div className="panel-title-row">
-          <div>
-            <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
-            <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
-            <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-          </div>
-          {editing && (
-            <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
-              Cancel edit
-            </button>
+      {admin ? (
+        <>
+          {!editing && (
+            <section className="section-card editor-card">
+              <div className="panel-title-row">
+                <div>
+                  <span className="card-kicker">MEMBER SHIFTS</span>
+                  <h2>Manage member schedules</h2>
+                  <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+                </div>
+                <button className="button button-primary" type="button" onClick={() => {
+                  setEditing(null);
+                  setDraft(emptyMemberShiftDraft);
+                  setShiftDialogOpen(true);
+                }}>
+                  Create member shift
+                </button>
+              </div>
+            </section>
           )}
-        </div>
-        <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
-          <label className="field">
-            <span>Shift name</span>
-            <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
-          </label>
-          <label className="field">
-            <span>Start time</span>
-            <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
-          </label>
-          <label className="field">
-            <span>End time</span>
-            <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
-          </label>
-          <label className="field">
-            <span>Specific date (optional)</span>
-            <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
-          </label>
-          <div className="field field-span">
-            <span>Repeat on (optional)</span>
-            <div className="shift-weekday-grid">
-              {shiftWeekdays.map((day) => (
-                <label className="check-field" key={day.value}>
-                  <input
-                    type="checkbox"
-                    checked={draft.weekdays.includes(day.value)}
-                    onChange={(event) => setDraft({
-                      ...draft,
-                      weekdays: event.target.checked
-                        ? [...draft.weekdays, day.value]
-                        : draft.weekdays.filter((weekday) => weekday !== day.value),
-                    })}
-                  />
-                  <span>{day.label}</span>
-                </label>
-              ))}
+          <dialog
+            ref={shiftDialogRef}
+            className="platform-modal-card resource-create-dialog shift-create-dialog"
+            aria-labelledby="member-shift-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeShiftDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeShiftDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
+                <h2 id="member-shift-dialog-title">{editing ? "Update shift details" : "Set up a member shift"}</h2>
+                <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close member shift form">×</button>
+            </header>
+            <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
+              {memberShiftFormFields}
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>
+                  {busy ? "Saving..." : editing ? "Save changes" : "Create member shift"}
+                </button>
+              </div>
+            </form>
+          </dialog>
+        </>
+      ) : (
+        <section className="section-card editor-card">
+          <div className="panel-title-row">
+            <div>
+              <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
+              <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
+              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
             </div>
+            {editing && (
+              <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
+                Cancel edit
+              </button>
+            )}
           </div>
-          <label className="field field-span">
-            <span>Notes (optional)</span>
-            <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
-          </label>
-          <button className="button button-primary" disabled={busy}>
-            {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
-          </button>
-        </form>
-      </section>
+          <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
+            {memberShiftFormFields}
+            <button className="button button-primary" disabled={busy}>
+              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+            </button>
+          </form>
+        </section>
+      )}
 
       <section className="shift-list">
         {loading ? (
