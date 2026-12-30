@@ -418,6 +418,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .workspace-detail-item > small { color: #929d95; font-size: 9px; }
 .platform-modal-card { width: min(100% - 32px, 520px); max-height: calc(100vh - 48px); overflow-y: auto; padding: 24px; margin: auto; background: #fff; border: 1px solid #e9eee9; border-radius: 12px; box-shadow: 0 24px 80px rgba(20, 35, 25, .2); }
 .platform-modal-card::backdrop { background: rgba(25, 38, 29, .48); backdrop-filter: blur(3px); }
+.resource-create-dialog { width: min(100% - 32px, 680px); }
+.resource-create-dialog .editor-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shift-create-dialog .editor-form > .field-span { grid-column: 1 / -1; }
+.resource-create-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 9px; }
 .platform-modal-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .platform-modal-heading h2 { margin: 6px 0 0; font: 700 19px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
 .platform-modal-heading .muted { margin: 8px 0 0; font-size: 11px; }
@@ -605,6 +609,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .attendance-range-fields label { flex: 1; min-width: 120px; }
   .attendance-range-fields > .button { width: 100%; }
   .editor-form { grid-template-columns: 1fr; gap: 12px; }
+  .resource-create-dialog .editor-form { grid-template-columns: 1fr; }
+  .resource-create-actions { flex-direction: column; }
+  .resource-create-actions .button { width: 100%; }
   .role-menu-groups { grid-template-columns: 1fr; }
   .editor-form .field-span, .editor-form .check-field { grid-column: auto; }
   .feature-entitlements { grid-column: auto; }
