@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
 import {
   ApiError,
   handleApiError,
   requirePrincipal,
   requireRoles,
 } from "@/lib/api";
-import { logoDirectory } from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { deleteStoredMedia, storeMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -38,16 +36,8 @@ function isSafeFileName(value: string | null): value is string {
   return Boolean(value && /^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(value));
 }
 
-function isMissingFile(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
 async function removeFile(fileName: string): Promise<void> {
-  try {
-    await unlink(path.join(/*turbopackIgnore: true*/ logoDirectory, fileName));
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-  }
+  await deleteStoredMedia("logos", fileName);
 }
 
 async function readLogoForm(request: Request): Promise<FormData> {
@@ -102,10 +92,8 @@ async function uploadBranding(request: Request) {
     const image = detectImage(bytes);
     if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
 
-    await mkdir(logoDirectory, { recursive: true });
     const fileName = `${randomUUID()}.${image.extension}`;
-    const filePath = path.join(/*turbopackIgnore: true*/ logoDirectory, fileName);
-    await writeFile(filePath, bytes, { flag: "wx", mode: 0o600 });
+    await storeMedia("logos", fileName, bytes, image.contentType);
     let updated: { id: string; logoUrl: string | null };
     try {
       updated = await db.gym.update({

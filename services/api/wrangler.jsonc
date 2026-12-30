@@ -18,6 +18,12 @@
       "id": "e581027e05f84aa8ab2932a7659f6000"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "R2_MEDIA_BUCKET",
+      "bucket_name": "clietofit-media"
+    }
+  ],
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
@@ -30,7 +36,6 @@
   "vars": {
     "GOOGLE_CLIENT_ID": "279662052023-57qrf1fsi0i8nu3q89lt20hpvqoet9hc.apps.googleusercontent.com",
     "APP_URL": "https://clietofit.clietocode.com",
-    "RESEND_API_KEY":"Nee to write key",
     "RESEND_FROM_EMAIL":"vignesh@clietocode.com"
   },
 }

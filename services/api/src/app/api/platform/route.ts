@@ -8,19 +8,28 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { nextGymAccountCode, nextGymCode } from "@/lib/account-ids";
 import {
   assertWelcomeEmailConfigured,
   EmailConfigurationError,
   EmailDeliveryError,
   sendGymAdminWelcomeEmail,
+  sendTrainerWelcomeEmail,
 } from "@/lib/email";
 import { contactPhoneSchema } from "@/lib/validation";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import {
+  DISABLED_ROLE_MENUS_SETTING,
+  isManagedRoleMenu,
+  parseDisabledRoleMenus,
+  roleMenuKey,
+} from "@clieto-fit/shared/role-menus";
 import { NextResponse } from "next/server";
 
 const createGymSchema = z.object({
   name: z.string().trim().min(2).max(100),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60),
-  timezone: z.string().trim().min(1).max(80),
+  timezone: z.string().trim().min(1).max(80).default(DEFAULT_TIME_ZONE),
 });
 
 const createAccountSchema = z.object({
@@ -28,7 +37,7 @@ const createAccountSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(128),
   phone: contactPhoneSchema.nullable().optional(),
-  role: z.enum(["PLATFORM_ADMIN", "ADMIN", "USER"]),
+  role: z.enum(["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"]),
   gymId: z.string().cuid().optional(),
 }).superRefine((input, context) => {
   if (input.role === "PLATFORM_ADMIN" && input.gymId) {
@@ -62,6 +71,7 @@ async function getPlatform() {
         select: {
           id: true,
           name: true,
+          code: true,
           slug: true,
           timezone: true,
           status: true,
@@ -71,7 +81,7 @@ async function getPlatform() {
         orderBy: { createdAt: "desc" },
       }),
       db.user.findMany({
-        where: { role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+        where: { role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
         select: {
           id: true,
           name: true,
@@ -79,7 +89,9 @@ async function getPlatform() {
           role: true,
           status: true,
           gymId: true,
-          gym: { select: { name: true } },
+          memberCode: true,
+          trainerCode: true,
+          gym: { select: { name: true, code: true } },
           createdAt: true,
         },
         orderBy: [{ role: "asc" }, { name: "asc" }],
@@ -99,7 +111,10 @@ async function getPlatform() {
         take: 50,
       }),
     ]);
-    return NextResponse.json({ gyms, accounts, settings, audits });
+    const disabledMenus = parseDisabledRoleMenus(
+      settings.find((setting) => setting.key === DISABLED_ROLE_MENUS_SETTING)?.value,
+    );
+    return NextResponse.json({ gyms, accounts, settings, audits, disabledMenus });
   } catch (error) {
     return handleApiError(error);
   }
@@ -123,7 +138,12 @@ async function createPlatformResource(request: Request) {
       }
       const gym = await db.$transaction(async (transaction) => {
         const created = await transaction.gym.create({
-          data: { name: input.name, slug: input.slug, timezone: input.timezone },
+          data: {
+            name: input.name,
+            code: await nextGymCode(transaction, input.name),
+            slug: input.slug,
+            timezone: input.timezone,
+          },
         });
         await transaction.auditLog.create({
           data: {
@@ -147,18 +167,24 @@ async function createPlatformResource(request: Request) {
         });
         if (!gym) throw new ApiError("Active gym not found.", 404);
       }
-      if (input.role === "ADMIN") {
+      if (input.role === "ADMIN" || input.role === "TRAINER") {
         try {
           assertWelcomeEmailConfigured();
         } catch (error) {
           if (!(error instanceof EmailConfigurationError)) throw error;
           throw new ApiError(
-            "Gym Admin email delivery is not configured. Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and APP_URL.",
+            `${input.role === "ADMIN" ? "Gym Admin" : "Trainer"} email delivery is not configured. Configure RESEND_API_KEY, RESEND_FROM_EMAIL, and APP_URL.`,
             503,
           );
         }
       }
       const user = await db.$transaction(async (transaction) => {
+        const generatedCodes =
+          input.role === "USER"
+            ? { memberCode: await nextGymAccountCode(transaction, input.gymId!, "MEMBER") }
+            : input.role === "TRAINER"
+              ? { trainerCode: await nextGymAccountCode(transaction, input.gymId!, "TRAINER") }
+              : {};
         const created = await transaction.user.create({
           data: {
             name: input.name,
@@ -168,8 +194,18 @@ async function createPlatformResource(request: Request) {
             passwordHash: await bcrypt.hash(input.password, 12),
             role: input.role,
             gymId: input.role === "PLATFORM_ADMIN" ? null : input.gymId!,
+            ...generatedCodes,
           },
-          select: { id: true, name: true, email: true, role: true, status: true, gymId: true },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
+            gymId: true,
+            memberCode: true,
+            trainerCode: true,
+          },
         });
         await transaction.auditLog.create({
           data: {
@@ -181,9 +217,9 @@ async function createPlatformResource(request: Request) {
         });
         return created;
       });
-      if (input.role === "ADMIN") {
+      if (input.role === "ADMIN" || input.role === "TRAINER") {
         try {
-          await sendGymAdminWelcomeEmail({
+          await (input.role === "ADMIN" ? sendGymAdminWelcomeEmail : sendTrainerWelcomeEmail)({
             name: input.name,
             email: input.email,
             password: input.password,
@@ -194,7 +230,7 @@ async function createPlatformResource(request: Request) {
             throw error;
           }
           console.error(JSON.stringify({
-            event: "gym_admin_welcome_email_failed",
+            event: input.role === "ADMIN" ? "gym_admin_welcome_email_failed" : "trainer_welcome_email_failed",
             userId: user.id,
             status: error instanceof EmailDeliveryError ? error.status : undefined,
           }));
@@ -225,6 +261,45 @@ async function createPlatformResource(request: Request) {
       return NextResponse.json({ setting });
     }
 
+    if (body.action === "set-menu-visibility") {
+      const input = z.object({
+        action: z.literal("set-menu-visibility"),
+        role: z.enum(["ADMIN", "TRAINER", "USER"]),
+        menuId: z.string().min(1).max(80),
+        enabled: z.boolean(),
+      }).parse(body);
+      if (!isManagedRoleMenu(input.role, input.menuId)) {
+        throw new ApiError("Choose a menu that belongs to the selected role.", 400);
+      }
+
+      const disabledMenus = await db.$transaction(async (transaction) => {
+        const current = await transaction.systemSetting.findUnique({
+          where: { key: DISABLED_ROLE_MENUS_SETTING },
+          select: { value: true },
+        });
+        const keys = new Set(parseDisabledRoleMenus(current?.value));
+        const key = roleMenuKey(input.role, input.menuId);
+        if (input.enabled) keys.delete(key);
+        else keys.add(key);
+        const updated = [...keys].sort();
+        await transaction.systemSetting.upsert({
+          where: { key: DISABLED_ROLE_MENUS_SETTING },
+          update: { value: JSON.stringify(updated) },
+          create: { key: DISABLED_ROLE_MENUS_SETTING, value: JSON.stringify(updated) },
+        });
+        await transaction.auditLog.create({
+          data: {
+            actorId: principal.id,
+            action: input.enabled ? "role_menu.enabled" : "role_menu.disabled",
+            entityType: "RoleMenu",
+            entityId: key,
+          },
+        });
+        return updated;
+      }, { isolationLevel: "Serializable" });
+      return NextResponse.json({ disabledMenus });
+    }
+
     throw new ApiError("Unknown platform action.", 400);
   } catch (error) {
     return handleApiError(error);
@@ -243,7 +318,7 @@ const patchSchema = z.discriminatedUnion("target", [
     target: z.literal("account"),
     id: z.string().cuid(),
     status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
-    role: z.enum(["ADMIN", "USER"]).optional(),
+    role: z.enum(["ADMIN", "TRAINER", "USER"]).optional(),
   }).refine((value) => value.status || value.role),
 ]);
 
@@ -283,7 +358,7 @@ async function updatePlatform(request: Request) {
       throw new ApiError("You cannot change your own platform account here.", 400);
     }
     const existing = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
       select: { id: true, role: true, status: true },
     });
     if (!existing) throw new ApiError("Account not found.", 404);
@@ -373,7 +448,7 @@ async function deletePlatformResource(request: Request) {
     }
 
     const user = await db.user.findFirst({
-      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "USER"] } },
+      where: { id: input.id, role: { in: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] } },
       select: { id: true, name: true, role: true, status: true },
     });
     if (!user) throw new ApiError("Account not found.", 404);

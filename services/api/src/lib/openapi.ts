@@ -30,6 +30,8 @@ export const openApiDocument = {
     { name: "Portal", description: "Role-specific dashboard data" },
     { name: "Platform", description: "Super-admin operations" },
     { name: "Records", description: "Gym members and operational records" },
+    { name: "Trainer Attendance", description: "Trainer check-in, checkout, and work-hour summaries" },
+    { name: "Shifts", description: "Trainer shifts and member assignments" },
     { name: "Tickets", description: "Support incident reporting and resolution" },
   ],
   paths: {
@@ -279,7 +281,7 @@ export const openApiDocument = {
         tags: ["Platform"],
         summary: "Create a gym, account, or setting",
         description:
-          "Available to super administrators. Select the payload by setting action to create-gym, create-account, or set-setting.",
+          "Available to super administrators. The server assigns immutable Gym IDs and gym-scoped Member/Trainer IDs; these IDs are not accepted in request payloads.",
         security: sessionSecurity,
         requestBody: jsonRequest(schemaRef("PlatformCreateRequest")),
         responses: {
@@ -387,14 +389,533 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/shifts": {
+      get: {
+        tags: ["Shifts"],
+        summary: "List shifts available to the signed-in role",
+        description:
+          "Gym Administrators can view all shifts for their gym. Trainers can view only shifts assigned to themselves. Members can view only shifts they are assigned to, without seeing other member assignments.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Shifts visible to the current user.", {
+            type: "object",
+            properties: {
+              shifts: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Shifts"],
+        summary: "Create a shift and assign it to a Trainer",
+        description:
+          "Gym Administrators only. The Trainer must be active and belong to the current gym. Times use the gym-local timezone; a shift may include a specific date, recurring weekdays, or both.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["name", "trainerId", "startTime", "endTime"],
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            trainerId: { type: "string", description: "Active Trainer CUID." },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+          },
+        }),
+        responses: {
+          "201": jsonResponse("Shift created.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/shifts/{shiftId}": {
+      patch: {
+        tags: ["Shifts"],
+        summary: "Update or activate a shift",
+        description: "Gym Administrators only. Shift definitions and Trainer assignments are editable; active state can be toggled.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            trainerId: { type: "string" },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+            active: { type: "boolean" },
+          },
+        }),
+        responses: {
+          "200": jsonResponse("Shift updated.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/shifts/{shiftId}/members": {
+      post: {
+        tags: ["Shifts"],
+        summary: "Assign an active Member to a shift",
+        description:
+          "Gym Administrators can assign members to any gym shift. Trainers can assign members only to shifts assigned to themselves. The shift and Member must be active and belong to the current gym.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Active Member CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Member assigned to shift.", { type: "object", properties: { assignment: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+      delete: {
+        tags: ["Shifts"],
+        summary: "Remove a Member from a shift",
+        description:
+          "Gym Administrators can remove members from any gym shift. Trainers can remove members only from shifts assigned to themselves.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Member CUID." } },
+        }),
+        responses: {
+          "200": jsonResponse("Member removed from shift.", {
+            type: "object",
+            properties: { removed: { type: "boolean" } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts": {
+      get: {
+        tags: ["Shifts"],
+        summary: "List member shifts visible to the current role",
+        description:
+          "Gym Administrators can view all member shifts in their gym. Trainers can view shifts they created. Members can view only shifts assigned to them.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Member shifts visible to the current user.", {
+            type: "object",
+            properties: {
+              shifts: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Shifts"],
+        summary: "Create a member shift",
+        description:
+          "Gym Administrators and Trainers can create member shifts for their gym. Trainers can manage only shifts they created. Times use the gym-local timezone.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["name", "startTime", "endTime"],
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+          },
+        }),
+        responses: {
+          "201": jsonResponse("Member shift created.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts/{shiftId}": {
+      patch: {
+        tags: ["Shifts"],
+        summary: "Update or activate a member shift",
+        description:
+          "Gym Administrators can update any member shift in their gym. Trainers can update only shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          minProperties: 1,
+          properties: {
+            name: { type: "string", minLength: 2, maxLength: 100 },
+            startTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            endTime: { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+            scheduledDate: { type: "string", format: "date", nullable: true },
+            weekdays: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", enum: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+            },
+            notes: { type: "string", maxLength: 2000 },
+            active: { type: "boolean" },
+          },
+        }),
+        responses: {
+          "200": jsonResponse("Member shift updated.", { type: "object", properties: { shift: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member-shifts/{shiftId}/members": {
+      post: {
+        tags: ["Shifts"],
+        summary: "Assign an active Member to a member shift",
+        description:
+          "Gym Administrators can assign any active Member in their gym. Trainers can assign any active Member in their gym to shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Active Member CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Member assigned to the member shift.", { type: "object", properties: { assignment: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+      delete: {
+        tags: ["Shifts"],
+        summary: "Remove a Member from a member shift",
+        description:
+          "Gym Administrators can remove Members from any member shift in their gym. Trainers can remove Members only from shifts they created.",
+        security: sessionSecurity,
+        parameters: [
+          { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Member CUID." } },
+        }),
+        responses: {
+          "200": jsonResponse("Member removed from the member shift.", {
+            type: "object",
+            properties: { removed: { type: "boolean" } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/gym/trainer-attendance": {
+      get: {
+        tags: ["Trainer Attendance"],
+        summary: "List trainer attendance for the current gym",
+        description:
+          "Available to Gym Administrators. Results are scoped to the current gym and use its timezone. Date filters default to the current month through today; at most 500 records are returned.",
+        security: sessionSecurity,
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        responses: {
+          "200": jsonResponse("Trainer attendance records for the selected date range.", {
+            type: "object",
+            properties: {
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
+              today: { type: "string", format: "date" },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+              hasMore: { type: "boolean" },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Trainer Attendance"],
+        summary: "Record a trainer check-in for the current gym",
+        description:
+          "Available to Gym Administrators. Records an active Trainer's check-in for the current gym-local day.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["trainerId"],
+          properties: { trainerId: { type: "string", description: "Active Trainer CUID." } },
+        }),
+        responses: {
+          "201": jsonResponse("Trainer checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/trainer/attendance": {
+      get: {
+        tags: ["Trainer Attendance"],
+        summary: "Read trainer attendance for a date range",
+        description: "Returns only the signed-in Trainer's attendance for their gym and the selected date range.",
+        security: sessionSecurity,
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        responses: {
+          "200": jsonResponse("Trainer attendance history for the selected date range.", {
+            type: "object",
+            properties: {
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
+              today: { type: "string", format: "date" },
+              todayAttendance: { type: "object", nullable: true, additionalProperties: true },
+              openAttendance: { type: "object", nullable: true, additionalProperties: true },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Trainer Attendance"],
+        summary: "Check in for the gym-local day",
+        description: "Starts one attendance session for the authenticated Trainer in their gym.",
+        security: sessionSecurity,
+        responses: {
+          "201": jsonResponse("Trainer checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/trainer/attendance/{attendanceId}": {
+      patch: {
+        tags: ["Trainer Attendance"],
+        summary: "Check out of an attendance session",
+        description: "Checks out only the authenticated Trainer's attendance session.",
+        security: sessionSecurity,
+        parameters: [{
+          name: "attendanceId",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+        }],
+        responses: {
+          "200": jsonResponse("Trainer checked out.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member/attendance": {
+      get: {
+        tags: ["Member Attendance"],
+        summary: "Read member attendance for a date range",
+        description:
+          "Returns only the signed-in Member's attendance for their gym and the selected date range.",
+        security: sessionSecurity,
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
+        responses: {
+          "200": jsonResponse("Member attendance history for the selected date range.", {
+            type: "object",
+            properties: {
+              from: { type: "string", format: "date" },
+              to: { type: "string", format: "date" },
+              today: { type: "string", format: "date" },
+              todayAttendance: { type: "object", nullable: true, additionalProperties: true },
+              openAttendance: { type: "object", nullable: true, additionalProperties: true },
+              records: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Member Attendance"],
+        summary: "Check in for the gym-local day",
+        description: "Starts one attendance session for the authenticated Member in their gym.",
+        security: sessionSecurity,
+        responses: {
+          "201": jsonResponse("Member checked in.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/member/attendance/{attendanceId}": {
+      patch: {
+        tags: ["Member Attendance"],
+        summary: "Check out of an attendance session",
+        description: "Checks out only the authenticated Member's attendance for the current gym-local day.",
+        security: sessionSecurity,
+        parameters: [{
+          name: "attendanceId",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+        }],
+        responses: {
+          "200": jsonResponse("Member checked out.", {
+            type: "object",
+            properties: { attendance: { type: "object", additionalProperties: true } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/records/{resource}": {
       get: {
         tags: ["Records"],
         summary: "List records for a resource",
         description:
-          "Resources: members, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role.",
+          "Resources: members, trainers, training, diets, attendance, fees, payments, offers, or equipment. Results are scoped to the signed-in user's gym and role. Gym Administrators can filter attendance by from and to local dates.",
         security: sessionSecurity,
-        parameters: [{ $ref: "#/components/parameters/Resource" }],
+        parameters: [
+          { $ref: "#/components/parameters/Resource" },
+          {
+            name: "from",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+          {
+            name: "to",
+            in: "query",
+            required: false,
+            schema: { type: "string", format: "date" },
+          },
+        ],
         responses: {
           "200": jsonResponse("Resource records.", schemaRef("RecordListResponse")),
           "401": responseRef,
@@ -407,7 +928,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Create a resource record",
         description:
-          "Attendance may be recorded by a member or administrator. Creating other resource types requires a gym administrator.",
+          "Gym Administrators can assign training and diet plans to gym members and active Trainers. Trainers create training and diet plans for gym members, assigned to themselves. Other resource creation requires a Gym Admin.",
         security: sessionSecurity,
         parameters: [{ $ref: "#/components/parameters/Resource" }],
         requestBody: jsonRequest(schemaRef("RecordCreateRequest")),
@@ -427,7 +948,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Update a resource record",
         description:
-          "Available to gym administrators for members, training, diets, fees, payments, offers, and equipment.",
+          "Gym Administrators can update all training and diet plans. Trainers can update only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -453,7 +974,7 @@ export const openApiDocument = {
         tags: ["Records"],
         summary: "Delete a resource record",
         description:
-          "Available to gym administrators for attendance, training, diets, fees, offers, and equipment.",
+          "Gym Administrators can delete all training and diet plans. Trainers can delete only plans assigned to them. Other listed resources are managed by Gym Administrators.",
         security: sessionSecurity,
         parameters: [
           { $ref: "#/components/parameters/Resource" },
@@ -548,7 +1069,7 @@ export const openApiDocument = {
         properties: {
           email: { type: "string", format: "email", maxLength: 254 },
           password: { type: "string", minLength: 1, maxLength: 128 },
-          portal: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          portal: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
           client: {
             type: "string",
             enum: ["web", "mobile"],
@@ -563,7 +1084,7 @@ export const openApiDocument = {
           id: { type: "string" },
           name: { type: "string" },
           email: { type: "string", format: "email" },
-          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
         },
       },
       LoginResponse: {
@@ -596,7 +1117,7 @@ export const openApiDocument = {
           email: { type: "string", format: "email" },
           name: { type: "string" },
           phone: { type: "string", nullable: true },
-          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "USER"] },
+          role: { type: "string", enum: ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"] },
           gymId: { type: "string", nullable: true },
           gymName: { type: "string", nullable: true },
           gymTimezone: { type: "string", nullable: true },
@@ -655,6 +1176,7 @@ export const openApiDocument = {
       },
       PlatformResponse: {
         type: "object",
+        description: "Platform data includes persisted Gym IDs and generated Member and Trainer account IDs.",
         required: ["gyms", "accounts", "settings", "audits"],
         properties: {
           gyms: { type: "array", items: { type: "object", additionalProperties: true } },
@@ -667,12 +1189,12 @@ export const openApiDocument = {
         oneOf: [
           {
             type: "object",
-            required: ["action", "name", "slug", "timezone"],
+            required: ["action", "name", "slug"],
             properties: {
               action: { type: "string", enum: ["create-gym"] },
               name: { type: "string", minLength: 2, maxLength: 100 },
               slug: { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$", maxLength: 60 },
-              timezone: { type: "string", minLength: 1, maxLength: 80 },
+              timezone: { type: "string", minLength: 1, maxLength: 80, default: "Asia/Kolkata" },
             },
           },
           {
@@ -684,7 +1206,7 @@ export const openApiDocument = {
               email: { type: "string", format: "email", maxLength: 254 },
               password: { type: "string", minLength: 12, maxLength: 128 },
               phone: { type: "string", nullable: true, description: "Optional contact number." },
-              role: { type: "string", enum: ["ADMIN", "USER"] },
+              role: { type: "string", enum: ["ADMIN", "TRAINER", "USER"] },
               gymId: { type: "string", description: "Gym CUID." },
             },
           },
@@ -727,7 +1249,7 @@ export const openApiDocument = {
               target: { type: "string", enum: ["account"] },
               id: { type: "string", description: "Account CUID." },
               status: { type: "string", enum: ["ACTIVE", "SUSPENDED"] },
-              role: { type: "string", enum: ["ADMIN", "USER"] },
+              role: { type: "string", enum: ["ADMIN", "TRAINER", "USER"] },
             },
             anyOf: [{ required: ["status"] }, { required: ["role"] }],
           },
@@ -736,7 +1258,7 @@ export const openApiDocument = {
       PlatformCreateResponse: {
         type: "object",
         description:
-          "Contains the created gym or account. Gym Admin account creation includes emailSent to report welcome-email delivery.",
+          "Contains the created gym or account, including any generated ID. Gym Admin and Trainer account creation include emailSent to report welcome-email delivery.",
         properties: {
           gym: { type: "object", additionalProperties: true },
           account: { type: "object", additionalProperties: true },
@@ -873,6 +1395,18 @@ export const openApiDocument = {
               title: { type: "string", minLength: 2, maxLength: 120 },
               details: { type: "string", minLength: 1, maxLength: 10000 },
               memberId: { type: "string", description: "Member CUID." },
+              trainerId: { type: "string", description: "Active Trainer CUID. Required for Gym Admin training plans; Trainers are assigned automatically." },
+              schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
+            },
+          },
+          {
+            type: "object",
+            required: ["title", "details", "memberId"],
+            properties: {
+              title: { type: "string", minLength: 2, maxLength: 120 },
+              details: { type: "string", minLength: 1, maxLength: 10000 },
+              memberId: { type: "string", description: "Member CUID." },
+              trainerId: { type: "string", nullable: true, description: "Optional active Trainer CUID; Gym Administrators only." },
             },
           },
           {
@@ -921,7 +1455,7 @@ export const openApiDocument = {
           },
         ],
         description:
-          "Body depends on resource. Attendance accepts memberId; training and diets use title/details/memberId; members use name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
+          "Body depends on resource. Attendance accepts memberId; training uses title/details/memberId/schedule and trainerId for Gym Administrators; diets use title/details/memberId, optional trainerId for Gym Administrators, and automatic trainer assignment for Trainers; Gym Administrators and Trainers can create members with name/email/password/feeId; fees use name/amountCents/description; payments use memberId/billingMonth/amountCents/status/dueAt; offers use title/description/enabled/startsAt/endsAt; equipment uses name/description.",
       },
       RecordUpdateRequest: {
         anyOf: [
@@ -942,6 +1476,18 @@ export const openApiDocument = {
               title: { type: "string", minLength: 2, maxLength: 120 },
               details: { type: "string", minLength: 1, maxLength: 10000 },
               memberId: { type: "string" },
+              trainerId: { type: "string", description: "Active Trainer CUID; Gym Administrators only." },
+              schedule: { type: "string", maxLength: 5000, description: "Free-form workout schedule notes." },
+            },
+            minProperties: 1,
+          },
+          {
+            type: "object",
+            properties: {
+              title: { type: "string", minLength: 2, maxLength: 120 },
+              details: { type: "string", minLength: 1, maxLength: 10000 },
+              memberId: { type: "string" },
+              trainerId: { type: "string", nullable: true, description: "Active Trainer CUID; Gym Administrators only." },
             },
             minProperties: 1,
           },

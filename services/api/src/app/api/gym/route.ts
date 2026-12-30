@@ -16,7 +16,7 @@ async function getGym() {
     if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
     const gym = await db.gym.findUnique({
       where: { id: principal.gymId },
-      select: { id: true, name: true, slug: true, timezone: true, logoUrl: true },
+      select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
     return NextResponse.json({ gym });
@@ -46,7 +46,7 @@ async function updateGym(request: Request) {
     const gym = await db.gym.update({
       where: { id: principal.gymId },
       data: input,
-      select: { id: true, name: true, slug: true, timezone: true, logoUrl: true },
+      select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
     return NextResponse.json({ gym });
   } catch (error) {
