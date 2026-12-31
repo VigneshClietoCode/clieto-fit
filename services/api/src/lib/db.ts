@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+const SLOW_API_REQUEST_MS = 300;
 const requestClient = new AsyncLocalStorage<PrismaClient>();
 const globalForPrisma = globalThis as unknown as {
   localClient?: PrismaClient;
@@ -92,7 +93,27 @@ export async function withRequestDatabase<T>(run: () => Promise<T>): Promise<T> 
 export function withDatabaseRoute<TArgs extends unknown[], TResult>(
   handler: (...args: TArgs) => Promise<TResult>,
 ): (...args: TArgs) => Promise<TResult> {
-  return (...args) => withRequestDatabase(() => handler(...args));
+  return async (...args) => {
+    const startedAt = performance.now();
+    const request = args[0] instanceof Request ? args[0] : null;
+    let status = 500;
+    try {
+      const response = await withRequestDatabase(() => handler(...args));
+      if (response instanceof Response) status = response.status;
+      return response;
+    } finally {
+      const durationMs = Math.round(performance.now() - startedAt);
+      if (durationMs >= SLOW_API_REQUEST_MS || status >= 500) {
+        console.warn(JSON.stringify({
+          event: status >= 500 ? "api_request_error" : "api_request_slow",
+          handler: handler.name || "unknown",
+          method: request?.method ?? "UNKNOWN",
+          status,
+          durationMs,
+        }));
+      }
+    }
+  };
 }
 
 export const db = new Proxy({} as PrismaClient, {

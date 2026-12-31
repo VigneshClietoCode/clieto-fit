@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
 import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
@@ -20,11 +21,21 @@ import {
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
-import TicketPanel from "./ticket-panel";
-import SmartMuscleExplorer from "./smart-muscle-explorer";
-import AttendanceQrManagement from "./attendance-qr-management";
-import MemberQrScanner from "./member-qr-scanner";
 import { ThemeToggle } from "../theme-provider";
+
+function ModuleChunkLoading() {
+  return (
+    <div className="module-chunk-loading" role="status" aria-live="polite">
+      <span className="spinner" />
+      Loading section...
+    </div>
+  );
+}
+
+const TicketPanel = dynamic(() => import("./ticket-panel"), { loading: ModuleChunkLoading });
+const SmartMuscleExplorer = dynamic(() => import("./smart-muscle-explorer"), { loading: ModuleChunkLoading });
+const AttendanceQrManagement = dynamic(() => import("./attendance-qr-management"), { loading: ModuleChunkLoading });
+const MemberQrScanner = dynamic(() => import("./member-qr-scanner"), { loading: ModuleChunkLoading });
 
 type Module =
   | "overview"
@@ -724,6 +735,8 @@ function SubscriptionPanel({
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [membershipPlanDialogOpen, setMembershipPlanDialogOpen] = useState(false);
+  const membershipPlanDialogRef = useRef<HTMLDialogElement>(null);
   const [planDraft, setPlanDraft] = useState({
     name: "",
     description: "",
@@ -742,11 +755,8 @@ function SubscriptionPanel({
     billingCycle: "MONTHLY",
     durationDays: "30",
     amount: "",
-    trialDays: "0",
-    gracePeriodDays: "0",
     services: "",
     renewalPolicy: "MANUAL",
-    cancellationPolicy: "AT_PERIOD_END",
   });
   const [clientAssignment, setClientAssignment] = useState({
     memberId: "",
@@ -755,6 +765,13 @@ function SubscriptionPanel({
     paymentMethod: "UPI",
     reference: "",
   });
+
+  useEffect(() => {
+    const dialog = membershipPlanDialogRef.current;
+    if (!dialog) return;
+    if (membershipPlanDialogOpen && !dialog.open) dialog.showModal();
+    else if (!membershipPlanDialogOpen && dialog.open) dialog.close();
+  }, [membershipPlanDialogOpen]);
 
   const endpoint = module === "platform-subscriptions"
     ? "/api/platform/subscriptions"
@@ -927,14 +944,11 @@ function SubscriptionPanel({
         durationDays: Number(membershipPlanDraft.durationDays),
         amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
         currency: "INR",
-        trialDays: Number(membershipPlanDraft.trialDays),
-        gracePeriodDays: Number(membershipPlanDraft.gracePeriodDays),
         includedServices: membershipPlanDraft.services
           .split(/\r?\n|,/)
           .map((service) => service.trim())
           .filter(Boolean),
         renewalPolicy: membershipPlanDraft.renewalPolicy,
-        cancellationPolicy: membershipPlanDraft.cancellationPolicy,
         active: true,
       });
       setMembershipPlanDraft({
@@ -943,12 +957,10 @@ function SubscriptionPanel({
         billingCycle: "MONTHLY",
         durationDays: "30",
         amount: "",
-        trialDays: "0",
-        gracePeriodDays: "0",
         services: "",
         renewalPolicy: "MANUAL",
-        cancellationPolicy: "AT_PERIOD_END",
       });
+      setMembershipPlanDialogOpen(false);
       onNotice("Membership plan created and made available to your members.");
       await reload();
     } catch (error) {
@@ -956,6 +968,11 @@ function SubscriptionPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeMembershipPlanDialog() {
+    if (busy) return;
+    setMembershipPlanDialogOpen(false);
   }
 
   async function assignClientMembership(event: FormEvent<HTMLFormElement>) {
@@ -1166,22 +1183,48 @@ function SubscriptionPanel({
         </>
       )}
       {module === "membership-plans" && role === "ADMIN" && (
-        <section className="section-card editor-card">
-          <div className="panel-title-row"><div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Create a membership plan</h2></div></div>
-          <form className="editor-form" onSubmit={(event) => void createMembershipPlan(event)}>
-            <label className="field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
-            <label className="field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
-            <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
-            <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
-            <label className="field"><span>Trial days</span><input type="number" min="0" max="365" value={membershipPlanDraft.trialDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, trialDays: event.target.value })} required /></label>
-            <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={membershipPlanDraft.gracePeriodDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, gracePeriodDays: event.target.value })} required /></label>
-            <label className="field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
-            <label className="field"><span>Cancellation policy</span><select value={membershipPlanDraft.cancellationPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, cancellationPolicy: event.target.value })}><option value="AT_PERIOD_END">At period end</option><option value="IMMEDIATE">Immediate</option></select></label>
-            <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
-            <label className="field field-span"><span>Included services or benefits (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Personal training, group classes, locker access" /></label>
-            <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
-          </form>
-        </section>
+        <>
+          <section className="section-card editor-card">
+            <div className="panel-title-row">
+              <div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Membership plans</h2></div>
+              <button className="button button-primary" type="button" disabled={busy} onClick={() => { onError(""); setMembershipPlanDialogOpen(true); }}>＋ Create membership plan</button>
+            </div>
+          </section>
+          <dialog
+            ref={membershipPlanDialogRef}
+            className="platform-modal-card resource-create-dialog"
+            aria-labelledby="membership-plan-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeMembershipPlanDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeMembershipPlanDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">GYM MEMBERSHIPS</span>
+                <h2 id="membership-plan-dialog-title">Create a membership plan</h2>
+                <p className="muted">Enter the details below to make this plan available to your members.</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeMembershipPlanDialog} disabled={busy} aria-label="Close create form">×</button>
+            </header>
+            <form className="editor-form" onSubmit={(event) => void createMembershipPlan(event)}>
+              <label className="field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
+              <label className="field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
+              <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
+              <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
+              <label className="field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
+              <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
+              <label className="field field-span"><span>Included services or benefits (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Personal training, group classes, locker access" /></label>
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeMembershipPlanDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
+              </div>
+            </form>
+          </dialog>
+        </>
       )}
       {module === "client-subscriptions" && role === "ADMIN" && (
         <section className="section-card editor-card">
@@ -1468,6 +1511,9 @@ function DashboardWorkspace({
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
   const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
+  const dropdownOptionsCache = useRef(
+    new Map<string, { records?: Row[]; expiresAt: number; pending?: Promise<Row[]> }>(),
+  );
   const [platform, setPlatform] = useState<PlatformData | null>(null);
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -1516,6 +1562,43 @@ function DashboardWorkspace({
     setRecords(data.records);
   }, []);
 
+  const loadDropdownOptions = useCallback((resource: "members" | "trainers" | "fees") => {
+    const cached = dropdownOptionsCache.current.get(resource);
+    if (cached?.pending) return cached.pending;
+    if (cached?.records && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.records);
+    }
+
+    const pending = apiRequest<{ records: Row[] }>(`/api/records/${resource}`)
+      .then(({ records: loadedRecords }) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.set(resource, {
+            records: loadedRecords,
+            expiresAt: Date.now() + 30_000,
+          });
+        }
+        return loadedRecords;
+      })
+      .catch((requestError: unknown) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.delete(resource);
+        }
+        throw requestError;
+      });
+    dropdownOptionsCache.current.set(resource, { expiresAt: 0, pending });
+    return pending;
+  }, []);
+
+  function invalidateDropdownOptions(resource: string) {
+    if (resource === "members" || resource === "fees") {
+      dropdownOptionsCache.current.delete("members");
+    }
+    if (resource === "fees") dropdownOptionsCache.current.delete("fees");
+    if (resource === "trainers" || resource === "trainer-management") {
+      dropdownOptionsCache.current.delete("trainers");
+    }
+  }
+
   async function viewMemberProfile(userId: string) {
     setError("");
     try {
@@ -1530,30 +1613,45 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
-    if (principal.role === "ADMIN" && module === "attendance") {
-      await loadAttendanceRecords();
-    } else {
-      const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
-      setRecords(data.records);
-    }
-    if (["ADMIN", "TRAINER"].includes(principal.role) && ["training", "diets", "attendance", "payments"].includes(module)) {
-      const members = await apiRequest<{ records: Row[] }>("/api/records/members");
-      setMemberOptions(members.records);
-    }
-    if (principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module)) {
-      const trainers = await apiRequest<{ records: Row[] }>("/api/records/trainers");
-      setTrainerOptions(trainers.records.filter((trainer) => trainer.status === "ACTIVE"));
-    } else if (module !== "training" && module !== "diets" && module !== "attendance") {
+    const needsMembers =
+      ["ADMIN", "TRAINER"].includes(principal.role) &&
+      ["training", "diets", "attendance", "payments"].includes(module);
+    const needsTrainers =
+      principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module);
+    const needsFees =
+      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
+      (principal.role === "TRAINER" && module === "members");
+
+    const recordsPromise = principal.role === "ADMIN" && module === "attendance"
+      ? loadAttendanceRecords().then(() => null)
+      : apiRequest<{ records: Row[] }>(`/api/records/${resource}`).then((result) => {
+          setRecords(result.records);
+          return result.records;
+        });
+    const membersPromise = needsMembers
+      ? loadDropdownOptions("members").then((loaded) => {
+          setMemberOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const trainersPromise = needsTrainers
+      ? loadDropdownOptions("trainers").then((loaded) => {
+          setTrainerOptions(loaded.filter((trainer) => trainer.status === "ACTIVE"));
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const feesPromise = needsFees
+      ? loadDropdownOptions("fees").then((loaded) => {
+          setFeeOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+
+    await Promise.all([recordsPromise, membersPromise, trainersPromise, feesPromise]);
+    if (!needsTrainers && module !== "training" && module !== "diets" && module !== "attendance") {
       setTrainerOptions([]);
     }
-    if (
-      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
-      (principal.role === "TRAINER" && module === "members")
-    ) {
-      const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
-      setFeeOptions(fees.records);
-    }
-  }, [loadAttendanceRecords, principal.role]);
+  }, [loadAttendanceRecords, loadDropdownOptions, principal.role]);
 
   async function applyMemberAttendanceRange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1597,13 +1695,14 @@ function DashboardWorkspace({
     setError("");
     setBusy(true);
     try {
-      await loadPortal();
+      dropdownOptionsCache.current.clear();
+      const refreshTasks: Promise<void>[] = [loadPortal(), loadRecords(active)];
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
       if (active === "shift-management") setShiftRefreshKey((current) => current + 1);
       if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
-        await loadPlatform();
+        refreshTasks.push(loadPlatform());
       }
-      await loadRecords(active);
+      await Promise.all(refreshTasks);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to load this page.");
     } finally {
@@ -1749,11 +1848,11 @@ function DashboardWorkspace({
         payload,
       );
       saveSucceeded = true;
+      invalidateDropdownOptions(resource);
       setNotice(editing ? "Changes saved." : "Record added.");
       setEditing(null);
       setDraft({});
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
       if (["members", "trainer-management"].includes(active) && response.record?.id) {
         if (response.emailSent === false) {
           setNotice("");
@@ -1778,10 +1877,10 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "PATCH", payload);
+      invalidateDropdownOptions(resource);
       setNotice("Changes saved.");
       setEditing(null);
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not update this record.");
     } finally {
@@ -1796,9 +1895,9 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "DELETE");
+      invalidateDropdownOptions(resource);
       setNotice("Record deleted.");
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not delete this record.");
     } finally {

@@ -864,6 +864,8 @@ const styles = {
   },
   readOnlyInput: {
     color: "#87968B",
+    backgroundColor: "#17201B",
+    borderColor: "#3B4A41",
   },
   choiceList: {
     flexDirection: "row" as const,
