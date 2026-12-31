@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
 import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
@@ -20,11 +21,21 @@ import {
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
-import TicketPanel from "./ticket-panel";
-import SmartMuscleExplorer from "./smart-muscle-explorer";
-import AttendanceQrManagement from "./attendance-qr-management";
-import MemberQrScanner from "./member-qr-scanner";
 import { ThemeToggle } from "../theme-provider";
+
+function ModuleChunkLoading() {
+  return (
+    <div className="module-chunk-loading" role="status" aria-live="polite">
+      <span className="spinner" />
+      Loading section...
+    </div>
+  );
+}
+
+const TicketPanel = dynamic(() => import("./ticket-panel"), { loading: ModuleChunkLoading });
+const SmartMuscleExplorer = dynamic(() => import("./smart-muscle-explorer"), { loading: ModuleChunkLoading });
+const AttendanceQrManagement = dynamic(() => import("./attendance-qr-management"), { loading: ModuleChunkLoading });
+const MemberQrScanner = dynamic(() => import("./member-qr-scanner"), { loading: ModuleChunkLoading });
 
 type Module =
   | "overview"
@@ -1468,6 +1479,9 @@ function DashboardWorkspace({
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
   const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
+  const dropdownOptionsCache = useRef(
+    new Map<string, { records?: Row[]; expiresAt: number; pending?: Promise<Row[]> }>(),
+  );
   const [platform, setPlatform] = useState<PlatformData | null>(null);
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -1516,6 +1530,43 @@ function DashboardWorkspace({
     setRecords(data.records);
   }, []);
 
+  const loadDropdownOptions = useCallback((resource: "members" | "trainers" | "fees") => {
+    const cached = dropdownOptionsCache.current.get(resource);
+    if (cached?.pending) return cached.pending;
+    if (cached?.records && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.records);
+    }
+
+    const pending = apiRequest<{ records: Row[] }>(`/api/records/${resource}`)
+      .then(({ records: loadedRecords }) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.set(resource, {
+            records: loadedRecords,
+            expiresAt: Date.now() + 30_000,
+          });
+        }
+        return loadedRecords;
+      })
+      .catch((requestError: unknown) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.delete(resource);
+        }
+        throw requestError;
+      });
+    dropdownOptionsCache.current.set(resource, { expiresAt: 0, pending });
+    return pending;
+  }, []);
+
+  function invalidateDropdownOptions(resource: string) {
+    if (resource === "members" || resource === "fees") {
+      dropdownOptionsCache.current.delete("members");
+    }
+    if (resource === "fees") dropdownOptionsCache.current.delete("fees");
+    if (resource === "trainers" || resource === "trainer-management") {
+      dropdownOptionsCache.current.delete("trainers");
+    }
+  }
+
   async function viewMemberProfile(userId: string) {
     setError("");
     try {
@@ -1530,30 +1581,45 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
-    if (principal.role === "ADMIN" && module === "attendance") {
-      await loadAttendanceRecords();
-    } else {
-      const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
-      setRecords(data.records);
-    }
-    if (["ADMIN", "TRAINER"].includes(principal.role) && ["training", "diets", "attendance", "payments"].includes(module)) {
-      const members = await apiRequest<{ records: Row[] }>("/api/records/members");
-      setMemberOptions(members.records);
-    }
-    if (principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module)) {
-      const trainers = await apiRequest<{ records: Row[] }>("/api/records/trainers");
-      setTrainerOptions(trainers.records.filter((trainer) => trainer.status === "ACTIVE"));
-    } else if (module !== "training" && module !== "diets" && module !== "attendance") {
+    const needsMembers =
+      ["ADMIN", "TRAINER"].includes(principal.role) &&
+      ["training", "diets", "attendance", "payments"].includes(module);
+    const needsTrainers =
+      principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module);
+    const needsFees =
+      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
+      (principal.role === "TRAINER" && module === "members");
+
+    const recordsPromise = principal.role === "ADMIN" && module === "attendance"
+      ? loadAttendanceRecords().then(() => null)
+      : apiRequest<{ records: Row[] }>(`/api/records/${resource}`).then((result) => {
+          setRecords(result.records);
+          return result.records;
+        });
+    const membersPromise = needsMembers
+      ? loadDropdownOptions("members").then((loaded) => {
+          setMemberOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const trainersPromise = needsTrainers
+      ? loadDropdownOptions("trainers").then((loaded) => {
+          setTrainerOptions(loaded.filter((trainer) => trainer.status === "ACTIVE"));
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const feesPromise = needsFees
+      ? loadDropdownOptions("fees").then((loaded) => {
+          setFeeOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+
+    await Promise.all([recordsPromise, membersPromise, trainersPromise, feesPromise]);
+    if (!needsTrainers && module !== "training" && module !== "diets" && module !== "attendance") {
       setTrainerOptions([]);
     }
-    if (
-      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
-      (principal.role === "TRAINER" && module === "members")
-    ) {
-      const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
-      setFeeOptions(fees.records);
-    }
-  }, [loadAttendanceRecords, principal.role]);
+  }, [loadAttendanceRecords, loadDropdownOptions, principal.role]);
 
   async function applyMemberAttendanceRange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1597,13 +1663,14 @@ function DashboardWorkspace({
     setError("");
     setBusy(true);
     try {
-      await loadPortal();
+      dropdownOptionsCache.current.clear();
+      const refreshTasks: Promise<void>[] = [loadPortal(), loadRecords(active)];
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
       if (active === "shift-management") setShiftRefreshKey((current) => current + 1);
       if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
-        await loadPlatform();
+        refreshTasks.push(loadPlatform());
       }
-      await loadRecords(active);
+      await Promise.all(refreshTasks);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to load this page.");
     } finally {
@@ -1749,11 +1816,11 @@ function DashboardWorkspace({
         payload,
       );
       saveSucceeded = true;
+      invalidateDropdownOptions(resource);
       setNotice(editing ? "Changes saved." : "Record added.");
       setEditing(null);
       setDraft({});
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
       if (["members", "trainer-management"].includes(active) && response.record?.id) {
         if (response.emailSent === false) {
           setNotice("");
@@ -1778,10 +1845,10 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "PATCH", payload);
+      invalidateDropdownOptions(resource);
       setNotice("Changes saved.");
       setEditing(null);
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not update this record.");
     } finally {
@@ -1796,9 +1863,9 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "DELETE");
+      invalidateDropdownOptions(resource);
       setNotice("Record deleted.");
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not delete this record.");
     } finally {

@@ -506,6 +506,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .alert button { margin-left: auto; color: inherit; background: transparent; border: 0; font-size: 18px; cursor: pointer; }
 .alert-error { color: #8f514a; background: #fff2ef; border: 1px solid #f1d9d4; }
 .alert-success { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+.module-chunk-loading { min-height: 220px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .portal-loading-screen { position: relative; isolation: isolate; min-height: 100vh; min-height: 100svh; display: grid; place-items: center; overflow: hidden; padding: 24px; color: #fff; background: #09090b; }
 .portal-loading-video { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; filter: saturate(.82) brightness(.65); }
 .portal-loading-overlay { position: absolute; z-index: 0; inset: 0; background: linear-gradient(115deg, rgba(5, 7, 9, .84), rgba(8, 8, 10, .45) 54%, rgba(5, 7, 9, .76)), radial-gradient(ellipse at 50% 48%, transparent 10%, rgba(0, 0, 0, .34) 100%); }
