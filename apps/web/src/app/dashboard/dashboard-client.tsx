@@ -321,6 +321,66 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
   TRAINER: [...ROLE_MENUS.TRAINER],
 };
 
+const roleNavigationGroups: Partial<
+  Record<Role, Array<{ id: string; label: string; moduleIds: Module[] }>>
+> = {
+  ADMIN: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "people",
+      label: "People",
+      moduleIds: ["members", "trainer-management", "shift-management", "member-shift-management"],
+    },
+    {
+      id: "operations",
+      label: "Operations",
+      moduleIds: ["attendance", "attendance-qr", "training", "diets", "offers", "equipment"],
+    },
+    {
+      id: "finance",
+      label: "Finance",
+      moduleIds: [
+        "gym-platform-plan",
+        "membership-plans",
+        "client-subscriptions",
+        "gym-payments",
+        "payments",
+        "monthly-revenue",
+        "expenditure-management",
+      ],
+    },
+    { id: "settings", label: "Settings", moduleIds: ["gym-settings", "admin-profile"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
+  TRAINER: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "people-scheduling",
+      label: "Members & scheduling",
+      moduleIds: ["members", "shift-management", "member-shift-management"],
+    },
+    { id: "coaching", label: "Coaching", moduleIds: ["training", "diets"] },
+    { id: "attendance", label: "Attendance", moduleIds: ["trainer-attendance"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
+  USER: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "membership-billing",
+      label: "Membership & billing",
+      moduleIds: ["available-memberships", "my-subscription", "fees", "payments"],
+    },
+    {
+      id: "training-wellness",
+      label: "Training & wellness",
+      moduleIds: ["training", "smart-explorer", "diets", "attendance"],
+    },
+    { id: "gym", label: "At the gym", moduleIds: ["offers", "equipment"] },
+    { id: "account", label: "Account", moduleIds: ["profile"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
+};
+
 const titles: Record<Module, string> = {
   overview: "Your overview",
   members: "Member management",
@@ -1202,6 +1262,92 @@ function SubscriptionPanel({
   );
 }
 
+function PortalLoadingScreen({
+  title = "Getting your gym ready",
+  detail = "Preparing your training workspace...",
+  error,
+}: {
+  title?: string;
+  detail?: string;
+  error?: string;
+}) {
+  const hasError = Boolean(error);
+  const backgroundVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (hasError) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    function syncVideoPlayback() {
+      const video = backgroundVideoRef.current;
+      if (!video) return;
+      if (reducedMotion.matches) {
+        video.pause();
+        return;
+      }
+
+      void video.play().catch((playbackError: unknown) => {
+        console.warn("Clieto Fit loading background video could not start.", playbackError);
+      });
+    }
+
+    syncVideoPlayback();
+    reducedMotion.addEventListener("change", syncVideoPlayback);
+    return () => reducedMotion.removeEventListener("change", syncVideoPlayback);
+  }, [hasError]);
+
+  return (
+    <main
+      className={`portal-loading-screen${hasError ? " portal-loading-error" : ""}`}
+      role={hasError ? "alert" : "status"}
+      aria-live={hasError ? undefined : "polite"}
+      aria-busy={!hasError}
+    >
+      {!hasError && (
+        <video
+          ref={backgroundVideoRef}
+          className="portal-loading-video"
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-hidden="true"
+          tabIndex={-1}
+        >
+          <source src="/videos/login-gym-background.mp4" type="video/mp4" />
+        </video>
+      )}
+      <div className="portal-loading-overlay" aria-hidden="true" />
+      <section className="portal-loading-card">
+        <div className="brand portal-loading-brand">
+          <span className="brand-mark">C</span>
+          <span>clieto<span className="brand-accent">fit</span></span>
+        </div>
+        <div className="portal-loading-orbit" aria-hidden="true">
+          <svg viewBox="0 0 120 64">
+            <rect x="10" y="22" width="12" height="20" rx="4" />
+            <rect x="26" y="14" width="10" height="36" rx="4" />
+            <rect x="36" y="29" width="48" height="6" rx="3" />
+            <rect x="84" y="14" width="10" height="36" rx="4" />
+            <rect x="98" y="22" width="12" height="20" rx="4" />
+          </svg>
+        </div>
+        <p className="portal-loading-kicker">YOUR FITNESS WORKSPACE</p>
+        <h1>{hasError ? "We couldn't load your portal" : title}</h1>
+        <p className="portal-loading-detail">{error || detail}</p>
+        {!hasError && (
+          <div className="portal-loading-progress">
+            <div className="portal-loading-track" aria-hidden="true">
+              <span />
+            </div>
+            <span className="portal-loading-progress-label">Preparing your workspace</span>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
+
 export default function DashboardClient({ platformAdminRoute = false }: { platformAdminRoute?: boolean }) {
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
@@ -1250,10 +1396,10 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
 
   if (!initialPortal) {
     return (
-      <main className="loading-screen" role={error ? "alert" : undefined}>
-        {!error && <span className="spinner" />}
-        {error || "Checking your session..."}
-      </main>
+      <PortalLoadingScreen
+        detail="Checking your sign-in and preparing your workspace..."
+        error={error || undefined}
+      />
     );
   }
 
@@ -1290,6 +1436,14 @@ function DashboardWorkspace({
       (item) => !initialPortal.disabledMenus.includes(`${principal.role}:${item.id}`),
     )?.id ?? defaultModule;
   });
+  const [expandedNavigationGroups, setExpandedNavigationGroups] = useState(
+    () => {
+      const activeGroup = roleNavigationGroups[principal.role]?.find((group) =>
+        group.moduleIds.includes(active),
+      );
+      return new Set(activeGroup ? [activeGroup.id] : []);
+    },
+  );
   const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
@@ -1530,6 +1684,16 @@ function DashboardWorkspace({
   const nav = principal.role === "USER" && !onboardingComplete
     ? visibleNavigation.filter((item) => item.id === "profile")
     : visibleNavigation;
+  const configuredNavigationGroups = roleNavigationGroups[principal.role];
+  const sidebarNavGroups = configuredNavigationGroups
+    ? configuredNavigationGroups
+      .map((group) => ({
+        id: group.id,
+        label: group.label,
+        items: nav.filter((item) => group.moduleIds.includes(item.id)),
+      }))
+      .filter((group) => group.items.length > 0)
+    : [{ id: "all-navigation", label: "", items: nav }];
 
   function navigate(module: Module) {
     if (
@@ -1655,7 +1819,12 @@ function DashboardWorkspace({
   const title = titles[active];
   const displayName = portal?.user.name ?? principal.name;
   if (loading) {
-    return <main className="loading-screen"><span className="spinner" /> Loading your portal…</main>;
+    return (
+      <PortalLoadingScreen
+        title="Preparing your portal"
+        detail="Loading your gym management tools..."
+      />
+    );
   }
 
   return (
@@ -1675,30 +1844,61 @@ function DashboardWorkspace({
           <span className="switcher-caret">⌄</span>
         </div>
         <nav className="side-nav" aria-label="Main navigation">
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item${active === item.id ? " nav-item-active" : ""}`}
-              onClick={() => navigate(item.id)}
-              aria-current={active === item.id ? "page" : undefined}
-            >
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-              <span>{item.label}</span>
-              {item.id === "tickets" && ticketNotificationCount > 0 && (
-                <span
-                  className="nav-notification-count"
-                  aria-label={`${ticketNotificationCount} unread ticket ${ticketNotificationCount === 1 ? "update" : "updates"}`}
-                  aria-live="polite"
-                  aria-atomic="true"
+          {sidebarNavGroups.map((group) => {
+            const expanded = !group.label || expandedNavigationGroups.has(group.id);
+            const contentId = `sidebar-navigation-${group.id}`;
+            return (
+              <div className="nav-group" key={group.id}>
+                {group.label && (
+                  <button
+                    className="nav-group-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={contentId}
+                    onClick={() => setExpandedNavigationGroups((current) => {
+                      const next = new Set(current);
+                      if (next.has(group.id)) next.delete(group.id);
+                      else next.add(group.id);
+                      return next;
+                    })}
+                  >
+                    <span className="nav-group-label">{group.label}</span>
+                    <span className="nav-group-chevron" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+                  </button>
+                )}
+                <div
+                  className="nav-group-items"
+                  id={group.label ? contentId : undefined}
+                  hidden={!expanded}
                 >
-                  {ticketNotificationCount > 99 ? "99+" : ticketNotificationCount}
-                </span>
-              )}
-              {item.id === "payments" && principal.role === "USER" && portal?.metrics.paymentStatus !== "PAID" && (
-                <span className="nav-indicator" aria-label="Payment reminder" />
-              )}
-            </button>
-          ))}
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      className={`nav-item${active === item.id ? " nav-item-active" : ""}`}
+                      onClick={() => navigate(item.id)}
+                      aria-current={active === item.id ? "page" : undefined}
+                    >
+                      <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                      <span>{item.label}</span>
+                      {item.id === "tickets" && ticketNotificationCount > 0 && (
+                        <span
+                          className="nav-notification-count"
+                          aria-label={`${ticketNotificationCount} unread ticket ${ticketNotificationCount === 1 ? "update" : "updates"}`}
+                          aria-live="polite"
+                          aria-atomic="true"
+                        >
+                          {ticketNotificationCount > 99 ? "99+" : ticketNotificationCount}
+                        </span>
+                      )}
+                      {item.id === "payments" && principal.role === "USER" && portal?.metrics.paymentStatus !== "PAID" && (
+                        <span className="nav-indicator" aria-label="Payment reminder" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-tip">
