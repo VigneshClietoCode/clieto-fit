@@ -30,6 +30,8 @@ function attendanceTokenFromQr(value: string): string | null {
 export default function AttendanceQrScanner({
   onScan,
   onClose,
+  gpsRequired = false,
+  roleLabel = "Member",
 }: {
   onScan: (
     token: string,
@@ -41,6 +43,8 @@ export default function AttendanceQrScanner({
     },
   ) => Promise<void>;
   onClose: () => void;
+  gpsRequired?: boolean;
+  roleLabel?: string;
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [error, setError] = useState("");
@@ -64,7 +68,13 @@ export default function AttendanceQrScanner({
         accuracyMeters: number;
         locationTimestamp: string;
       } | undefined;
-      if (locationEnabled) {
+      if (locationEnabled || gpsRequired) {
+        if (gpsRequired && !locationEnabled) {
+          const permission = await Location.requestForegroundPermissionsAsync();
+          if (!permission.granted) {
+            throw new Error("Location permission is required by your gym to check in.");
+          }
+        }
         const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         if (current.coords.accuracy && current.coords.accuracy > 100) {
           throw new Error("Unable to verify your location accurately. Move to an open area and try again.");
@@ -82,7 +92,7 @@ export default function AttendanceQrScanner({
       setScanned(false);
       setError(caught instanceof Error ? caught.message : "Attendance check-in failed.");
     }
-  }, [locationEnabled, onClose, onScan, scanned]);
+  }, [gpsRequired, locationEnabled, onClose, onScan, scanned]);
 
   async function enableLocation() {
     setLocationBusy(true);
@@ -106,7 +116,7 @@ export default function AttendanceQrScanner({
       <View style={styles.panel}>
         <View style={styles.heading}>
           <View style={styles.headingCopy}>
-            <Text style={styles.kicker}>MEMBER CHECK-IN</Text>
+            <Text style={styles.kicker}>{roleLabel.toUpperCase()} CHECK-IN</Text>
             <Text style={styles.title}>Scan gym QR code</Text>
           </View>
           <Pressable accessibilityRole="button" onPress={onClose} style={styles.closeButton}>
@@ -118,12 +128,18 @@ export default function AttendanceQrScanner({
         </Text>
         <Pressable
           accessibilityRole="button"
-          disabled={locationBusy}
+          disabled={locationBusy || (gpsRequired && locationEnabled)}
           onPress={() => void enableLocation()}
           style={[styles.locationButton, locationEnabled && styles.locationEnabled]}
         >
           <Text style={styles.locationText}>
-            {locationBusy ? "Requesting permission…" : locationEnabled ? "Location verification enabled" : "Enable location verification (if required by your gym)"}
+            {locationBusy
+              ? "Requesting permission…"
+              : locationEnabled
+                ? "Location verification enabled"
+                : gpsRequired
+                  ? "Enable required location verification"
+                  : "Enable location verification (if required by your gym)"}
           </Text>
         </Pressable>
         {!permission ? (

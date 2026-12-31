@@ -9,8 +9,8 @@ import {
 } from "@/lib/api";
 import {
   assertAttendanceIdempotencyKey,
-  attendanceGpsDistanceMeters,
   attendanceQrTokenHash,
+  validateAttendanceLocation,
 } from "@/lib/attendance";
 import {
   assertMemberMembershipEligibility,
@@ -86,41 +86,7 @@ async function checkIn(request: Request) {
         throw new ApiError("QR attendance is currently unavailable for this gym. Please contact reception.", 403);
       }
 
-      let distanceFromGymMeters: number | null = null;
-      let locationAccuracyMeters: number | null = null;
-      let locationVerified: boolean | null = null;
-      if (settings.gpsValidationEnabled) {
-        if (
-          input.latitude === undefined ||
-          input.longitude === undefined ||
-          input.accuracyMeters === undefined ||
-          input.locationTimestamp === undefined
-        ) {
-          throw new ApiError("Location is required to verify attendance. Enable location or contact reception.", 400);
-        }
-        if (
-          Math.abs(now.getTime() - input.locationTimestamp.getTime()) > 120_000 ||
-          input.locationTimestamp.getTime() > now.getTime() + 15_000
-        ) {
-          throw new ApiError("Unable to verify your location accurately. Please try again.", 400);
-        }
-        if (input.accuracyMeters > 100) {
-          throw new ApiError("Unable to verify your location accurately. Please try again.", 400);
-        }
-        if (settings.gymLatitude === null || settings.gymLongitude === null) {
-          throw new ApiError("Gym location is not configured. Please contact reception.", 503);
-        }
-        const exactDistance = attendanceGpsDistanceMeters(
-          { latitude: input.latitude, longitude: input.longitude },
-          { latitude: settings.gymLatitude, longitude: settings.gymLongitude },
-        );
-        distanceFromGymMeters = Math.round(exactDistance);
-        locationAccuracyMeters = input.accuracyMeters;
-        locationVerified = exactDistance <= settings.allowedRadiusMeters;
-        if (!locationVerified) {
-          throw new ApiError("You must be within the permitted gym location to mark attendance.", 403);
-        }
-      }
+      const location = validateAttendanceLocation(input, settings, now);
 
       const userRows = await transaction.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "User" WHERE "id" = ${principal.id} AND "gymId" = ${gymId} FOR UPDATE
@@ -155,9 +121,7 @@ async function checkIn(request: Request) {
           durationMinutes: settings.checkoutEnabled ? null : 0,
           attendanceMethod: "STATIC_QR",
           qrCodeId: activeQr.id,
-          locationVerified,
-          distanceFromGymMeters,
-          locationAccuracyMeters,
+          ...location,
           checkInIdempotencyKey: idempotencyKey,
         },
         select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true, durationMinutes: true },

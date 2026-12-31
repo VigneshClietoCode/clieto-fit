@@ -154,6 +154,7 @@ type AttendanceSessionRecord = {
   localDate: string;
   checkedInAt: string;
   checkedOutAt: string | null;
+  attendanceMethod?: string;
 };
 type PersonalAttendanceData = {
   from: string;
@@ -162,8 +163,12 @@ type PersonalAttendanceData = {
   todayAttendance: AttendanceSessionRecord | null;
   openAttendance: AttendanceSessionRecord | null;
   records: AttendanceSessionRecord[];
+  manualAttendanceEnabled: boolean;
+  staticQrEnabled: boolean;
+  checkoutEnabled: boolean;
 };
 type AdminTrainerAttendanceRecord = AttendanceSessionRecord & {
+  attendanceMethod: string;
   trainer: { id: string; name: string; email: string; trainerCode: string };
 };
 type AdminTrainerAttendanceData = {
@@ -172,6 +177,7 @@ type AdminTrainerAttendanceData = {
   today: string;
   records: AdminTrainerAttendanceRecord[];
   hasMore: boolean;
+  manualAttendanceEnabled: boolean;
 };
 type ShiftRecord = {
   id: string;
@@ -438,12 +444,15 @@ async function apiRequest<T>(
   url: string,
   method = "GET",
   body?: unknown,
+  additionalHeaders?: HeadersInit,
 ): Promise<T> {
+  const headers = new Headers(additionalHeaders);
+  if (body !== undefined) headers.set("Content-Type", "application/json");
   const response = await fetch(apiUrl(url), {
     method,
     cache: "no-store",
     credentials: "include",
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const result = await readApiJson<
@@ -2456,7 +2465,7 @@ function GymAdminProfilePage({
           <span className="card-kicker">PERSONAL INFORMATION</span>
           <h2>Your profile</h2>
           <div className="profile-fields-grid">
-            <label className="field"><span>Member ID</span><input value={profile.profile.memberId} readOnly /></label>
+            <label className="field"><span>Gym ID</span><input value={profile.profile.memberId} readOnly /></label>
             <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
@@ -4386,6 +4395,7 @@ function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Princ
         <div className="panel-title-row">
           <div><span className="card-kicker">ADD TO YOUR GYM</span><h2>Record a trainer check-in</h2></div>
         </div>
+        {data && !data.manualAttendanceEnabled && <p className="muted">Manual check-in is disabled. Trainers can use QR check-in if it is enabled in Attendance settings.</p>}
         {trainers.length === 0 ? (
           <div className="empty-state"><strong>No active trainers available</strong><p>Create or reactivate a trainer account before recording attendance.</p></div>
         ) : (
@@ -4399,7 +4409,7 @@ function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Princ
                 ))}
               </select>
             </label>
-            <button className="button button-primary" disabled={checkInBusy || !selectedTrainerId}>
+            <button className="button button-primary" disabled={checkInBusy || !selectedTrainerId || !data?.manualAttendanceEnabled}>
               {checkInBusy ? "Recording check-in..." : "Record check-in"}
             </button>
           </form>
@@ -4439,7 +4449,7 @@ function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Princ
           <>
             <div className="table-scroll">
               <table className="data-table">
-                <thead><tr><th>Trainer</th><th>Trainer ID</th><th>Gym date</th><th>Checked in</th><th>Checked out</th><th>Working hours</th></tr></thead>
+                <thead><tr><th>Trainer</th><th>Trainer ID</th><th>Gym date</th><th>Checked in</th><th>Checked out</th><th>Method</th><th>Working hours</th></tr></thead>
                 <tbody>
                   {data.records.map((record) => (
                     <tr key={record.id}>
@@ -4448,6 +4458,7 @@ function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Princ
                       <td>{formatAttendanceDate(record.localDate)}</td>
                       <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
                       <td>{record.checkedOutAt ? formatDateTimeForTimeZone(record.checkedOutAt, timeZone) : <span className="status-pill status-good"><i />In progress</span>}</td>
+                      <td>{record.attendanceMethod === "STATIC_QR" ? "QR" : "Manual"}</td>
                       <td>{formatAttendanceDuration(attendanceMinutes(record, record.checkedOutAt ? null : record.id, now))}</td>
                     </tr>
                   ))}
@@ -4576,6 +4587,22 @@ function PersonalAttendancePanel({
     }
   }
 
+  async function checkIn() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiRequest(apiPath, "POST", {}, { "Idempotency-Key": crypto.randomUUID() });
+      setNotice("You are checked in.");
+      await refresh();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to check in.");
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const dataMatchesRange = data?.from === appliedFromDate && data.to === appliedToDate;
   const rangeRecords = dataMatchesRange ? data.records : [];
   const daysPresent = new Set(rangeRecords.map((record) => record.localDate)).size;
@@ -4612,7 +4639,17 @@ function PersonalAttendancePanel({
             <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkOut()}>
               {busy ? "Checking out..." : "Check out"}
             </button>
-          ) : <p className="field-hint">To check in, scan the static attendance QR code displayed at your gym entrance.</p>}
+          ) : (
+            <>
+              {data?.manualAttendanceEnabled && (
+                <button className="button button-primary" type="button" disabled={busy || loading || !data} onClick={() => void checkIn()}>
+                  {busy ? "Checking in..." : "Manual check-in"}
+                </button>
+              )}
+              {data?.staticQrEnabled && <p className="field-hint">Or scan the QR attendance code displayed at your gym entrance.</p>}
+              {!data?.manualAttendanceEnabled && !data?.staticQrEnabled && <p className="field-hint">Attendance check-in is currently unavailable. Please contact your gym.</p>}
+            </>
+          )}
           <button className="button button-outline" type="button" disabled={busy || loading} onClick={() => void refresh()}>
             Refresh attendance
           </button>
@@ -4678,7 +4715,7 @@ function PersonalAttendancePanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Gym date</th><th>{principal.role === "TRAINER" ? "Trainer ID" : "Member ID"}</th><th>Check-in</th><th>Check-out</th><th>Working time</th></tr></thead>
+              <thead><tr><th>Gym date</th><th>{principal.role === "TRAINER" ? "Trainer ID" : "Member ID"}</th><th>Check-in</th><th>Check-out</th><th>Method</th><th>Working time</th></tr></thead>
               <tbody>
                 {rangeRecords.map((record) => (
                   <tr key={record.id}>
@@ -4686,6 +4723,7 @@ function PersonalAttendancePanel({
                     <td>{principal.role === "TRAINER" ? principal.trainerCode ?? "—" : principal.memberCode ?? "—"}</td>
                     <td>{formatDateTimeForTimeZone(record.checkedInAt, timeZone)}</td>
                     <td>{record.checkedOutAt ? formatDateTimeForTimeZone(record.checkedOutAt, timeZone) : record.id === data?.openAttendance?.id ? "In progress" : "Not recorded"}</td>
+                    <td>{record.attendanceMethod === "STATIC_QR" ? "QR" : "Manual"}</td>
                     <td>{formatAttendanceDuration(attendanceMinutes(record, data?.openAttendance?.id ?? null, now))}</td>
                   </tr>
                 ))}
@@ -5201,7 +5239,7 @@ function GymSettings({
   onUpload: (file: File) => Promise<void>;
   onRemoveLogo: () => Promise<void>;
 }) {
-  const [name, setName] = useState(gym?.name ?? "");
+  const name = gym?.name ?? "";
   const [timezone, setTimezone] = useState(gym?.timezone ?? DEFAULT_TIME_ZONE);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
@@ -5224,10 +5262,10 @@ function GymSettings({
   return (
     <div className="settings-grid">
       <section className="section-card settings-card">
-        <span className="card-kicker">GYM PROFILE</span><h2>Make it yours</h2><p className="muted">Your name and timezone shape how your team sees check-ins and daily activity.</p>
+        <span className="card-kicker">GYM PROFILE</span><h2>Make it yours</h2><p className="muted">Your gym name is managed by the Platform Administrator. Your timezone shapes how your team sees check-ins and daily activity.</p>
         <form className="form-stack settings-form" onSubmit={(event) => void save(event)}>
           <label className="field"><span>Gym ID</span><input value={gym?.code ?? ""} readOnly /></label>
-          <label className="field"><span>Gym name</span><input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={100} /></label>
+          <label className="field"><span>Gym name</span><input value={name} readOnly /></label>
           <label className="field"><span>Timezone</span><input value={timezone} onChange={(event) => setTimezone(event.target.value)} required placeholder="America/Los_Angeles" /></label>
           <small className="field-hint">Use an IANA timezone, like America/Los_Angeles or Asia/Kolkata.</small>
           <button className="button button-primary" disabled={working}>Save gym settings</button>
@@ -6247,7 +6285,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
   if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : role === "ADMIN" ? "Switch between member and trainer attendance to monitor your gym." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
-  if (module === "gym-settings") return "Set your gym timezone, name, and member-facing logo.";
+  if (module === "gym-settings") return "View your gym name and manage the timezone and member-facing logo.";
   if (module === "system-settings") return "A small set of platform-wide operational preferences.";
   if (module === "activity") return "A traceable history of sensitive platform-level changes.";
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";

@@ -1,4 +1,5 @@
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
+import { getAttendanceSettings } from "@/lib/attendance-api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { isValidLocalDate, localDateForTimeZone } from "@/lib/policies";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
@@ -23,17 +24,25 @@ async function getGymTrainerAttendance(request: Request) {
       throw new ApiError("Choose a valid attendance date range.", 400);
     }
 
-    const results = await db.trainerAttendance.findMany({
-      where: {
-        gymId,
-        localDate: { gte: from, lte: to },
-      },
-      include: {
-        trainer: { select: { id: true, name: true, email: true, trainerCode: true } },
-      },
-      orderBy: [{ localDate: "desc" }, { checkedInAt: "desc" }],
-      take: 501,
-    });
+    const [results, settings] = await Promise.all([
+      db.trainerAttendance.findMany({
+        where: {
+          gymId,
+          localDate: { gte: from, lte: to },
+        },
+        select: {
+          id: true,
+          localDate: true,
+          checkedInAt: true,
+          checkedOutAt: true,
+          attendanceMethod: true,
+          trainer: { select: { id: true, name: true, email: true, trainerCode: true } },
+        },
+        orderBy: [{ localDate: "desc" }, { checkedInAt: "desc" }],
+        take: 501,
+      }),
+      getAttendanceSettings(gymId),
+    ]);
 
     return NextResponse.json({
       from,
@@ -41,6 +50,7 @@ async function getGymTrainerAttendance(request: Request) {
       today,
       records: results.slice(0, 500),
       hasMore: results.length > 500,
+      manualAttendanceEnabled: settings.manualAttendanceEnabled,
     });
   } catch (error) {
     return handleApiError(error);
@@ -54,6 +64,10 @@ async function recordGymTrainerCheckIn(request: Request) {
     const gymId = principal.gymId;
     if (!gymId) throw new ApiError("Gym access is required.", 403);
 
+    const settings = await getAttendanceSettings(gymId);
+    if (!settings.manualAttendanceEnabled) {
+      throw new ApiError("Manual attendance is currently unavailable for this gym.", 403);
+    }
     const { trainerId } = trainerCheckInSchema.parse(await readJson(request));
     const checkedInAt = new Date();
     const localDate = localDateForTimeZone(
@@ -61,6 +75,10 @@ async function recordGymTrainerCheckIn(request: Request) {
       principal.gymTimezone ?? DEFAULT_TIME_ZONE,
     );
     const attendance = await db.$transaction(async (transaction) => {
+      const activeSettings = await transaction.attendanceSettings.findUnique({ where: { gymId } });
+      if (!activeSettings?.manualAttendanceEnabled) {
+        throw new ApiError("Manual attendance is currently unavailable for this gym.", 403);
+      }
       const trainer = await transaction.user.findFirst({
         where: {
           id: trainerId,
@@ -89,8 +107,8 @@ async function recordGymTrainerCheckIn(request: Request) {
       }
 
       return transaction.trainerAttendance.create({
-        data: { gymId, trainerId, localDate, checkedInAt },
-        select: { id: true, localDate: true, checkedInAt: true, checkedOutAt: true },
+        data: { gymId, trainerId, localDate, checkedInAt, attendanceMethod: "MANUAL" },
+        select: { id: true, localDate: true, checkedInAt: true, checkedOutAt: true, attendanceMethod: true },
       });
     }, { isolationLevel: "Serializable" });
 

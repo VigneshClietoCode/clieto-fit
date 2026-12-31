@@ -311,6 +311,36 @@ export function checkInWithQr(
   });
 }
 
+export function checkInSelfManually(
+  token: string,
+  trainer = false,
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request(trainer ? "/api/trainer/attendance" : "/api/member/attendance", {
+    token,
+    method: "POST",
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: {},
+  });
+}
+
+export function checkInTrainerWithQr(
+  token: string,
+  qrToken: string,
+  location?: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    locationTimestamp: string;
+  },
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request("/api/trainer/attendance", {
+    token,
+    method: "POST",
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: { token: qrToken, ...location },
+  });
+}
+
 export function signOut(token: string): Promise<{ ok: boolean }> {
   return request("/api/auth/logout", { token, method: "POST", body: {} });
 }
