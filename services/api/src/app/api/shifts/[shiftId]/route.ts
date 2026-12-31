@@ -1,5 +1,6 @@
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { assertShiftCanBeActivated } from "@/lib/shift-assignment-guard";
 import { shiftInclude, shiftSchema, shiftUpdateSchema } from "@/lib/shifts";
 import { NextResponse } from "next/server";
 
@@ -41,10 +42,18 @@ async function updateShift(request: Request, context: RouteContext) {
       if (!trainer) throw new ApiError("Active trainer not found in this gym.", 404);
     }
 
-    const shift = await db.trainerShift.update({
-      where: { id: existing.id },
-      data: { ...shiftFields, ...(input.active === undefined ? {} : { active: input.active }) },
-      include: shiftInclude,
+    const shift = await db.$transaction(async (transaction) => {
+      if (input.active === true && !existing.active) {
+        await assertShiftCanBeActivated(transaction, gymId, {
+          kind: "trainer",
+          shiftId: existing.id,
+        });
+      }
+      return transaction.trainerShift.update({
+        where: { id: existing.id },
+        data: { ...shiftFields, ...(input.active === undefined ? {} : { active: input.active }) },
+        include: shiftInclude,
+      });
     });
     return NextResponse.json({ shift });
   } catch (error) {

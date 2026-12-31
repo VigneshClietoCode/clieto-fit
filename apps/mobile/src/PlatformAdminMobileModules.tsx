@@ -21,7 +21,7 @@ const TICKET_PRIORITIES = ["LOW", "MEDIUM", "HIGH"] as const;
 const ROLE_MENUS: Record<"ADMIN" | "TRAINER" | "USER", Array<{ id: string; label: string }>> = {
   ADMIN: [
     { id: "overview", label: "Overview" }, { id: "members", label: "Member management" },
-    { id: "trainer-management", label: "Trainer management" }, { id: "shift-management", label: "Trainer shift management" },
+    { id: "trainer-management", label: "Trainer management" }, { id: "shift-management", label: "Assign Trainer" },
     { id: "member-shift-management", label: "Member shift management" }, { id: "gym-platform-plan", label: "Platform subscription" },
     { id: "membership-plans", label: "Membership plans" }, { id: "client-subscriptions", label: "Membership subscriptions" },
     { id: "gym-payments", label: "Payments & receipts" }, { id: "monthly-revenue", label: "Monthly revenue" },
@@ -34,7 +34,7 @@ const ROLE_MENUS: Record<"ADMIN" | "TRAINER" | "USER", Array<{ id: string; label
   ],
   TRAINER: [
     { id: "overview", label: "Overview" }, { id: "members", label: "Member management" },
-    { id: "shift-management", label: "Trainer shift management" }, { id: "member-shift-management", label: "Member shift management" },
+    { id: "shift-management", label: "Assign Trainer" }, { id: "member-shift-management", label: "Member shift management" },
     { id: "training", label: "Training plans" }, { id: "diets", label: "Diet guidance" },
     { id: "trainer-attendance", label: "My attendance" }, { id: "tickets", label: "Support tickets" },
   ],

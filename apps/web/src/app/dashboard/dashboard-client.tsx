@@ -119,15 +119,6 @@ const shiftWeekdays = [
   { value: "SATURDAY", label: "Saturday" },
   { value: "SUNDAY", label: "Sunday" },
 ];
-const emptyShiftDraft: ShiftDraft = {
-  name: "",
-  trainerId: "",
-  startTime: "09:00",
-  endTime: "10:00",
-  scheduledDate: "",
-  weekdays: [],
-  notes: "",
-};
 type GymInfo = { id: string; name: string; code: string; slug: string; timezone: string; logoUrl: string | null };
 type Metrics = {
   gyms?: number;
@@ -208,9 +199,6 @@ type MemberShiftPortalRecord = ShiftScheduleRecord & {
   createdBy: { id: string; name: string; role: string };
   assignments: Array<{ id: string; assignedAt: string }>;
 };
-type MemberTrainerShiftRecord = Omit<ShiftRecord, "assignments"> & {
-  assignments: Array<{ id: string; assignedAt: string }>;
-};
 type ShiftDraft = {
   name: string;
   trainerId: string;
@@ -258,6 +246,8 @@ type Row = {
   schedule?: string;
   member?: { id: string; name: string };
   trainer?: { id: string; name: string; trainerCode?: string } | null;
+  assignedTrainerId?: string | null;
+  assignedTrainer?: { id: string; name: string; trainerCode?: string | null; status?: string } | null;
   user?: { id: string; name: string; memberCode?: string };
   localDate?: string;
   checkedAt?: string;
@@ -372,7 +362,7 @@ const roleNavigationGroups: Partial<
     { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
     {
       id: "people-scheduling",
-      label: "Members & scheduling",
+      label: "Members & assignments",
       moduleIds: ["members", "shift-management", "member-shift-management"],
     },
     { id: "coaching", label: "Coaching", moduleIds: ["training", "diets"] },
@@ -401,7 +391,7 @@ const titles: Record<Module, string> = {
   overview: "Your overview",
   members: "Member management",
   "trainer-management": "Trainer Management",
-  "shift-management": "Trainer shift management",
+  "shift-management": "Assign Trainer",
   "member-shift-management": "Member Shift Management",
   "trainer-attendance": "My Attendance",
   training: "Training plans",
@@ -1533,7 +1523,7 @@ function DashboardWorkspace({
   const [memberScannerOpen, setMemberScannerOpen] = useState(false);
   const [loading, setLoading] = useState(principal.role === "PLATFORM_ADMIN");
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
-  const [shiftRefreshKey, setShiftRefreshKey] = useState(0);
+  const [trainerAssignmentRefreshKey, setTrainerAssignmentRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
   const ticketNotificationCursor = useRef<string | null>(null);
   const ticketNotificationStorageKey = `clieto-fit:ticket-notifications:${principal.id}`;
@@ -1706,7 +1696,7 @@ function DashboardWorkspace({
       dropdownOptionsCache.current.clear();
       const refreshTasks: Promise<void>[] = [loadPortal(), loadRecords(active)];
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
-      if (active === "shift-management") setShiftRefreshKey((current) => current + 1);
+      if (active === "shift-management") setTrainerAssignmentRefreshKey((current) => current + 1);
       if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
         refreshTasks.push(loadPlatform());
       }
@@ -2177,10 +2167,9 @@ function DashboardWorkspace({
           )}
           {active === "shift-management" &&
             (principal.role === "ADMIN" || principal.role === "TRAINER") && (
-              <ShiftManagementPanel
+              <TrainerAssignmentPanel
                 role={principal.role}
-                timeZone={timeZone}
-                refreshKey={shiftRefreshKey}
+                refreshKey={trainerAssignmentRefreshKey}
                 onNotice={setNotice}
                 onError={setError}
               />
@@ -3478,63 +3467,61 @@ function ResourcePanel({
   );
 }
 
-function ShiftManagementPanel({
+function TrainerAssignmentPanel({
   role,
-  timeZone,
   refreshKey,
   onNotice,
   onError,
 }: {
   role: "ADMIN" | "TRAINER";
-  timeZone: string;
   refreshKey: number;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [members, setMembers] = useState<Row[]>([]);
   const [trainers, setTrainers] = useState<Row[]>([]);
-  const [draft, setDraft] = useState<ShiftDraft>(emptyShiftDraft);
-  const [editing, setEditing] = useState<ShiftRecord | null>(null);
-  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
+  const [trainerId, setTrainerId] = useState("");
+  const [memberId, setMemberId] = useState("");
+  const [trainerIdForUser, setTrainerIdForUser] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
-  const shiftDialogRef = useRef<HTMLDialogElement>(null);
   const admin = role === "ADMIN";
   const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
-  const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
-
-  useEffect(() => {
-    const dialog = shiftDialogRef.current;
-    if (!dialog) return;
-    if (shiftDialogOpen && !dialog.open) dialog.showModal();
-    else if (!shiftDialogOpen && dialog.open) dialog.close();
-  }, [shiftDialogOpen]);
+  const availableMembers = members.filter((member) => member.status === "ACTIVE" && !member.assignedTrainerId);
+  const assignedMembers = members.filter((member) =>
+    member.assignedTrainerId && (admin || member.assignedTrainerId === trainerIdForUser),
+  );
 
   const loadData = useCallback(async () => {
-    const trainerRequest = role === "ADMIN"
-      ? apiRequest<{ records: Row[] }>("/api/records/trainers")
-      : Promise.resolve({ records: [] as Row[] });
-    const memberRequest = role === "TRAINER"
-      ? apiRequest<{ records: Row[] }>("/api/records/members")
-      : Promise.resolve({ records: [] as Row[] });
-    const [shiftResult, memberResult, trainerResult] = await Promise.all([
-      apiRequest<{ shifts: ShiftRecord[] }>("/api/shifts"),
-      memberRequest,
-      trainerRequest,
+    const [assignmentResult, trainerResult] = await Promise.all([
+      apiRequest<{ members: Row[]; trainerId: string | null }>("/api/trainer-assignments"),
+      admin
+        ? apiRequest<{ records: Row[] }>("/api/records/trainers")
+        : Promise.resolve({ records: [] as Row[] }),
     ]);
-    setShifts(shiftResult.shifts);
-    setMembers(memberResult.records);
-    setTrainers(trainerResult.records);
-  }, [role]);
+    setMembers(assignmentResult.members);
+    setMemberId((current) =>
+      assignmentResult.members.some((member) => member.id === current && member.status === "ACTIVE" && !member.assignedTrainerId)
+        ? current
+        : "",
+    );
+    setTrainerIdForUser(assignmentResult.trainerId ?? "");
+    if (admin) {
+      setTrainers(trainerResult.records);
+      setTrainerId((current) =>
+        trainerResult.records.some((trainer) => trainer.id === current && trainer.status === "ACTIVE")
+          ? current
+          : String(trainerResult.records.find((trainer) => trainer.status === "ACTIVE")?.id ?? ""),
+      );
+    }
+  }, [admin]);
 
   useEffect(() => {
     let active = true;
     void Promise.resolve()
       .then(loadData)
       .catch((requestError: unknown) => {
-        if (active) onError(requestError instanceof Error ? requestError.message : "Unable to load shifts.");
+        if (active) onError(requestError instanceof Error ? requestError.message : "Unable to load trainer assignments.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -3542,95 +3529,61 @@ function ShiftManagementPanel({
     return () => { active = false; };
   }, [loadData, onError, refreshKey]);
 
-  async function saveShift(event: FormEvent<HTMLFormElement>) {
+  async function assignMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const selectedMemberId = memberId || availableMembers[0]?.id;
+    const selectedTrainerId = admin ? trainerId : trainerIdForUser;
+    if (!selectedMemberId) {
+      onError("Select an active Member to assign.");
+      return;
+    }
+    if (!selectedTrainerId) {
+      onError("Select an active Trainer.");
+      return;
+    }
+
     setBusy(true);
     onError("");
+    let saved = false;
     try {
-      await apiRequest(
-        editing ? `/api/shifts/${editing.id}` : "/api/shifts",
-        editing ? "PATCH" : "POST",
-        {
-          ...draft,
-          scheduledDate: draft.scheduledDate || null,
-          weekdays: shiftWeekdays
-            .map((day) => day.value)
-            .filter((day) => draft.weekdays.includes(day)),
-        },
+      await apiRequest("/api/trainer-assignments", "POST", {
+        memberId: selectedMemberId,
+        ...(admin ? { trainerId: selectedTrainerId } : {}),
+      });
+      saved = true;
+      setMemberId("");
+      onNotice("Member assigned to Trainer.");
+      await loadData();
+    } catch (requestError) {
+      onError(
+        saved
+          ? "Assignment saved, but the member list could not be refreshed."
+          : requestError instanceof Error
+            ? requestError.message
+            : "Unable to assign this Member.",
       );
-      setShiftDialogOpen(false);
-      onNotice(editing ? "Shift updated." : "Shift created and assigned to the Trainer.");
-      setDraft({ ...emptyShiftDraft, weekdays: [] });
-      setEditing(null);
-      await loadData();
-    } catch (requestError) {
-      onError(requestError instanceof Error ? requestError.message : "Unable to save this shift.");
     } finally {
       setBusy(false);
     }
   }
 
-  function editShift(shift: ShiftRecord) {
-    setEditing(shift);
-    setDraft({
-      name: shift.name,
-      trainerId: shift.trainerId,
-      startTime: shift.startTime,
-      endTime: shift.endTime,
-      scheduledDate: shift.scheduledDate ?? "",
-      weekdays: [...shift.weekdays],
-      notes: shift.notes,
-    });
-    setShiftDialogOpen(true);
-  }
-
-  function closeShiftDialog() {
-    if (busy) return;
-    setShiftDialogOpen(false);
-    setEditing(null);
-    setDraft({ ...emptyShiftDraft, weekdays: [] });
-  }
-
-  async function setShiftActive(shift: ShiftRecord) {
+  async function unassignMember(member: Row) {
     setBusy(true);
     onError("");
+    let removed = false;
     try {
-      await apiRequest(`/api/shifts/${shift.id}`, "PATCH", { active: !shift.active });
-      onNotice(shift.active ? "Shift deactivated." : "Shift activated.");
+      await apiRequest("/api/trainer-assignments", "DELETE", { memberId: member.id });
+      removed = true;
+      onNotice(`${member.name ?? "Member"} removed from the Trainer assignment.`);
       await loadData();
     } catch (requestError) {
-      onError(requestError instanceof Error ? requestError.message : "Unable to update this shift.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function assignMember(shift: ShiftRecord) {
-    const memberId = assignmentDrafts[shift.id];
-    if (!memberId) return;
-    setBusy(true);
-    onError("");
-    try {
-      await apiRequest(`/api/shifts/${shift.id}/members`, "POST", { memberId });
-      setAssignmentDrafts((current) => ({ ...current, [shift.id]: "" }));
-      onNotice("Member assigned to shift.");
-      await loadData();
-    } catch (requestError) {
-      onError(requestError instanceof Error ? requestError.message : "Unable to assign this member.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeMember(shift: ShiftRecord, member: ShiftRecord["assignments"][number]["member"]) {
-    setBusy(true);
-    onError("");
-    try {
-      await apiRequest(`/api/shifts/${shift.id}/members`, "DELETE", { memberId: member.id });
-      onNotice(`${member.name} removed from shift.`);
-      await loadData();
-    } catch (requestError) {
-      onError(requestError instanceof Error ? requestError.message : "Unable to remove this member.");
+      onError(
+        removed
+          ? "Assignment removed, but the member list could not be refreshed."
+          : requestError instanceof Error
+            ? requestError.message
+            : "Unable to remove this assignment.",
+      );
     } finally {
       setBusy(false);
     }
@@ -3638,181 +3591,90 @@ function ShiftManagementPanel({
 
   return (
     <div className="shift-management-layout">
-      {admin && !editing && (
-        <section className="section-card editor-card">
-          <div className="panel-title-row">
-            <div>
-              <span className="card-kicker">TRAINER SHIFTS</span>
-              <h2>Manage Trainer schedules</h2>
-              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-            </div>
-            <button className="button button-primary" type="button" onClick={() => {
-              setEditing(null);
-              setDraft({ ...emptyShiftDraft, weekdays: [] });
-              setShiftDialogOpen(true);
-            }}>
-              Create shift
-            </button>
+      <section className="section-card editor-card">
+        <div className="panel-title-row">
+          <div>
+            <span className="card-kicker">MEMBER ASSIGNMENT</span>
+            <h2>Assign Trainer</h2>
+            <p className="field-hint">
+              Each Member can be assigned to one Trainer. Remove the current assignment before assigning a different Trainer.
+            </p>
           </div>
-        </section>
-      )}
-      {admin && (
-        <dialog
-          ref={shiftDialogRef}
-          className="platform-modal-card resource-create-dialog shift-create-dialog"
-          aria-labelledby="shift-dialog-title"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) closeShiftDialog();
-          }}
-          onCancel={(event) => {
-            event.preventDefault();
-            closeShiftDialog();
-          }}
-        >
-          <header className="platform-modal-heading">
-            <div>
-              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
-              <h2 id="shift-dialog-title">{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
-              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-            </div>
-            <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close shift form">×</button>
-          </header>
-          <form className="editor-form" onSubmit={(event) => void saveShift(event)}>
-            <label className="field">
-              <span>Shift name</span>
-              <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
-            </label>
+        </div>
+        <form className="editor-form" onSubmit={(event) => void assignMember(event)}>
+          {admin && (
             <label className="field">
               <span>Trainer</span>
-              <select required value={draft.trainerId} onChange={(event) => setDraft({ ...draft, trainerId: event.target.value })}>
+              <select
+                required
+                disabled={busy || loading || activeTrainers.length === 0}
+                value={trainerId}
+                onChange={(event) => setTrainerId(event.target.value)}
+              >
                 <option value="">Select an active Trainer</option>
-                {activeTrainers.map((trainer) => <option key={trainer.id} value={trainer.id}>{trainer.name ?? trainer.email ?? "Trainer"}{trainer.trainerCode ? ` · ${trainer.trainerCode}` : ""}</option>)}
+                {activeTrainers.map((trainer) => (
+                  <option key={trainer.id} value={trainer.id}>
+                    {trainer.name ?? trainer.email ?? "Trainer"}{trainer.trainerCode ? ` · ${trainer.trainerCode}` : ""}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="field">
-              <span>Start time</span>
-              <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>End time</span>
-              <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>Specific date (optional)</span>
-              <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
-            </label>
-            <div className="field field-span">
-              <span>Repeats on (optional)</span>
-              <div className="shift-weekday-grid">
-                {shiftWeekdays.map((day) => (
-                  <label className="check-field" key={day.value}>
-                    <input
-                      type="checkbox"
-                      checked={draft.weekdays.includes(day.value)}
-                      onChange={(event) => setDraft({
-                        ...draft,
-                        weekdays: event.target.checked
-                          ? [...draft.weekdays, day.value]
-                          : draft.weekdays.filter((weekday) => weekday !== day.value),
-                      })}
-                    />
-                    <span>{day.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <label className="field field-span">
-              <span>Notes (optional)</span>
-              <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
-            </label>
-            <div className="resource-create-actions">
-              <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
-              <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
-                {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
-              </button>
-            </div>
-            {activeTrainers.length === 0 && <p className="field-hint">Create an active Trainer account before adding a shift.</p>}
-          </form>
-        </dialog>
-      )}
+          )}
+          <label className="field">
+            <span>Active Member</span>
+            <select
+              required
+              disabled={busy || loading || availableMembers.length === 0}
+              value={memberId}
+              onChange={(event) => setMemberId(event.target.value)}
+            >
+              <option value="">{availableMembers.length ? "Select an unassigned Member" : "No unassigned active Members"}</option>
+              {availableMembers.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="button button-primary" disabled={busy || loading || !availableMembers.length || (admin && !trainerId)}>
+            {busy ? "Saving..." : "Assign Trainer"}
+          </button>
+        </form>
+      </section>
 
-      <section className="shift-list">
-        {loading ? (
-          <div className="empty-state">Loading shifts...</div>
-        ) : shifts.length === 0 ? (
-          <div className="empty-state">
-            <strong>{admin ? "No shifts created yet" : "No shifts assigned to you"}</strong>
-            <p>{admin ? "Create a shift and assign it to an active Trainer." : "Your Gym Admin can assign shifts to you."}</p>
+      <section className="section-card">
+        <div className="panel-title-row">
+          <div>
+            <span className="card-kicker">{admin ? "TRAINER ROSTERS" : "MY ROSTER"}</span>
+            <h2>{admin ? "Current assignments" : "My assigned Members"}</h2>
           </div>
-        ) : shifts.map((shift) => {
-          const assignedIds = new Set(shift.assignments.map((assignment) => assignment.memberId));
-          const availableMembers = activeMembers.filter((member) => !assignedIds.has(member.id));
-          return (
-            <section className="section-card shift-card" key={shift.id}>
-              <div className="panel-title-row">
-                <div>
-                  <span className="card-kicker">{shift.trainer.trainerCode ?? "TRAINER"} · {shiftScheduleText(shift)}</span>
-                  <h2>{shift.name}</h2>
-                  {admin && <p className="field-hint">Trainer: {shift.trainer.name}</p>}
-                </div>
-                <div className="shift-management-actions">
-                  <span className={`status-pill ${shift.active ? "status-good" : "status-muted"}`}><i />{shift.active ? "Active" : "Inactive"}</span>
-                  {admin && (
-                    <>
-                      <button className="action-button" type="button" onClick={() => editShift(shift)}>Edit</button>
-                      <button className="action-button" type="button" disabled={busy} onClick={() => void setShiftActive(shift)}>{shift.active ? "Deactivate" : "Activate"}</button>
-                    </>
+        </div>
+        {loading ? (
+          <div className="empty-state">Loading assignments...</div>
+        ) : assignedMembers.length === 0 ? (
+          <div className="empty-state">
+            <strong>No Members assigned yet</strong>
+            <p>Assigned Members will appear here.</p>
+          </div>
+        ) : (
+          <ul className="shift-assignment-list">
+            {assignedMembers.map((member) => (
+              <li key={member.id}>
+                <span>
+                  <strong>{member.name ?? "Member"}</strong>
+                  {member.memberCode && <small>{member.memberCode}</small>}
+                  {admin && member.assignedTrainer && (
+                    <small>Trainer: {member.assignedTrainer.name ?? "Trainer"}</small>
                   )}
-                </div>
-              </div>
-              {shift.notes && <p className="shift-notes">{shift.notes}</p>}
-              {!admin && (
-                <>
-                  <div className="shift-assignment-heading">
-                    <div><span className="card-kicker">ASSIGNED MEMBERS</span><strong>{shift.assignments.length} {shift.assignments.length === 1 ? "member" : "members"}</strong></div>
-                  </div>
-                  <form className="shift-assignment-controls" onSubmit={(event) => { event.preventDefault(); void assignMember(shift); }}>
-                    <label className="field">
-                      <span>Assign an active Member</span>
-                      <select
-                        required
-                        disabled={busy || !shift.active || availableMembers.length === 0}
-                        value={assignmentDrafts[shift.id] ?? ""}
-                        onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [shift.id]: event.target.value }))}
-                      >
-                        <option value="">{availableMembers.length ? "Select a member" : "No unassigned active members"}</option>
-                        {availableMembers.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button className="button button-outline" disabled={busy || !shift.active || availableMembers.length === 0}>
-                      {busy ? "Saving..." : "Assign member"}
-                    </button>
-                  </form>
-                  {shift.assignments.length === 0 ? (
-                    <p className="field-hint">No members are assigned to this shift.</p>
-                  ) : (
-                    <ul className="shift-assignment-list">
-                      {shift.assignments.map((assignment) => (
-                        <li key={assignment.id}>
-                          <span>
-                            <strong>{assignment.member.name}</strong>
-                            {assignment.member.memberCode && <small>{assignment.member.memberCode}</small>}
-                            {assignment.member.status !== "ACTIVE" && <small className="status-muted-text">Inactive member</small>}
-                          </span>
-                          <button className="action-button action-warn" type="button" disabled={busy} onClick={() => void removeMember(shift, assignment.member)}>Remove</button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              )}
-            </section>
-          );
-        })}
+                  {member.status !== "ACTIVE" && <small className="status-muted-text">Inactive member</small>}
+                </span>
+                <button className="action-button action-warn" type="button" disabled={busy} onClick={() => void unassignMember(member)}>
+                  Unassign
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );
@@ -3825,20 +3687,15 @@ function MemberShiftSchedulePanel({
   timeZone: string;
   onError: (message: string) => void;
 }) {
-  const [trainerShifts, setTrainerShifts] = useState<MemberTrainerShiftRecord[]>([]);
   const [memberShifts, setMemberShifts] = useState<MemberShiftPortalRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     void Promise.resolve()
-      .then(() => Promise.all([
-        apiRequest<{ shifts: MemberTrainerShiftRecord[] }>("/api/shifts"),
-        apiRequest<{ shifts: MemberShiftPortalRecord[] }>("/api/member-shifts"),
-      ]))
-      .then(([trainerResult, memberResult]) => {
+      .then(() => apiRequest<{ shifts: MemberShiftPortalRecord[] }>("/api/member-shifts"))
+      .then((memberResult) => {
         if (active) {
-          setTrainerShifts(trainerResult.shifts);
           setMemberShifts(memberResult.shifts);
         }
       })
@@ -3851,22 +3708,13 @@ function MemberShiftSchedulePanel({
     return () => { active = false; };
   }, [onError]);
 
-  const shifts = [
-    ...trainerShifts.map((shift) => ({
-      ...shift,
-      kind: "Trainer shift",
-      managerLabel: "Trainer",
-      managerName: shift.trainer.name,
-      managerDetail: shift.trainer.trainerCode,
-    })),
-    ...memberShifts.map((shift) => ({
+  const shifts = memberShifts.map((shift) => ({
       ...shift,
       kind: "Member shift",
       managerLabel: "Created by",
       managerName: shift.createdBy.name,
       managerDetail: humanize(shift.createdBy.role),
-    })),
-  ];
+    }));
 
   return (
     <section className="section-card member-shift-panel">
@@ -4227,6 +4075,7 @@ function MemberShiftManagementPanel({
                   {busy ? "Saving..." : "Assign member"}
                 </button>
               </form>
+              <p className="field-hint">Each Member can have only one active member shift. Remove their current assignment before assigning another.</p>
               {shift.assignments.length === 0 ? (
                 <p className="field-hint">No members are assigned to this shift.</p>
               ) : (
@@ -6273,7 +6122,7 @@ function ProfilePanel({
 
 function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "overview") return role === "PLATFORM_ADMIN" ? "A clear view across every workspace, with the right boundaries." : role === "ADMIN" ? `A little structure goes a long way at ${gymName ?? "your gym"}.` : role === "TRAINER" ? `Build training plans for members at ${gymName ?? "your gym"}.` : "Your next small step is waiting for you.";
-  if (module === "shift-management") return role === "ADMIN" ? "Create Trainer shifts and manage gym schedules." : "View your shifts and manage member assignments.";
+  if (module === "shift-management") return role === "ADMIN" ? "Assign gym Members to Trainers and manage those assignments." : "Assign Members to yourself and manage your roster.";
   if (module === "member-shift-management") return "Create and manage member schedules for your gym.";
   if (module === "members" && role === "TRAINER") return "Create member accounts and view active members at your gym.";
   if (module === "expenditure-management") return "Record, monitor, and report gym expenses, vendors, recurring payments, and budgets.";

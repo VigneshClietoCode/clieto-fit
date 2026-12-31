@@ -360,7 +360,7 @@ export function getMobileSection(
     "admin-profile": "/api/admin-profile",
     "monthly-revenue": "/api/gym/revenue",
     "expenditure-management": "/api/gym/expenditures",
-    "shift-management": "/api/shifts",
+    "shift-management": "/api/trainer-assignments",
     "member-shift-management": "/api/member-shifts",
     "trainer-attendance": "/api/trainer/attendance",
     "available-memberships": "/api/member/subscriptions?discovery=true",

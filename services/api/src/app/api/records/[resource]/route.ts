@@ -58,12 +58,23 @@ function requireGymId(principal: { gymId: string | null }): string {
   return principal.gymId;
 }
 
-async function assertMemberInGym(memberId: string, gymId: string) {
+async function assertMemberInGym(memberId: string, gymId: string, trainerId?: string) {
   const member = await db.user.findFirst({
-    where: { id: memberId, gymId, role: "USER", status: "ACTIVE" },
+    where: {
+      id: memberId,
+      gymId,
+      role: "USER",
+      status: "ACTIVE",
+      ...(trainerId ? { assignedTrainerId: trainerId } : {}),
+    },
     select: { id: true, feeId: true, fee: { select: { amountCents: true } } },
   });
-  if (!member) throw new ApiError("Member not found in this gym.", 404);
+  if (!member) {
+    throw new ApiError(
+      trainerId ? "Member is not assigned to you." : "Member not found in this gym.",
+      404,
+    );
+  }
   return member;
 }
 
@@ -109,7 +120,7 @@ async function listResource(
   }
   if (resource === "members" && isTrainer) {
     return db.user.findMany({
-      where: { gymId, role: "USER", status: "ACTIVE" },
+      where: { gymId, role: "USER", status: "ACTIVE", assignedTrainerId: principal.id },
       select: { id: true, name: true, memberCode: true },
       orderBy: { name: "asc" },
     });
@@ -139,6 +150,7 @@ async function listResource(
         : isTrainer
           ? {
               gymId,
+              member: { is: { assignedTrainerId: principal.id } },
               OR: [
                 { trainerId: principal.id },
                 { trainerId: null, createdById: principal.id },
@@ -157,7 +169,7 @@ async function listResource(
       where: isAdmin
         ? { gymId }
         : isTrainer
-          ? { gymId, trainerId: principal.id }
+          ? { gymId, trainerId: principal.id, member: { is: { assignedTrainerId: principal.id } } }
           : { gymId, memberId: principal.id },
       include: isAdmin || isTrainer
         ? {
@@ -391,9 +403,13 @@ async function createRecord(request: Request, context: RouteContext) {
         requireRoles(principal, ["ADMIN", "TRAINER"]);
         if (resource === "training") {
           const input = trainingPlanSchema.parse(body);
-          await assertMemberInGym(input.memberId, gymId);
           const trainerId = principal.role === "TRAINER" ? principal.id : input.trainerId;
           if (!trainerId) throw new ApiError("Assign this training plan to a trainer.", 400);
+          await assertMemberInGym(
+            input.memberId,
+            gymId,
+            principal.role === "TRAINER" ? principal.id : undefined,
+          );
           await assertTrainerInGym(trainerId, gymId);
           await assertUniqueMemberPlanTitle("training", gymId, input.memberId, input.title);
           record = await db.trainingPlan.create({
@@ -413,8 +429,12 @@ async function createRecord(request: Request, context: RouteContext) {
           });
         } else {
           const input = dietPlanSchema.parse(body);
-          await assertMemberInGym(input.memberId, gymId);
           const trainerId = principal.role === "TRAINER" ? principal.id : input.trainerId;
+          await assertMemberInGym(
+            input.memberId,
+            gymId,
+            principal.role === "TRAINER" ? principal.id : undefined,
+          );
           if (trainerId) await assertTrainerInGym(trainerId, gymId);
           await assertUniqueMemberPlanTitle("diets", gymId, input.memberId, input.title);
           record = await db.dietPlan.create({

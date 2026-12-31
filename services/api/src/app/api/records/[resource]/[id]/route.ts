@@ -19,12 +19,23 @@ function requireGymId(gymId: string | null): string {
   return gymId;
 }
 
-async function assertMemberInGym(memberId: string, gymId: string) {
+async function assertMemberInGym(memberId: string, gymId: string, trainerId?: string) {
   const member = await db.user.findFirst({
-    where: { id: memberId, gymId, role: "USER", status: "ACTIVE" },
+    where: {
+      id: memberId,
+      gymId,
+      role: "USER",
+      status: "ACTIVE",
+      ...(trainerId ? { assignedTrainerId: trainerId } : {}),
+    },
     select: { id: true },
   });
-  if (!member) throw new ApiError("Member not found in this gym.", 404);
+  if (!member) {
+    throw new ApiError(
+      trainerId ? "Member is not assigned to you." : "Member not found in this gym.",
+      404,
+    );
+  }
 }
 
 async function assertTrainerInGym(trainerId: string, gymId: string) {
@@ -164,7 +175,13 @@ async function updateRecord(request: Request, context: RouteContext) {
     } else if (resource === "training") {
       requireRoles(principal, ["ADMIN", "TRAINER"]);
       const input = trainingPlanUpdateSchema.parse(body);
-      if (input.memberId) await assertMemberInGym(input.memberId, gymId);
+      if (input.memberId) {
+        await assertMemberInGym(
+          input.memberId,
+          gymId,
+          principal.role === "TRAINER" ? principal.id : undefined,
+        );
+      }
       if (principal.role === "TRAINER" && input.trainerId && input.trainerId !== principal.id) {
         throw new ApiError("You cannot reassign this training plan to another trainer.", 403);
       }
@@ -177,6 +194,7 @@ async function updateRecord(request: Request, context: RouteContext) {
           gymId,
           ...(principal.role === "TRAINER"
             ? {
+                member: { is: { assignedTrainerId: principal.id } },
                 OR: [
                   { trainerId: principal.id },
                   { trainerId: null, createdById: principal.id },
@@ -212,18 +230,20 @@ async function updateRecord(request: Request, context: RouteContext) {
         throw new ApiError("You cannot reassign this diet plan to another trainer.", 403);
       }
       if (input.memberId) {
-        const member = await db.user.findFirst({
-          where: { id: input.memberId, gymId, role: "USER", status: "ACTIVE" },
-          select: { id: true },
-        });
-        if (!member) throw new ApiError("Member not found in this gym.", 404);
+        await assertMemberInGym(
+          input.memberId,
+          gymId,
+          principal.role === "TRAINER" ? principal.id : undefined,
+        );
       }
       if (principal.role === "ADMIN" && input.trainerId) await assertTrainerInGym(input.trainerId, gymId);
       const existing = await db.dietPlan.findFirst({
         where: {
           id,
           gymId,
-          ...(principal.role === "TRAINER" ? { trainerId: principal.id } : {}),
+          ...(principal.role === "TRAINER"
+            ? { trainerId: principal.id, member: { is: { assignedTrainerId: principal.id } } }
+            : {}),
         },
         select: { id: true, memberId: true, title: true },
       });
@@ -313,6 +333,7 @@ async function deleteRecord(request: Request, context: RouteContext) {
           gymId,
           ...(principal.role === "TRAINER"
             ? {
+                member: { is: { assignedTrainerId: principal.id } },
                 OR: [
                   { trainerId: principal.id },
                   { trainerId: null, createdById: principal.id },
@@ -325,7 +346,13 @@ async function deleteRecord(request: Request, context: RouteContext) {
     } else if (resource === "diets") {
       requireRoles(principal, ["ADMIN", "TRAINER"]);
       const deleted = await db.dietPlan.deleteMany({
-        where: { id, gymId, ...(principal.role === "TRAINER" ? { trainerId: principal.id } : {}) },
+        where: {
+          id,
+          gymId,
+          ...(principal.role === "TRAINER"
+            ? { trainerId: principal.id, member: { is: { assignedTrainerId: principal.id } } }
+            : {}),
+        },
       });
       if (!deleted.count) throw new ApiError("Record not found.", 404);
     } else if (resource === "fees") {

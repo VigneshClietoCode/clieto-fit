@@ -64,6 +64,7 @@ model User {
   role         String     @default("USER")
   status       String     @default("ACTIVE")
   gymId        String?
+  assignedTrainerId String?
   memberCode   String?    @unique
   trainerCode  String?    @unique
   feeId        String?
@@ -72,6 +73,8 @@ model User {
   updatedAt    DateTime   @updatedAt
   memberProfile MemberProfile?
   gym          Gym?       @relation(fields: [gymId], references: [id], onDelete: SetNull)
+  assignedTrainer User?   @relation("MemberTrainerAssignment", fields: [assignedTrainerId], references: [id], onDelete: SetNull)
+  assignedMembers User[]  @relation("MemberTrainerAssignment")
   fee          FeeStructure? @relation(fields: [feeId], references: [id], onDelete: SetNull)
   sessions     Session[]
   training     TrainingPlan[] @relation("TrainingMember")

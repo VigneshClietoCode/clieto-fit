@@ -52,6 +52,21 @@ const hasShiftUpdate = (shift: Record<string, unknown>) =>
   Object.values(shift).some((value) => value !== undefined);
 const shiftUpdateError = "Provide at least one shift field to update.";
 
+export type ShiftAssignmentKind = "trainer" | "member";
+export type ShiftAssignmentReference = {
+  kind: ShiftAssignmentKind;
+  shiftId: string;
+};
+
+export function hasOtherActiveShiftAssignment(
+  assignments: readonly ShiftAssignmentReference[],
+  target: ShiftAssignmentReference,
+): boolean {
+  return assignments.some(
+    (assignment) => assignment.kind !== target.kind || assignment.shiftId !== target.shiftId,
+  );
+}
+
 export const shiftSchema = z.object({
   ...shiftScheduleFields,
   trainerId: trainerIdSchema,

@@ -3,7 +3,7 @@ export const ROLE_MENUS = {
     { id: "overview", label: "Overview", icon: "⌂" },
     { id: "members", label: "Member Management", icon: "◎" },
     { id: "trainer-management", label: "Trainer Management", icon: "♟" },
-    { id: "shift-management", label: "Trainer shift management", icon: "◷" },
+    { id: "shift-management", label: "Assign Trainer", icon: "◷" },
     { id: "member-shift-management", label: "Member Shift Management", icon: "◷" },
     { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
     { id: "membership-plans", label: "Membership plans", icon: "▦" },
@@ -25,7 +25,7 @@ export const ROLE_MENUS = {
   TRAINER: [
     { id: "overview", label: "Overview", icon: "⌂" },
     { id: "members", label: "Member Management", icon: "◎" },
-    { id: "shift-management", label: "Trainer shift management", icon: "◷" },
+    { id: "shift-management", label: "Assign Trainer", icon: "◷" },
     { id: "member-shift-management", label: "Member Shift Management", icon: "◷" },
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },

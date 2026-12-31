@@ -17,7 +17,7 @@ test("disabled menus remain scoped to their assigned role", () => {
   assert.equal(isManagedRoleMenu("TRAINER", "shift-management"), true);
   assert.equal(isManagedRoleMenu("ADMIN", "member-shift-management"), true);
   assert.equal(isManagedRoleMenu("TRAINER", "member-shift-management"), true);
-  assert.equal(ROLE_MENUS.ADMIN.find((item) => item.id === "shift-management")?.label, "Trainer shift management");
+  assert.equal(ROLE_MENUS.ADMIN.find((item) => item.id === "shift-management")?.label, "Assign Trainer");
   assert.deepEqual(parseDisabledRoleMenus(JSON.stringify([memberMenu])), [memberMenu]);
 });
 
