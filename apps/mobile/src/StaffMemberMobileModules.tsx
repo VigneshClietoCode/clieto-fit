@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,7 +9,13 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { requestMobileApi } from "./api";
+import {
+  checkInSelfManually,
+  checkInTrainerWithQr,
+  checkInWithQr,
+  requestMobileApi,
+} from "./api";
+import AttendanceQrScanner from "./AttendanceQrScanner";
 import type { MobileModuleProps, Role } from "./types";
 
 // Endpoint-specific API objects share nested fields but have no common mobile response type.
@@ -339,6 +346,12 @@ function ModuleScreen({
   const [attendanceRows, setAttendanceRows] = useState<Row[]>([]);
   const [attendanceFrom, setAttendanceFrom] = useState("");
   const [attendanceTo, setAttendanceTo] = useState("");
+  const [attendanceModes, setAttendanceModes] = useState({
+    manualAttendanceEnabled: false,
+    staticQrEnabled: false,
+    gpsValidationEnabled: false,
+  });
+  const [showAttendanceScanner, setShowAttendanceScanner] = useState(false);
   const [plans, setPlans] = useState<Row[]>(records(data, "plans"));
   const [subscriptions, setSubscriptions] = useState<Row[]>(records(data, "subscriptions"));
   const [payments, setPayments] = useState<Row[]>(records(data, "payments"));
@@ -406,6 +419,11 @@ function ModuleScreen({
       setAttendanceRows(Array.isArray(result.records) ? result.records : []);
       setAttendanceFrom(text(result.from, ""));
       setAttendanceTo(text(result.to, ""));
+      setAttendanceModes({
+        manualAttendanceEnabled: result.manualAttendanceEnabled === true,
+        staticQrEnabled: result.staticQrEnabled === true,
+        gpsValidationEnabled: result.gpsValidationEnabled === true,
+      });
     } else if (section === "available-memberships") {
       const result = await requestMobileApi<{ plans: Row[] }>(token, "/api/member/subscriptions?discovery=true");
       setPlans(result.plans);
@@ -529,6 +547,11 @@ function ModuleScreen({
     const result = await requestMobileApi<Row>(token, `${attendancePath}${query}`);
     setAttendance(result.openAttendance ?? null);
     setAttendanceRows(Array.isArray(result.records) ? result.records : []);
+    setAttendanceModes({
+      manualAttendanceEnabled: result.manualAttendanceEnabled === true,
+      staticQrEnabled: result.staticQrEnabled === true,
+      gpsValidationEnabled: result.gpsValidationEnabled === true,
+    });
   }
 
   async function saveAdminProfile() {
@@ -735,7 +758,7 @@ function ModuleScreen({
             <SectionTitle
               kicker="MY ATTENDANCE"
               title={attendance ? "Check-in in progress" : section === "trainer-attendance" ? "Trainer attendance" : "Member attendance"}
-              detail={attendance ? `Checked in at ${displayDate(attendance.checkedInAt)}` : section === "attendance" ? "To check in, scan the static QR code displayed at your gym." : "Record your arrival at the gym."}
+              detail={attendance ? `Checked in at ${displayDate(attendance.checkedInAt)}` : "Choose an attendance option enabled by your gym."}
             />
             {attendance ? (
               <Action label={busy ? "Checking out…" : "Check out"} disabled={busy} onPress={() => void runAction(async () => {
@@ -743,11 +766,19 @@ function ModuleScreen({
                 await requestMobileApi(token, `${path}/${attendance.id}`, { method: "PATCH" });
               }, "Checked out successfully.")} />
             ) : (
-              section === "trainer-attendance" ? (
-                <Action label={busy ? "Checking in…" : "Check in"} disabled={busy} onPress={() => void runAction(async () => {
-                  await requestMobileApi(token, "/api/trainer/attendance", { method: "POST", body: {} });
-                }, "Checked in successfully.")} />
-              ) : null
+              <>
+                {attendanceModes.manualAttendanceEnabled ? (
+                  <Action label={busy ? "Checking in…" : "Manual check-in"} disabled={busy} onPress={() => void runAction(async () => {
+                    await checkInSelfManually(token, section === "trainer-attendance");
+                  }, "Checked in successfully.")} />
+                ) : null}
+                {attendanceModes.staticQrEnabled ? (
+                  <Action label="Scan QR to check in" secondary disabled={busy} onPress={() => setShowAttendanceScanner(true)} />
+                ) : null}
+                {!attendanceModes.manualAttendanceEnabled && !attendanceModes.staticQrEnabled ? (
+                  <Text style={styles.empty}>Attendance check-in is currently unavailable. Contact your gym.</Text>
+                ) : null}
+              </>
             )}
           </Card>
           <Card>
@@ -771,6 +802,41 @@ function ModuleScreen({
           </Card>
         </>
       ) : null}
+
+      {showAttendanceScanner && (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowAttendanceScanner(false)}
+        >
+          <AttendanceQrScanner
+            roleLabel={section === "trainer-attendance" ? "Trainer" : "Member"}
+            gpsRequired={attendanceModes.gpsValidationEnabled}
+            onClose={() => setShowAttendanceScanner(false)}
+            onScan={async (qrToken, location) => {
+              setBusy(true);
+              onError("");
+              try {
+                if (section === "trainer-attendance") {
+                  await checkInTrainerWithQr(token, qrToken, location);
+                } else {
+                  await checkInWithQr(token, qrToken, location);
+                }
+                onNotice("Checked in successfully.");
+                setShowAttendanceScanner(false);
+                await loadSection();
+                await onReload();
+              } catch (error) {
+                onError(error instanceof Error ? error.message : "Unable to check in with this QR code.");
+                throw error;
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </Modal>
+      )}
 
       {section === "available-memberships" && role === "USER" ? (
         <>

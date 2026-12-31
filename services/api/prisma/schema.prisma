@@ -279,24 +279,33 @@ model GymAttendanceQrCode {
   createdBy       User     @relation("AttendanceQrCreator", fields: [createdById], references: [id], onDelete: Restrict)
   revokedBy       User?    @relation("AttendanceQrRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
   attendance      Attendance[]
+  trainerAttendance TrainerAttendance[]
 
   @@index([gymId, createdAt])
   @@index([gymId, isActive])
 }
 
 model TrainerAttendance {
-  id            String   @id @default(cuid())
-  gymId         String
-  trainerId     String
-  localDate     String
-  checkedInAt   DateTime @default(now())
-  checkedOutAt  DateTime?
-  gym           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  trainer       User     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  id                     String   @id @default(cuid())
+  gymId                  String
+  trainerId              String
+  localDate              String
+  checkedInAt            DateTime @default(now())
+  checkedOutAt           DateTime?
+  attendanceMethod       String   @default("MANUAL")
+  qrCodeId               String?
+  locationVerified       Boolean?
+  distanceFromGymMeters  Float?
+  locationAccuracyMeters Float?
+  checkInIdempotencyKey  String?  @unique
+  gym                    Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  trainer                User     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  qrCode                 GymAttendanceQrCode? @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
 
   @@unique([gymId, trainerId, localDate])
   @@index([gymId, localDate])
   @@index([trainerId, localDate])
+  @@index([qrCodeId])
 }
 
 model TrainerShift {

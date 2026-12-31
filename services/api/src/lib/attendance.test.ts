@@ -6,6 +6,7 @@ import {
   createAttendanceQrToken,
   decryptAttendanceQrToken,
   encryptAttendanceQrToken,
+  validateAttendanceLocation,
 } from "./attendance";
 import { ApiError } from "./api";
 
@@ -19,7 +20,10 @@ test("attendance QR tokens are random, hashed, and encrypted for recovery", () =
     assert.notEqual(ciphertext, token);
     assert.notEqual(attendanceQrTokenHash(token), token);
     assert.equal(decryptAttendanceQrToken(ciphertext), token);
-    assert.throws(() => decryptAttendanceQrToken(`${ciphertext.slice(0, -1)}x`));
+    const [iv, tag, encrypted] = ciphertext.split(".");
+    assert.ok(iv && tag && encrypted);
+    const corruptedTag = `${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}`;
+    assert.throws(() => decryptAttendanceQrToken(`${iv}.${corruptedTag}.${encrypted}`));
   } finally {
     if (previousSecret === undefined) delete process.env.SESSION_SECRET;
     else process.env.SESSION_SECRET = previousSecret;
@@ -34,5 +38,57 @@ test("attendance requests require a valid UUID idempotency key", () => {
   assert.throws(
     () => assertAttendanceIdempotencyKey("retry"),
     (error: unknown) => error instanceof ApiError && error.status === 400,
+  );
+});
+
+test("GPS verification returns unverified location when disabled", () => {
+  assert.deepEqual(
+    validateAttendanceLocation({}, {
+      gpsValidationEnabled: false,
+      gymLatitude: null,
+      gymLongitude: null,
+      allowedRadiusMeters: 100,
+    }, new Date()),
+    {
+      locationVerified: null,
+      distanceFromGymMeters: null,
+      locationAccuracyMeters: null,
+    },
+  );
+});
+
+test("GPS verification requires a recent accurate location within the gym radius", () => {
+  const now = new Date("2026-12-31T12:00:00.000Z");
+  const settings = {
+    gpsValidationEnabled: true,
+    gymLatitude: 12.9716,
+    gymLongitude: 77.5946,
+    allowedRadiusMeters: 100,
+  };
+  assert.deepEqual(
+    validateAttendanceLocation({
+      latitude: 12.9716,
+      longitude: 77.5946,
+      accuracyMeters: 10,
+      locationTimestamp: now,
+    }, settings, now),
+    {
+      locationVerified: true,
+      distanceFromGymMeters: 0,
+      locationAccuracyMeters: 10,
+    },
+  );
+  assert.throws(
+    () => validateAttendanceLocation({}, settings, now),
+    (error: unknown) => error instanceof ApiError && error.status === 400,
+  );
+  assert.throws(
+    () => validateAttendanceLocation({
+      latitude: 13,
+      longitude: 77.5946,
+      accuracyMeters: 10,
+      locationTimestamp: now,
+    }, settings, now),
+    (error: unknown) => error instanceof ApiError && error.status === 403,
   );
 });

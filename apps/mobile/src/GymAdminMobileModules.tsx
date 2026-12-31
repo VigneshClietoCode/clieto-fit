@@ -807,8 +807,8 @@ function AttendanceQr(props: MobileModuleProps) {
     regenerate ? "A new QR code was created; previous codes are invalid." : "QR code created.",
   );
   const boolOptions: [keyof AttendanceSettings, string][] = [
-    ["staticQrEnabled", "Enable static QR"], ["checkoutEnabled", "Allow check-out"],
-    ["allowMultipleVisits", "Allow multiple daily visits"], ["manualAttendanceEnabled", "Allow manual attendance"],
+    ["staticQrEnabled", "Enable QR check-in for members and trainers"], ["checkoutEnabled", "Allow check-out"],
+    ["allowMultipleVisits", "Allow multiple daily visits"], ["manualAttendanceEnabled", "Enable manual check-in for members, trainers, and staff"],
     ["restrictExpiredMemberships", "Restrict expired memberships"], ["restrictSuspendedMemberships", "Restrict suspended memberships"],
     ["restrictFrozenMemberships", "Restrict frozen memberships"], ["gpsValidationEnabled", "Require GPS validation"],
     ["attendanceNotificationsEnabled", "Enable attendance notifications"],
@@ -820,7 +820,7 @@ function AttendanceQr(props: MobileModuleProps) {
       {typeof current?.token === "string" && current.isActive ? (
         <View style={styles.qrCode}>
           <QRCode value={current.token} size={220} />
-          <Text style={styles.hint}>Display this code at your gym entrance for member check-in.</Text>
+          <Text style={styles.hint}>Display this code at your gym entrance for member or trainer check-in.</Text>
         </View>
       ) : null}
       {!current ? <Action label="Generate QR code" disabled={busy || !settings?.staticQrEnabled} onPress={() => generate(false)} /> : <>
@@ -829,6 +829,7 @@ function AttendanceQr(props: MobileModuleProps) {
       </>}
     </Card>
     {settings ? <Card title="Attendance settings">
+      <Text style={styles.hint}>QR and manual check-in can both be enabled for members and trainers.</Text>
       {boolOptions.map(([key, label]) => <View style={styles.switchRow} key={key}>
         <Text style={styles.label}>{label}</Text>
         <Switch value={Boolean(settings[key])} onValueChange={(value) => setSettings({ ...settings, [key]: value })} />
@@ -982,7 +983,7 @@ function AdminProfile(props: MobileModuleProps) {
     <Heading title="My profile" detail="Edit administrator profile and account password." />
     <Card title="Personal and address information">
       <RecordCard title="Email" detail={text(profile.email)} />
-      <RecordCard title="Member ID" detail={text(person.memberId)} />
+      <RecordCard title="Gym ID" detail={text(person.memberId)} />
       {fields.map(([key, label]) => <Field key={key} label={label} value={text(person[key], "")} onChange={(value) => change(key, value)} />)}
       <Field label="Mobile number" value={text(profile.mobileNumber, "")} onChange={(mobileNumber) => setProfile({ ...profile, mobileNumber })} keyboardType="phone-pad" />
       <Action label={busy ? "Saving…" : "Save profile"} disabled={busy} onPress={saveProfile} />
