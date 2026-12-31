@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Principal, Role } from "@clieto-fit/shared/auth-types";
 import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/role-menus";
@@ -20,11 +21,21 @@ import {
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { readApiJson } from "@/lib/api-response";
 import { apiUrl } from "@/lib/api-url";
-import TicketPanel from "./ticket-panel";
-import SmartMuscleExplorer from "./smart-muscle-explorer";
-import AttendanceQrManagement from "./attendance-qr-management";
-import MemberQrScanner from "./member-qr-scanner";
 import { ThemeToggle } from "../theme-provider";
+
+function ModuleChunkLoading() {
+  return (
+    <div className="module-chunk-loading" role="status" aria-live="polite">
+      <span className="spinner" />
+      Loading section...
+    </div>
+  );
+}
+
+const TicketPanel = dynamic(() => import("./ticket-panel"), { loading: ModuleChunkLoading });
+const SmartMuscleExplorer = dynamic(() => import("./smart-muscle-explorer"), { loading: ModuleChunkLoading });
+const AttendanceQrManagement = dynamic(() => import("./attendance-qr-management"), { loading: ModuleChunkLoading });
+const MemberQrScanner = dynamic(() => import("./member-qr-scanner"), { loading: ModuleChunkLoading });
 
 type Module =
   | "overview"
@@ -319,6 +330,66 @@ const navigation: Record<Role, Array<{ id: Module; label: string; icon: string }
   ADMIN: [...ROLE_MENUS.ADMIN],
   USER: [...ROLE_MENUS.USER],
   TRAINER: [...ROLE_MENUS.TRAINER],
+};
+
+const roleNavigationGroups: Partial<
+  Record<Role, Array<{ id: string; label: string; moduleIds: Module[] }>>
+> = {
+  ADMIN: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "people",
+      label: "People",
+      moduleIds: ["members", "trainer-management", "shift-management", "member-shift-management"],
+    },
+    {
+      id: "operations",
+      label: "Operations",
+      moduleIds: ["attendance", "attendance-qr", "training", "diets", "offers", "equipment"],
+    },
+    {
+      id: "finance",
+      label: "Finance",
+      moduleIds: [
+        "gym-platform-plan",
+        "membership-plans",
+        "client-subscriptions",
+        "gym-payments",
+        "payments",
+        "monthly-revenue",
+        "expenditure-management",
+      ],
+    },
+    { id: "settings", label: "Settings", moduleIds: ["gym-settings", "admin-profile"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
+  TRAINER: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "people-scheduling",
+      label: "Members & scheduling",
+      moduleIds: ["members", "shift-management", "member-shift-management"],
+    },
+    { id: "coaching", label: "Coaching", moduleIds: ["training", "diets"] },
+    { id: "attendance", label: "Attendance", moduleIds: ["trainer-attendance"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
+  USER: [
+    { id: "dashboard", label: "Dashboard", moduleIds: ["overview"] },
+    {
+      id: "membership-billing",
+      label: "Membership & billing",
+      moduleIds: ["available-memberships", "my-subscription", "fees", "payments"],
+    },
+    {
+      id: "training-wellness",
+      label: "Training & wellness",
+      moduleIds: ["training", "smart-explorer", "diets", "attendance"],
+    },
+    { id: "gym", label: "At the gym", moduleIds: ["offers", "equipment"] },
+    { id: "account", label: "Account", moduleIds: ["profile"] },
+    { id: "support", label: "Support", moduleIds: ["tickets"] },
+  ],
 };
 
 const titles: Record<Module, string> = {
@@ -664,6 +735,8 @@ function SubscriptionPanel({
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [membershipPlanDialogOpen, setMembershipPlanDialogOpen] = useState(false);
+  const membershipPlanDialogRef = useRef<HTMLDialogElement>(null);
   const [planDraft, setPlanDraft] = useState({
     name: "",
     description: "",
@@ -682,11 +755,8 @@ function SubscriptionPanel({
     billingCycle: "MONTHLY",
     durationDays: "30",
     amount: "",
-    trialDays: "0",
-    gracePeriodDays: "0",
     services: "",
     renewalPolicy: "MANUAL",
-    cancellationPolicy: "AT_PERIOD_END",
   });
   const [clientAssignment, setClientAssignment] = useState({
     memberId: "",
@@ -695,6 +765,13 @@ function SubscriptionPanel({
     paymentMethod: "UPI",
     reference: "",
   });
+
+  useEffect(() => {
+    const dialog = membershipPlanDialogRef.current;
+    if (!dialog) return;
+    if (membershipPlanDialogOpen && !dialog.open) dialog.showModal();
+    else if (!membershipPlanDialogOpen && dialog.open) dialog.close();
+  }, [membershipPlanDialogOpen]);
 
   const endpoint = module === "platform-subscriptions"
     ? "/api/platform/subscriptions"
@@ -867,14 +944,11 @@ function SubscriptionPanel({
         durationDays: Number(membershipPlanDraft.durationDays),
         amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
         currency: "INR",
-        trialDays: Number(membershipPlanDraft.trialDays),
-        gracePeriodDays: Number(membershipPlanDraft.gracePeriodDays),
         includedServices: membershipPlanDraft.services
           .split(/\r?\n|,/)
           .map((service) => service.trim())
           .filter(Boolean),
         renewalPolicy: membershipPlanDraft.renewalPolicy,
-        cancellationPolicy: membershipPlanDraft.cancellationPolicy,
         active: true,
       });
       setMembershipPlanDraft({
@@ -883,12 +957,10 @@ function SubscriptionPanel({
         billingCycle: "MONTHLY",
         durationDays: "30",
         amount: "",
-        trialDays: "0",
-        gracePeriodDays: "0",
         services: "",
         renewalPolicy: "MANUAL",
-        cancellationPolicy: "AT_PERIOD_END",
       });
+      setMembershipPlanDialogOpen(false);
       onNotice("Membership plan created and made available to your members.");
       await reload();
     } catch (error) {
@@ -896,6 +968,11 @@ function SubscriptionPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeMembershipPlanDialog() {
+    if (busy) return;
+    setMembershipPlanDialogOpen(false);
   }
 
   async function assignClientMembership(event: FormEvent<HTMLFormElement>) {
@@ -1106,22 +1183,48 @@ function SubscriptionPanel({
         </>
       )}
       {module === "membership-plans" && role === "ADMIN" && (
-        <section className="section-card editor-card">
-          <div className="panel-title-row"><div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Create a membership plan</h2></div></div>
-          <form className="editor-form" onSubmit={(event) => void createMembershipPlan(event)}>
-            <label className="field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
-            <label className="field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
-            <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
-            <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
-            <label className="field"><span>Trial days</span><input type="number" min="0" max="365" value={membershipPlanDraft.trialDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, trialDays: event.target.value })} required /></label>
-            <label className="field"><span>Grace period (days)</span><input type="number" min="0" max="365" value={membershipPlanDraft.gracePeriodDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, gracePeriodDays: event.target.value })} required /></label>
-            <label className="field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
-            <label className="field"><span>Cancellation policy</span><select value={membershipPlanDraft.cancellationPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, cancellationPolicy: event.target.value })}><option value="AT_PERIOD_END">At period end</option><option value="IMMEDIATE">Immediate</option></select></label>
-            <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
-            <label className="field field-span"><span>Included services or benefits (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Personal training, group classes, locker access" /></label>
-            <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
-          </form>
-        </section>
+        <>
+          <section className="section-card editor-card">
+            <div className="panel-title-row">
+              <div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Membership plans</h2></div>
+              <button className="button button-primary" type="button" disabled={busy} onClick={() => { onError(""); setMembershipPlanDialogOpen(true); }}>＋ Create membership plan</button>
+            </div>
+          </section>
+          <dialog
+            ref={membershipPlanDialogRef}
+            className="platform-modal-card resource-create-dialog"
+            aria-labelledby="membership-plan-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeMembershipPlanDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeMembershipPlanDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">GYM MEMBERSHIPS</span>
+                <h2 id="membership-plan-dialog-title">Create a membership plan</h2>
+                <p className="muted">Enter the details below to make this plan available to your members.</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeMembershipPlanDialog} disabled={busy} aria-label="Close create form">×</button>
+            </header>
+            <form className="editor-form" onSubmit={(event) => void createMembershipPlan(event)}>
+              <label className="field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
+              <label className="field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
+              <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
+              <label className="field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
+              <label className="field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
+              <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
+              <label className="field field-span"><span>Included services or benefits (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Personal training, group classes, locker access" /></label>
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeMembershipPlanDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
+              </div>
+            </form>
+          </dialog>
+        </>
       )}
       {module === "client-subscriptions" && role === "ADMIN" && (
         <section className="section-card editor-card">
@@ -1202,6 +1305,92 @@ function SubscriptionPanel({
   );
 }
 
+function PortalLoadingScreen({
+  title = "Getting your gym ready",
+  detail = "Preparing your training workspace...",
+  error,
+}: {
+  title?: string;
+  detail?: string;
+  error?: string;
+}) {
+  const hasError = Boolean(error);
+  const backgroundVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (hasError) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    function syncVideoPlayback() {
+      const video = backgroundVideoRef.current;
+      if (!video) return;
+      if (reducedMotion.matches) {
+        video.pause();
+        return;
+      }
+
+      void video.play().catch((playbackError: unknown) => {
+        console.warn("Clieto Fit loading background video could not start.", playbackError);
+      });
+    }
+
+    syncVideoPlayback();
+    reducedMotion.addEventListener("change", syncVideoPlayback);
+    return () => reducedMotion.removeEventListener("change", syncVideoPlayback);
+  }, [hasError]);
+
+  return (
+    <main
+      className={`portal-loading-screen${hasError ? " portal-loading-error" : ""}`}
+      role={hasError ? "alert" : "status"}
+      aria-live={hasError ? undefined : "polite"}
+      aria-busy={!hasError}
+    >
+      {!hasError && (
+        <video
+          ref={backgroundVideoRef}
+          className="portal-loading-video"
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-hidden="true"
+          tabIndex={-1}
+        >
+          <source src="/videos/login-gym-background.mp4" type="video/mp4" />
+        </video>
+      )}
+      <div className="portal-loading-overlay" aria-hidden="true" />
+      <section className="portal-loading-card">
+        <div className="brand portal-loading-brand">
+          <span className="brand-mark">C</span>
+          <span>clieto<span className="brand-accent">fit</span></span>
+        </div>
+        <div className="portal-loading-orbit" aria-hidden="true">
+          <svg viewBox="0 0 120 64">
+            <rect x="10" y="22" width="12" height="20" rx="4" />
+            <rect x="26" y="14" width="10" height="36" rx="4" />
+            <rect x="36" y="29" width="48" height="6" rx="3" />
+            <rect x="84" y="14" width="10" height="36" rx="4" />
+            <rect x="98" y="22" width="12" height="20" rx="4" />
+          </svg>
+        </div>
+        <p className="portal-loading-kicker">YOUR FITNESS WORKSPACE</p>
+        <h1>{hasError ? "We couldn't load your portal" : title}</h1>
+        <p className="portal-loading-detail">{error || detail}</p>
+        {!hasError && (
+          <div className="portal-loading-progress">
+            <div className="portal-loading-track" aria-hidden="true">
+              <span />
+            </div>
+            <span className="portal-loading-progress-label">Preparing your workspace</span>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
+
 export default function DashboardClient({ platformAdminRoute = false }: { platformAdminRoute?: boolean }) {
   const router = useRouter();
   const [initialPortal, setInitialPortal] = useState<PortalData | null>(null);
@@ -1250,10 +1439,10 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
 
   if (!initialPortal) {
     return (
-      <main className="loading-screen" role={error ? "alert" : undefined}>
-        {!error && <span className="spinner" />}
-        {error || "Checking your session..."}
-      </main>
+      <PortalLoadingScreen
+        detail="Checking your sign-in and preparing your workspace..."
+        error={error || undefined}
+      />
     );
   }
 
@@ -1290,6 +1479,14 @@ function DashboardWorkspace({
       (item) => !initialPortal.disabledMenus.includes(`${principal.role}:${item.id}`),
     )?.id ?? defaultModule;
   });
+  const [expandedNavigationGroups, setExpandedNavigationGroups] = useState(
+    () => {
+      const activeGroup = roleNavigationGroups[principal.role]?.find((group) =>
+        group.moduleIds.includes(active),
+      );
+      return new Set(activeGroup ? [activeGroup.id] : []);
+    },
+  );
   const [adminAttendanceView, setAdminAttendanceView] = useState<"members" | "trainers">("members");
   const [memberProfile, setMemberProfile] = useState(initialMemberProfile);
   const [onboardingComplete, setOnboardingComplete] = useState(
@@ -1314,6 +1511,9 @@ function DashboardWorkspace({
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
   const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
+  const dropdownOptionsCache = useRef(
+    new Map<string, { records?: Row[]; expiresAt: number; pending?: Promise<Row[]> }>(),
+  );
   const [platform, setPlatform] = useState<PlatformData | null>(null);
   const [gymSettings, setGymSettings] = useState<GymInfo | null>(initialPortal.gym ?? null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -1362,6 +1562,43 @@ function DashboardWorkspace({
     setRecords(data.records);
   }, []);
 
+  const loadDropdownOptions = useCallback((resource: "members" | "trainers" | "fees") => {
+    const cached = dropdownOptionsCache.current.get(resource);
+    if (cached?.pending) return cached.pending;
+    if (cached?.records && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.records);
+    }
+
+    const pending = apiRequest<{ records: Row[] }>(`/api/records/${resource}`)
+      .then(({ records: loadedRecords }) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.set(resource, {
+            records: loadedRecords,
+            expiresAt: Date.now() + 30_000,
+          });
+        }
+        return loadedRecords;
+      })
+      .catch((requestError: unknown) => {
+        if (dropdownOptionsCache.current.get(resource)?.pending === pending) {
+          dropdownOptionsCache.current.delete(resource);
+        }
+        throw requestError;
+      });
+    dropdownOptionsCache.current.set(resource, { expiresAt: 0, pending });
+    return pending;
+  }, []);
+
+  function invalidateDropdownOptions(resource: string) {
+    if (resource === "members" || resource === "fees") {
+      dropdownOptionsCache.current.delete("members");
+    }
+    if (resource === "fees") dropdownOptionsCache.current.delete("fees");
+    if (resource === "trainers" || resource === "trainer-management") {
+      dropdownOptionsCache.current.delete("trainers");
+    }
+  }
+
   async function viewMemberProfile(userId: string) {
     setError("");
     try {
@@ -1376,30 +1613,45 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
-    if (principal.role === "ADMIN" && module === "attendance") {
-      await loadAttendanceRecords();
-    } else {
-      const data = await apiRequest<{ records: Row[] }>(`/api/records/${resource}`);
-      setRecords(data.records);
-    }
-    if (["ADMIN", "TRAINER"].includes(principal.role) && ["training", "diets", "attendance", "payments"].includes(module)) {
-      const members = await apiRequest<{ records: Row[] }>("/api/records/members");
-      setMemberOptions(members.records);
-    }
-    if (principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module)) {
-      const trainers = await apiRequest<{ records: Row[] }>("/api/records/trainers");
-      setTrainerOptions(trainers.records.filter((trainer) => trainer.status === "ACTIVE"));
-    } else if (module !== "training" && module !== "diets" && module !== "attendance") {
+    const needsMembers =
+      ["ADMIN", "TRAINER"].includes(principal.role) &&
+      ["training", "diets", "attendance", "payments"].includes(module);
+    const needsTrainers =
+      principal.role === "ADMIN" && ["training", "diets", "attendance"].includes(module);
+    const needsFees =
+      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
+      (principal.role === "TRAINER" && module === "members");
+
+    const recordsPromise = principal.role === "ADMIN" && module === "attendance"
+      ? loadAttendanceRecords().then(() => null)
+      : apiRequest<{ records: Row[] }>(`/api/records/${resource}`).then((result) => {
+          setRecords(result.records);
+          return result.records;
+        });
+    const membersPromise = needsMembers
+      ? loadDropdownOptions("members").then((loaded) => {
+          setMemberOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const trainersPromise = needsTrainers
+      ? loadDropdownOptions("trainers").then((loaded) => {
+          setTrainerOptions(loaded.filter((trainer) => trainer.status === "ACTIVE"));
+          return loaded;
+        })
+      : Promise.resolve(null);
+    const feesPromise = needsFees
+      ? loadDropdownOptions("fees").then((loaded) => {
+          setFeeOptions(loaded);
+          return loaded;
+        })
+      : Promise.resolve(null);
+
+    await Promise.all([recordsPromise, membersPromise, trainersPromise, feesPromise]);
+    if (!needsTrainers && module !== "training" && module !== "diets" && module !== "attendance") {
       setTrainerOptions([]);
     }
-    if (
-      (principal.role === "ADMIN" && ["members", "payments"].includes(module)) ||
-      (principal.role === "TRAINER" && module === "members")
-    ) {
-      const fees = await apiRequest<{ records: Row[] }>("/api/records/fees");
-      setFeeOptions(fees.records);
-    }
-  }, [loadAttendanceRecords, principal.role]);
+  }, [loadAttendanceRecords, loadDropdownOptions, principal.role]);
 
   async function applyMemberAttendanceRange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1443,13 +1695,14 @@ function DashboardWorkspace({
     setError("");
     setBusy(true);
     try {
-      await loadPortal();
+      dropdownOptionsCache.current.clear();
+      const refreshTasks: Promise<void>[] = [loadPortal(), loadRecords(active)];
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
       if (active === "shift-management") setShiftRefreshKey((current) => current + 1);
       if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
-        await loadPlatform();
+        refreshTasks.push(loadPlatform());
       }
-      await loadRecords(active);
+      await Promise.all(refreshTasks);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to load this page.");
     } finally {
@@ -1530,6 +1783,16 @@ function DashboardWorkspace({
   const nav = principal.role === "USER" && !onboardingComplete
     ? visibleNavigation.filter((item) => item.id === "profile")
     : visibleNavigation;
+  const configuredNavigationGroups = roleNavigationGroups[principal.role];
+  const sidebarNavGroups = configuredNavigationGroups
+    ? configuredNavigationGroups
+      .map((group) => ({
+        id: group.id,
+        label: group.label,
+        items: nav.filter((item) => group.moduleIds.includes(item.id)),
+      }))
+      .filter((group) => group.items.length > 0)
+    : [{ id: "all-navigation", label: "", items: nav }];
 
   function navigate(module: Module) {
     if (
@@ -1569,13 +1832,14 @@ function DashboardWorkspace({
     setDraft((current) => ({ ...current, [name]: value }));
   }
 
-  async function saveRecord(event: FormEvent<HTMLFormElement>) {
+  async function saveRecord(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault();
     const resource = moduleForResource(active);
-    if (!resource) return;
+    if (!resource) return false;
     setBusy(true);
     setError("");
     setNotice("");
+    let saveSucceeded = false;
     try {
       const payload = buildRecordPayload(active, draft, principal.role, editing, timeZone);
       const response = await apiRequest<{ record: Row; emailSent?: boolean }>(
@@ -1583,11 +1847,12 @@ function DashboardWorkspace({
         editing ? "PATCH" : "POST",
         payload,
       );
+      saveSucceeded = true;
+      invalidateDropdownOptions(resource);
       setNotice(editing ? "Changes saved." : "Record added.");
       setEditing(null);
       setDraft({});
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
       if (["members", "trainer-management"].includes(active) && response.record?.id) {
         if (response.emailSent === false) {
           setNotice("");
@@ -1597,8 +1862,10 @@ function DashboardWorkspace({
           setNotice(active === "members" ? "Member account created and login email sent." : "Trainer account created and login email sent.");
         }
       }
+      return true;
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not save this record.");
+      return saveSucceeded;
     } finally {
       setBusy(false);
     }
@@ -1610,10 +1877,10 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "PATCH", payload);
+      invalidateDropdownOptions(resource);
       setNotice("Changes saved.");
       setEditing(null);
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not update this record.");
     } finally {
@@ -1628,9 +1895,9 @@ function DashboardWorkspace({
     setNotice("");
     try {
       await apiRequest(`/api/records/${resource}/${id}`, "DELETE");
+      invalidateDropdownOptions(resource);
       setNotice("Record deleted.");
-      await loadRecords(active);
-      await loadPortal();
+      await Promise.all([loadRecords(active), loadPortal()]);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not delete this record.");
     } finally {
@@ -1651,7 +1918,12 @@ function DashboardWorkspace({
   const title = titles[active];
   const displayName = portal?.user.name ?? principal.name;
   if (loading) {
-    return <main className="loading-screen"><span className="spinner" /> Loading your portal…</main>;
+    return (
+      <PortalLoadingScreen
+        title="Preparing your portal"
+        detail="Loading your gym management tools..."
+      />
+    );
   }
 
   return (
@@ -1671,30 +1943,61 @@ function DashboardWorkspace({
           <span className="switcher-caret">⌄</span>
         </div>
         <nav className="side-nav" aria-label="Main navigation">
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item${active === item.id ? " nav-item-active" : ""}`}
-              onClick={() => navigate(item.id)}
-              aria-current={active === item.id ? "page" : undefined}
-            >
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-              <span>{item.label}</span>
-              {item.id === "tickets" && ticketNotificationCount > 0 && (
-                <span
-                  className="nav-notification-count"
-                  aria-label={`${ticketNotificationCount} unread ticket ${ticketNotificationCount === 1 ? "update" : "updates"}`}
-                  aria-live="polite"
-                  aria-atomic="true"
+          {sidebarNavGroups.map((group) => {
+            const expanded = !group.label || expandedNavigationGroups.has(group.id);
+            const contentId = `sidebar-navigation-${group.id}`;
+            return (
+              <div className="nav-group" key={group.id}>
+                {group.label && (
+                  <button
+                    className="nav-group-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={contentId}
+                    onClick={() => setExpandedNavigationGroups((current) => {
+                      const next = new Set(current);
+                      if (next.has(group.id)) next.delete(group.id);
+                      else next.add(group.id);
+                      return next;
+                    })}
+                  >
+                    <span className="nav-group-label">{group.label}</span>
+                    <span className="nav-group-chevron" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+                  </button>
+                )}
+                <div
+                  className="nav-group-items"
+                  id={group.label ? contentId : undefined}
+                  hidden={!expanded}
                 >
-                  {ticketNotificationCount > 99 ? "99+" : ticketNotificationCount}
-                </span>
-              )}
-              {item.id === "payments" && principal.role === "USER" && portal?.metrics.paymentStatus !== "PAID" && (
-                <span className="nav-indicator" aria-label="Payment reminder" />
-              )}
-            </button>
-          ))}
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      className={`nav-item${active === item.id ? " nav-item-active" : ""}`}
+                      onClick={() => navigate(item.id)}
+                      aria-current={active === item.id ? "page" : undefined}
+                    >
+                      <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                      <span>{item.label}</span>
+                      {item.id === "tickets" && ticketNotificationCount > 0 && (
+                        <span
+                          className="nav-notification-count"
+                          aria-label={`${ticketNotificationCount} unread ticket ${ticketNotificationCount === 1 ? "update" : "updates"}`}
+                          aria-live="polite"
+                          aria-atomic="true"
+                        >
+                          {ticketNotificationCount > 99 ? "99+" : ticketNotificationCount}
+                        </span>
+                      )}
+                      {item.id === "payments" && principal.role === "USER" && portal?.metrics.paymentStatus !== "PAID" && (
+                        <span className="nav-indicator" aria-label="Payment reminder" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-tip">
@@ -2853,7 +3156,7 @@ function ResourcePanel({
   editing: Row | null;
   busy: boolean;
   onField: (name: string, value: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onEdit: (row: Row) => void;
   onCancelEdit: () => void;
   onUpdate: (resource: string, id: string, payload: unknown) => void;
@@ -2864,8 +3167,28 @@ function ResourcePanel({
   const [memberSearch, setMemberSearch] = useState("");
   const [trainerSearch, setTrainerSearch] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const createDialogRef = useRef<HTMLDialogElement>(null);
   const resource = moduleForResource(module);
+  useEffect(() => {
+    const dialog = createDialogRef.current;
+    if (!dialog) return;
+    if (createDialogOpen && !dialog.open) dialog.showModal();
+    else if (!createDialogOpen && dialog.open) dialog.close();
+  }, [createDialogOpen]);
   if (!resource) return null;
+
+  function closeCreateDialog() {
+    if (busy) return;
+    setCreateDialogOpen(false);
+    onCancelEdit();
+  }
+
+  async function submitCreateDialog(event: FormEvent<HTMLFormElement>) {
+    const saved = await onSubmit(event);
+    if (saved) setCreateDialogOpen(false);
+  }
+
   const admin = role === "ADMIN";
   const searchable = admin && (module === "members" || module === "trainer-management");
   const search = module === "members" ? memberSearch : trainerSearch;
@@ -2965,7 +3288,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canCreate && module !== "attendance" && (
+      {canCreate && module !== "attendance" && !(admin && !editing) && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -3031,7 +3354,18 @@ function ResourcePanel({
       <section className="section-card records-card">
         <div className="panel-title-row">
           <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          {!searchable && <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span>}
+          {admin && canCreate && module !== "attendance" && !editing ? (
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => {
+                onCancelEdit();
+                setCreateDialogOpen(true);
+              }}
+            >
+              ＋ {submitLabel(module)}
+            </button>
+          ) : !searchable ? <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span> : null}
         </div>
         {searchable && (
           <div className="platform-table-tools record-export-tools">
@@ -3058,16 +3392,48 @@ function ResourcePanel({
               >
                 {exporting ? "Preparing..." : "Download Excel"}
               </button>
-              <button
-                className="button button-outline"
-                type="button"
-                disabled={exporting || filteredRecords.length === 0}
-                onClick={() => void exportRecords("csv")}
-              >
-                {exporting ? "Preparing..." : "Download CSV"}
-              </button>
+              {module !== "members" && (
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={exporting || filteredRecords.length === 0}
+                  onClick={() => void exportRecords("csv")}
+                >
+                  {exporting ? "Preparing..." : "Download CSV"}
+                </button>
+              )}
             </div>
           </div>
+        )}
+        {admin && canCreate && module !== "attendance" && (
+          <dialog
+            ref={createDialogRef}
+            className="platform-modal-card resource-create-dialog"
+            aria-labelledby="resource-create-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeCreateDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeCreateDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">ADD TO YOUR GYM</span>
+                <h2 id="resource-create-dialog-title">{editorTitle(module, false)}</h2>
+                <p className="muted">Enter the details below to add this to your gym.</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeCreateDialog} disabled={busy} aria-label="Close create form">×</button>
+            </header>
+            <form onSubmit={(event) => void submitCreateDialog(event)} className="editor-form">
+              {editorFields(module, members, trainers, fees, draft, onField, false, role, timeZone)}
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeCreateDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : submitLabel(module)}</button>
+              </div>
+            </form>
+          </dialog>
         )}
         {filteredRecords.length === 0 ? (
           <div className="empty-state">
@@ -3125,9 +3491,18 @@ function ShiftManagementPanel({
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const shiftDialogRef = useRef<HTMLDialogElement>(null);
   const admin = role === "ADMIN";
   const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  useEffect(() => {
+    const dialog = shiftDialogRef.current;
+    if (!dialog) return;
+    if (shiftDialogOpen && !dialog.open) dialog.showModal();
+    else if (!shiftDialogOpen && dialog.open) dialog.close();
+  }, [shiftDialogOpen]);
 
   const loadData = useCallback(async () => {
     const trainerRequest = role === "ADMIN"
@@ -3175,6 +3550,7 @@ function ShiftManagementPanel({
             .filter((day) => draft.weekdays.includes(day)),
         },
       );
+      setShiftDialogOpen(false);
       onNotice(editing ? "Shift updated." : "Shift created and assigned to the Trainer.");
       setDraft({ ...emptyShiftDraft, weekdays: [] });
       setEditing(null);
@@ -3197,7 +3573,14 @@ function ShiftManagementPanel({
       weekdays: [...shift.weekdays],
       notes: shift.notes,
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setShiftDialogOpen(true);
+  }
+
+  function closeShiftDialog() {
+    if (busy) return;
+    setShiftDialogOpen(false);
+    setEditing(null);
+    setDraft({ ...emptyShiftDraft, weekdays: [] });
   }
 
   async function setShiftActive(shift: ShiftRecord) {
@@ -3247,16 +3630,45 @@ function ShiftManagementPanel({
 
   return (
     <div className="shift-management-layout">
-      {admin && (
+      {admin && !editing && (
         <section className="section-card editor-card">
           <div className="panel-title-row">
             <div>
-              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
-              <h2>{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
+              <span className="card-kicker">TRAINER SHIFTS</span>
+              <h2>Manage Trainer schedules</h2>
               <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
             </div>
-            {editing && <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft({ ...emptyShiftDraft, weekdays: [] }); }}>Cancel edit</button>}
+            <button className="button button-primary" type="button" onClick={() => {
+              setEditing(null);
+              setDraft({ ...emptyShiftDraft, weekdays: [] });
+              setShiftDialogOpen(true);
+            }}>
+              Create shift
+            </button>
           </div>
+        </section>
+      )}
+      {admin && (
+        <dialog
+          ref={shiftDialogRef}
+          className="platform-modal-card resource-create-dialog shift-create-dialog"
+          aria-labelledby="shift-dialog-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeShiftDialog();
+          }}
+          onCancel={(event) => {
+            event.preventDefault();
+            closeShiftDialog();
+          }}
+        >
+          <header className="platform-modal-heading">
+            <div>
+              <span className="card-kicker">{editing ? "EDIT SHIFT" : "CREATE A SHIFT"}</span>
+              <h2 id="shift-dialog-title">{editing ? "Update shift details" : "Set up a Trainer shift"}</h2>
+              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+            </div>
+            <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close shift form">×</button>
+          </header>
           <form className="editor-form" onSubmit={(event) => void saveShift(event)}>
             <label className="field">
               <span>Shift name</span>
@@ -3305,12 +3717,15 @@ function ShiftManagementPanel({
               <span>Notes (optional)</span>
               <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
             </label>
-            <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
-              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
-            </button>
+            <div className="resource-create-actions">
+              <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
+              <button className="button button-primary" disabled={busy || activeTrainers.length === 0}>
+                {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+              </button>
+            </div>
             {activeTrainers.length === 0 && <p className="field-hint">Create an active Trainer account before adding a shift.</p>}
           </form>
-        </section>
+        </dialog>
       )}
 
       <section className="shift-list">
@@ -3505,8 +3920,17 @@ function MemberShiftManagementPanel({
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const shiftDialogRef = useRef<HTMLDialogElement>(null);
   const admin = role === "ADMIN";
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+
+  useEffect(() => {
+    const dialog = shiftDialogRef.current;
+    if (!dialog) return;
+    if (shiftDialogOpen && !dialog.open) dialog.showModal();
+    else if (!shiftDialogOpen && dialog.open) dialog.close();
+  }, [shiftDialogOpen]);
 
   const loadData = useCallback(async () => {
     const [shiftResult, memberResult] = await Promise.all([
@@ -3546,6 +3970,7 @@ function MemberShiftManagementPanel({
             .filter((day) => draft.weekdays.includes(day)),
         },
       );
+      if (admin) setShiftDialogOpen(false);
       onNotice(editing ? "Member shift updated." : "Member shift created.");
       setDraft(emptyMemberShiftDraft);
       setEditing(null);
@@ -3567,7 +3992,15 @@ function MemberShiftManagementPanel({
       weekdays: [...shift.weekdays],
       notes: shift.notes,
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (admin) setShiftDialogOpen(true);
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function closeShiftDialog() {
+    if (busy) return;
+    setShiftDialogOpen(false);
+    setEditing(null);
+    setDraft(emptyMemberShiftDraft);
   }
 
   async function setMemberShiftActive(shift: MemberShiftRecord) {
@@ -3615,67 +4048,126 @@ function MemberShiftManagementPanel({
     }
   }
 
+  const memberShiftFormFields = (
+    <>
+      <label className="field">
+        <span>Shift name</span>
+        <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
+      </label>
+      <label className="field">
+        <span>Start time</span>
+        <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
+      </label>
+      <label className="field">
+        <span>End time</span>
+        <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
+      </label>
+      <label className="field">
+        <span>Specific date (optional)</span>
+        <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
+      </label>
+      <div className="field field-span">
+        <span>Repeat on (optional)</span>
+        <div className="shift-weekday-grid">
+          {shiftWeekdays.map((day) => (
+            <label className="check-field" key={day.value}>
+              <input
+                type="checkbox"
+                checked={draft.weekdays.includes(day.value)}
+                onChange={(event) => setDraft({
+                  ...draft,
+                  weekdays: event.target.checked
+                    ? [...draft.weekdays, day.value]
+                    : draft.weekdays.filter((weekday) => weekday !== day.value),
+                })}
+              />
+              <span>{day.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <label className="field field-span">
+        <span>Notes (optional)</span>
+        <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
+      </label>
+    </>
+  );
+
   return (
     <div className="shift-management-layout">
-      <section className="section-card editor-card">
-        <div className="panel-title-row">
-          <div>
-            <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
-            <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
-            <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-          </div>
-          {editing && (
-            <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
-              Cancel edit
-            </button>
+      {admin ? (
+        <>
+          {!editing && (
+            <section className="section-card editor-card">
+              <div className="panel-title-row">
+                <div>
+                  <span className="card-kicker">MEMBER SHIFTS</span>
+                  <h2>Manage member schedules</h2>
+                  <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+                </div>
+                <button className="button button-primary" type="button" onClick={() => {
+                  setEditing(null);
+                  setDraft(emptyMemberShiftDraft);
+                  setShiftDialogOpen(true);
+                }}>
+                  Create member shift
+                </button>
+              </div>
+            </section>
           )}
-        </div>
-        <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
-          <label className="field">
-            <span>Shift name</span>
-            <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
-          </label>
-          <label className="field">
-            <span>Start time</span>
-            <input type="time" required value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} />
-          </label>
-          <label className="field">
-            <span>End time</span>
-            <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
-          </label>
-          <label className="field">
-            <span>Specific date (optional)</span>
-            <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
-          </label>
-          <div className="field field-span">
-            <span>Repeat on (optional)</span>
-            <div className="shift-weekday-grid">
-              {shiftWeekdays.map((day) => (
-                <label className="check-field" key={day.value}>
-                  <input
-                    type="checkbox"
-                    checked={draft.weekdays.includes(day.value)}
-                    onChange={(event) => setDraft({
-                      ...draft,
-                      weekdays: event.target.checked
-                        ? [...draft.weekdays, day.value]
-                        : draft.weekdays.filter((weekday) => weekday !== day.value),
-                    })}
-                  />
-                  <span>{day.label}</span>
-                </label>
-              ))}
+          <dialog
+            ref={shiftDialogRef}
+            className="platform-modal-card resource-create-dialog shift-create-dialog"
+            aria-labelledby="member-shift-dialog-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeShiftDialog();
+            }}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeShiftDialog();
+            }}
+          >
+            <header className="platform-modal-heading">
+              <div>
+                <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
+                <h2 id="member-shift-dialog-title">{editing ? "Update shift details" : "Set up a member shift"}</h2>
+                <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
+              </div>
+              <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close member shift form">×</button>
+            </header>
+            <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
+              {memberShiftFormFields}
+              <div className="resource-create-actions">
+                <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
+                <button className="button button-primary" disabled={busy}>
+                  {busy ? "Saving..." : editing ? "Save changes" : "Create member shift"}
+                </button>
+              </div>
+            </form>
+          </dialog>
+        </>
+      ) : (
+        <section className="section-card editor-card">
+          <div className="panel-title-row">
+            <div>
+              <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
+              <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
+              <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
             </div>
+            {editing && (
+              <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
+                Cancel edit
+              </button>
+            )}
           </div>
-          <label className="field field-span">
-            <span>Notes (optional)</span>
-            <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
-          </label>
-          <button className="button button-primary" disabled={busy}>
-            {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
-          </button>
-        </form>
-      </section>
+          <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
+            {memberShiftFormFields}
+            <button className="button button-primary" disabled={busy}>
+              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+            </button>
+          </form>
+        </section>
+      )}
 
       <section className="shift-list">
         {loading ? (
