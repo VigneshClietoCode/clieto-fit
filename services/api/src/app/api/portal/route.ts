@@ -42,18 +42,33 @@ async function getPortal() {
     const today = localDateForTimeZone(new Date(), gym.timezone);
     const billingMonth = billingMonthForTimeZone(new Date(), gym.timezone);
     if (principal.role === "ADMIN") {
-      const [members, trainers, attendanceToday, eligibleMembers, unassignedFees] = await Promise.all([
+      const [members, trainers, attendanceToday, eligibleMembers, paidMembers, unassignedFees] = await Promise.all([
         db.user.count({ where: { gymId, role: "USER", status: "ACTIVE" } }),
         db.user.count({ where: { gymId, role: "TRAINER", status: "ACTIVE" } }),
         db.attendance.count({ where: { gymId, localDate: today } }),
-        db.user.findMany({
+        db.user.count({
           where: {
             gymId,
             role: "USER",
             status: "ACTIVE",
             fee: { is: { active: true } },
           },
-          select: { id: true },
+        }),
+        db.payment.count({
+          where: {
+            gymId,
+            billingMonth,
+            status: "PAID",
+            amountCents: { gte: db.payment.fields.expectedCents },
+            member: {
+              is: {
+                gymId,
+                role: "USER",
+                status: "ACTIVE",
+                fee: { is: { active: true } },
+              },
+            },
+          },
         }),
         db.user.count({
           where: {
@@ -64,23 +79,6 @@ async function getPortal() {
           },
         }),
       ]);
-      const payments = eligibleMembers.length
-        ? await db.payment.findMany({
-            where: {
-              gymId,
-              billingMonth,
-              memberId: { in: eligibleMembers.map((member) => member.id) },
-            },
-            select: { memberId: true, amountCents: true, expectedCents: true, status: true },
-          })
-        : [];
-      const paidMemberIds = new Set(
-        payments
-          .filter((payment) =>
-            isPaymentFullyPaid(payment.status, payment.amountCents, payment.expectedCents),
-          )
-          .map((payment) => payment.memberId),
-      );
       return NextResponse.json({
         user: principal,
         gym,
@@ -90,8 +88,8 @@ async function getPortal() {
           trainers,
           attendanceToday,
           billingMonth,
-          paidMembers: paidMemberIds.size,
-          unpaidMembers: eligibleMembers.length - paidMemberIds.size,
+          paidMembers,
+          unpaidMembers: eligibleMembers - paidMembers,
           unassignedFees,
         },
       });

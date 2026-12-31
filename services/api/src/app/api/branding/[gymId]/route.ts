@@ -1,4 +1,5 @@
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
+import { isSafeLogoStorageKey } from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { readStoredMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
@@ -6,7 +7,7 @@ import { NextResponse } from "next/server";
 type RouteContext = { params: Promise<{ gymId: string }> };
 
 function contentTypeFor(name: string | null): string | null {
-  if (!name || !/^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(name)) return null;
+  if (!isSafeLogoStorageKey(name)) return null;
   if (name.endsWith(".png")) return "image/png";
   if (name.endsWith(".jpg")) return "image/jpeg";
   return "image/webp";

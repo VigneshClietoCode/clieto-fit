@@ -22,10 +22,17 @@ declare global {
   }
 }
 
+export function shouldUseR2MediaStorage(
+  nodeEnvironment: string | undefined,
+  userAgent: string | undefined,
+): boolean {
+  return nodeEnvironment === "production" || Boolean(userAgent?.includes("Cloudflare-Workers"));
+}
+
 function isCloudflareWorker(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    navigator.userAgent.includes("Cloudflare-Workers")
+  return shouldUseR2MediaStorage(
+    process.env.NODE_ENV,
+    typeof navigator !== "undefined" ? navigator.userAgent : undefined,
   );
 }
 
@@ -53,8 +60,9 @@ export async function storeMedia(
   }
 
   const directory = getAreaDirectory(area);
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, key), bytes, { flag: "wx", mode: 0o600 });
+  const filePath = path.join(directory, key);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, bytes, { flag: "wx", mode: 0o600 });
 }
 
 export async function readStoredMedia(
