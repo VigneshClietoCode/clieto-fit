@@ -26,3 +26,8 @@ test("stored disabled menus must be valid role menu keys", () => {
   assert.throws(() => parseDisabledRoleMenus('["ADMIN:not-a-menu"]'));
   assert.throws(() => parseDisabledRoleMenus("{"));
 });
+
+test("removed member fee menu remains valid in existing settings", () => {
+  assert.equal(isManagedRoleMenu("USER", "fees"), false);
+  assert.deepEqual(parseDisabledRoleMenus('["USER:fees"]'), ["USER:fees"]);
+});

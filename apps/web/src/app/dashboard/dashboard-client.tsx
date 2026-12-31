@@ -140,7 +140,6 @@ type Metrics = {
   paidMembers?: number;
   unpaidMembers?: number;
   unassignedFees?: number;
-  fee?: { name: string; amountCents: number } | null;
   paymentStatus?: string;
   amountPaidCents?: number;
   dueAt?: string | null;
@@ -385,7 +384,7 @@ const roleNavigationGroups: Partial<
     {
       id: "membership-billing",
       label: "Membership & billing",
-      moduleIds: ["available-memberships", "my-subscription", "fees", "payments"],
+      moduleIds: ["available-memberships", "my-subscription", "payments"],
     },
     {
       id: "training-wellness",
@@ -3095,14 +3094,14 @@ function Overview({
         <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" onClick={() => onNavigate("training")} />
         <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" onClick={() => onNavigate("diets")} />
         <StatCard label="Check-ins" value={metrics.attendanceCount ?? 0} note="Your gym visits" icon="◷" tone="purple" onClick={() => onNavigate("attendance")} />
-        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={`${metrics.billingMonth ?? ""}${metrics.fee ? ` · ${money(metrics.fee.amountCents)}` : ""}`} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} onClick={() => onNavigate("payments")} />
+        <StatCard label="This month" value={paymentStatus === "PAID" ? "Paid" : paymentStatus === "UNRECORDED" ? "Reminder" : "Due"} note={metrics.billingMonth ?? ""} icon={paymentStatus === "PAID" ? "✓" : "＄"} tone={paymentStatus === "PAID" ? "green" : "orange"} onClick={() => onNavigate("payments")} />
       </div>
       <div className={`member-reminder${paymentStatus === "PAID" ? " reminder-paid" : ""}`}>
         <div className="reminder-symbol">{paymentStatus === "PAID" ? "✓" : "＄"}</div>
         <div className="reminder-copy">
-          <span className="card-kicker">{paymentStatus === "PAID" ? "ALL CAUGHT UP" : "MONTHLY MEMBERSHIP"}</span>
-          <h3>{paymentStatus === "PAID" ? "You’re all set for this month." : paymentStatus === "UNRECORDED" ? "Your monthly fee is ready when you are." : "A quick payment check-in."}</h3>
-          <p>{metrics.fee ? `${metrics.fee.name} · ${money(metrics.fee.amountCents)} per month` : "Ask your gym team about your membership fee."} {metrics.dueAt ? `Due ${formatDate(metrics.dueAt)}.` : ""}</p>
+          <span className="card-kicker">{paymentStatus === "PAID" ? "ALL CAUGHT UP" : "PAYMENT STATUS"}</span>
+          <h3>{paymentStatus === "PAID" ? "You’re all set for this month." : paymentStatus === "UNRECORDED" ? "Your payment history is ready to review." : "A quick payment check-in."}</h3>
+          <p>{paymentStatus === "PAID" ? "Your payment history is up to date." : metrics.dueAt ? `Payment due ${formatDate(metrics.dueAt)}.` : "Check your payment history for this month."}</p>
         </div>
         <button className="button button-outline" onClick={() => onNavigate("payments")}>View payments <span>→</span></button>
       </div>

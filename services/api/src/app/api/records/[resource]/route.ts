@@ -181,6 +181,9 @@ async function listResource(
     });
   }
   if (resource === "fees") {
+    if (!isAdmin && !isTrainer) {
+      throw new ApiError("You cannot access this resource.", 403);
+    }
     return db.feeStructure.findMany({
       where: isAdmin
         ? { gymId }
@@ -198,7 +201,7 @@ async function listResource(
             member: { select: { id: true, name: true } },
             fee: { select: { id: true, name: true } },
           }
-        : { fee: { select: { id: true, name: true } } },
+        : undefined,
       orderBy: [{ billingMonth: "desc" }, { recordedAt: "desc" }],
       take: 500,
     });

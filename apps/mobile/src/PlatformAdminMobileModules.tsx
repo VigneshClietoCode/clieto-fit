@@ -42,7 +42,7 @@ const ROLE_MENUS: Record<"ADMIN" | "TRAINER" | "USER", Array<{ id: string; label
     { id: "overview", label: "Overview" }, { id: "available-memberships", label: "Available memberships" },
     { id: "my-subscription", label: "My subscription" }, { id: "training", label: "My training" },
     { id: "smart-explorer", label: "Smart muscle explorer" }, { id: "diets", label: "Diet guidance" },
-    { id: "attendance", label: "My attendance" }, { id: "fees", label: "Membership fee" },
+    { id: "attendance", label: "My attendance" },
     { id: "payments", label: "Payment history" }, { id: "offers", label: "Gym offers" },
     { id: "equipment", label: "Equipment" }, { id: "profile", label: "My account" },
     { id: "tickets", label: "Support tickets" },

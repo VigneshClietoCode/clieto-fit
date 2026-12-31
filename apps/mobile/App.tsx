@@ -119,7 +119,6 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "smart-explorer", label: "Smart Muscle Explorer" },
     { id: "diets", label: "Diet guidance", resource: "diets" },
     { id: "attendance", label: "Attendance", resource: "attendance" },
-    { id: "fees", label: "Membership fee", resource: "fees" },
     { id: "payments", label: "Payments", resource: "payments" },
     { id: "offers", label: "Offers", resource: "offers" },
     { id: "equipment", label: "Equipment", resource: "equipment" },
@@ -607,12 +606,6 @@ function Metrics({
     ];
   } else {
     items = [
-      {
-        label: "Monthly fee",
-        value: metrics.fee ? money(metrics.fee.amountCents) : "Not assigned",
-        hint: metrics.fee?.name,
-        section: "fees",
-      },
       {
         label: "Payment status",
         value: metrics.paymentStatus ?? "Unrecorded",
