@@ -22,7 +22,6 @@ export type PortalMetrics = {
   paidMembers?: number;
   unpaidMembers?: number;
   unassignedFees?: number;
-  fee?: { name: string; amountCents: number } | null;
   paymentStatus?: string;
   amountPaidCents?: number;
   dueAt?: string | null;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  hasOtherActiveShiftAssignment,
   memberShiftListScope,
   memberShiftSchema,
   memberShiftUpdateSchema,
@@ -15,6 +16,25 @@ const validShift = {
   startTime: "06:30",
   endTime: "08:00",
 };
+
+test("members cannot have multiple active shift assignments", () => {
+  const target = { kind: "trainer" as const, shiftId: "trainer-shift-1" };
+  assert.equal(hasOtherActiveShiftAssignment([], target), false);
+  assert.equal(hasOtherActiveShiftAssignment([target], target), false);
+  assert.equal(
+    hasOtherActiveShiftAssignment([{ kind: "trainer", shiftId: "trainer-shift-2" }], target),
+    true,
+  );
+  assert.equal(
+    hasOtherActiveShiftAssignment([{ kind: "member", shiftId: "member-shift-1" }], target),
+    true,
+  );
+  const memberTarget = { kind: "member" as const, shiftId: "member-shift-1" };
+  assert.equal(
+    hasOtherActiveShiftAssignment([{ kind: "trainer", shiftId: "trainer-shift-1" }], memberTarget),
+    true,
+  );
+});
 
 test("shift schedules accept optional gym-local dates, weekdays, and notes", () => {
   const shift = shiftSchema.parse({

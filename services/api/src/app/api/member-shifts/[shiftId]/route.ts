@@ -7,6 +7,7 @@ import {
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { canManageMemberShift } from "@/lib/shift-permissions";
+import { assertShiftCanBeActivated } from "@/lib/shift-assignment-guard";
 import { memberShiftInclude, memberShiftUpdateSchema } from "@/lib/shifts";
 import { NextResponse } from "next/server";
 
@@ -25,7 +26,7 @@ async function updateMemberShift(request: Request, context: RouteContext) {
     const { shiftId } = await context.params;
     const current = await db.memberShift.findFirst({
       where: { id: shiftId, gymId },
-      select: { id: true, createdById: true },
+      select: { id: true, createdById: true, active: true },
     });
     if (!current) throw new ApiError("Member shift not found in this gym.", 404);
     if (!canManageMemberShift(principal.role, principal.id, current.createdById)) {
@@ -33,10 +34,18 @@ async function updateMemberShift(request: Request, context: RouteContext) {
     }
 
     const input = memberShiftUpdateSchema.parse(await readJson(request));
-    const shift = await db.memberShift.update({
-      where: { id: current.id },
-      data: input,
-      include: memberShiftInclude,
+    const shift = await db.$transaction(async (transaction) => {
+      if (input.active === true && !current.active) {
+        await assertShiftCanBeActivated(transaction, gymId, {
+          kind: "member",
+          shiftId: current.id,
+        });
+      }
+      return transaction.memberShift.update({
+        where: { id: current.id },
+        data: input,
+        include: memberShiftInclude,
+      });
     });
     return NextResponse.json({ shift });
   } catch (error) {
