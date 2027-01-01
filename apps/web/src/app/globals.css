@@ -124,6 +124,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .breadcrumb strong { color: #27272a; font-weight: 600; }
 .topbar-actions { display: flex; align-items: center; gap: 13px; }
 .today-label { color: #8e9990; font-size: 11px; }
+.subscription-header-reminder { min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 4px 9px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; text-align: left; cursor: pointer; }
+.subscription-header-icon { color: #c2410c; font-size: 15px; }
+.subscription-header-copy { display: grid; gap: 2px; }
+.subscription-header-copy strong { font-size: 10px; }
+.subscription-header-copy small { color: #8a5b41; font-size: 9px; white-space: nowrap; }
 .icon-button { width: 31px; height: 31px; color: #77877a; background: white; border: 1px solid #e8ede8; border-radius: 8px; font-size: 17px; cursor: pointer; }
 .button-signout { min-height: 32px; padding: 0 10px; font-size: 11px; }
 .mobile-nav-wrap { display: none; }
@@ -219,6 +224,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .quick-card small { overflow: hidden; color: #8b968e; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .quick-arrow { color: #a2ada4; }
 .member-reminder { display: flex; align-items: center; gap: 15px; padding: 19px; margin: 0 0 26px; background: #fbf5ed; border: 1px solid #f1e7d8; border-radius: 10px; }
+.subscription-summary-card { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(230px, 1.25fr) auto; align-items: center; gap: 18px; padding: 16px 19px; margin-bottom: 22px; }
+.subscription-summary-heading { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.subscription-summary-heading h3 { margin: 5px 0 0; color: #27272a; font: 700 14px Manrope, "Segoe UI", sans-serif; }
+.subscription-summary-details { display: flex; flex-wrap: wrap; gap: 24px; }
+.subscription-summary-details > div { display: grid; gap: 5px; }
+.subscription-summary-details span { color: #899188; font-size: 10px; }
+.subscription-summary-details strong { color: #3f3f46; font-size: 11px; }
+.subscription-summary-empty { margin: 0; color: #899188; font-size: 11px; line-height: 1.6; }
 .reminder-paid { background: #fff7ed; border-color: #fed7aa; }
 .reminder-symbol { flex: 0 0 40px; width: 40px; height: 40px; display: grid; place-items: center; color: #a36e3e; background: #f5e9d8; border-radius: 10px; font-size: 17px; }
 .reminder-paid .reminder-symbol { color: #c2410c; background: #ffedd5; }
@@ -668,7 +681,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .breadcrumb { gap: 7px; font-size: 10px; }
   .today-label { display: none; }
   .topbar-actions { gap: 7px; }
+  .subscription-header-reminder { gap: 5px; padding: 4px 7px; }
+  .subscription-header-copy strong { display: none; }
+  .subscription-header-copy small { font-size: 9px; }
   .button-signout { padding: 0 8px; }
+  .subscription-summary-card { grid-template-columns: 1fr auto; gap: 12px; padding: 14px; }
+  .subscription-summary-heading { grid-column: 1 / -1; }
+  .subscription-summary-details { justify-content: space-between; gap: 10px; }
   .mobile-nav-wrap { display: block; position: sticky; top: 0; z-index: 8; padding: 8px 0; background: rgba(255,255,255,.96); border-bottom: 1px solid #e4e4e7; backdrop-filter: blur(12px); }
   .mobile-nav { display: flex; gap: 7px; overflow-x: auto; padding: 0 15px 2px; scrollbar-width: none; }
   .mobile-nav::-webkit-scrollbar { display: none; }
@@ -1002,9 +1021,14 @@ html[data-theme="dark"] .theme-toggle:hover { border-color: #c2410c; background:
 html[data-theme="dark"] .sidebar,
 html[data-theme="dark"] .topbar,
 html[data-theme="dark"] .mobile-nav-wrap { background: #111113; border-color: #27272a; }
+html[data-theme="dark"] .subscription-header-reminder { color: #fdba74; background: #1c1917; border-color: #7c2d12; }
+html[data-theme="dark"] .subscription-header-icon { color: #fdba74; }
+html[data-theme="dark"] .subscription-header-copy small { color: #d4a373; }
 html[data-theme="dark"] .sidebar-brand,
 html[data-theme="dark"] .workspace-copy strong,
-html[data-theme="dark"] .user-chip-text strong { color: #f4f4f5; }
+html[data-theme="dark"] .user-chip-text strong,
+html[data-theme="dark"] .subscription-summary-heading h3,
+html[data-theme="dark"] .subscription-summary-details strong { color: #f4f4f5; }
 html[data-theme="dark"] .workspace-label,
 html[data-theme="dark"] .nav-group-label,
 html[data-theme="dark"] .workspace-copy small,
@@ -1136,6 +1160,7 @@ html[data-theme="dark"] .dialog-close { color: #d4d4d8; border-color: #303036; b
 html[data-theme="dark"] .expenditure-payment-total { color: #a1a1aa; }
 html[data-theme="dark"] .expenditure-payment-total strong { color: #e4e4e7; }
 html[data-theme="dark"] .member-reminder,
+html[data-theme="dark"] .subscription-summary-card,
 html[data-theme="dark"] .inline-note,
 html[data-theme="dark"] .policy-callout,
 html[data-theme="dark"] .checkin-card,

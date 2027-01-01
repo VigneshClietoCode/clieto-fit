@@ -20,6 +20,28 @@ export function addDays(date: Date, days: number): Date {
   return result;
 }
 
+export function subscriptionExpiryDate(
+  status: string,
+  dates: {
+    periodEnd: Date | null;
+    trialEndsAt: Date | null;
+    graceEndsAt: Date | null;
+    cancelAt: Date | null;
+  },
+): Date | null {
+  if (status === "TRIAL" || (status === "PENDING" && dates.trialEndsAt)) {
+    return dates.trialEndsAt ?? dates.periodEnd;
+  }
+  if (status === "GRACE_PERIOD") return dates.graceEndsAt ?? dates.periodEnd;
+  if (status === "EXPIRED") {
+    return dates.graceEndsAt ?? dates.periodEnd ?? dates.trialEndsAt;
+  }
+  if (status === "CANCELLED") {
+    return dates.cancelAt ?? dates.periodEnd ?? dates.graceEndsAt ?? dates.trialEndsAt;
+  }
+  return dates.periodEnd ?? dates.trialEndsAt ?? dates.graceEndsAt ?? dates.cancelAt;
+}
+
 export function calculateGymMembershipCharge(
   membershipPriceMinor: number,
   joiningFeeMinor: number,
