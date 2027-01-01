@@ -111,7 +111,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .sidebar-tip strong { font-size: 11px; }
 .sidebar-tip p { margin: 5px 0 0; color: #849087; font-size: 10px; line-height: 1.55; }
 .user-chip { width: 100%; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 11px 4px 3px; background: transparent; border: 0; border-top: 1px solid #edf0ed; text-align: left; cursor: default; }
-.avatar { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; color: #c2410c; background: #fff7ed; border-radius: 50%; font-size: 10px; font-weight: 700; }
+.avatar { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; overflow: hidden; color: #c2410c; background: #fff7ed; border-radius: 50%; font-size: 10px; font-weight: 700; object-fit: cover; }
 .user-chip-text { min-width: 0; flex: 1; display: grid; gap: 3px; }
 .user-chip-text strong, .user-chip-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-chip-text strong { font-size: 11px; }

@@ -1769,6 +1769,8 @@ function DashboardWorkspace({
   );
   const [adminProfile, setAdminProfile] = useState(initialAdminProfile);
   const [portal, setPortal] = useState<PortalData | null>(initialPortal);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
+  const [profilePhotoPreviewUrl, setProfilePhotoPreviewUrl] = useState<string | null>(null);
   const timeZone = portal?.gym?.timezone ?? principal.gymTimezone ?? DEFAULT_TIME_ZONE;
   const memberAttendanceToday = attendanceDateForTimeZone(timeZone);
   const memberAttendanceMonthStart = `${memberAttendanceToday.slice(0, 7)}-01`;
@@ -2195,6 +2197,11 @@ function DashboardWorkspace({
 
   const title = titles[active];
   const displayName = portal?.user.name ?? principal.name;
+  const gymLogoUrl = portal?.gym?.logoUrl;
+  const gymId = portal?.gym?.id;
+  const profilePhotoUrl =
+    memberProfile?.profile.profilePhotoUrl ?? adminProfile?.profile.profilePhotoUrl ?? null;
+  const displayedProfilePhotoUrl = profilePhotoPreviewUrl ?? profilePhotoUrl;
   if (loading) {
     return (
       <PortalLoadingScreen
@@ -2213,10 +2220,10 @@ function DashboardWorkspace({
         </a>
         <div className="workspace-label">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM MANAGEMENT CONSOLE" : "WORKSPACE"}</div>
         <div className="workspace-switcher">
-          {principal.role === "ADMIN" && portal?.gym?.logoUrl ? (
+          {principal.role === "ADMIN" && (logoPreviewUrl || portal?.gym?.logoUrl) ? (
             <Image
               className="workspace-avatar"
-              src={apiUrl(`/api/branding/${portal.gym.id}?v=${encodeURIComponent(portal.gym.logoUrl)}`)}
+              src={logoPreviewUrl ?? apiUrl(`/api/branding/${gymId ?? ""}?v=${encodeURIComponent(gymLogoUrl ?? "")}`)}
               alt=""
               width={34}
               height={34}
@@ -2295,7 +2302,20 @@ function DashboardWorkspace({
             <p>Consistency is the strongest plan.</p>
           </div>
           <button className="user-chip" onClick={() => principal.role === "USER" ? navigate("profile") : undefined}>
-            <span className="avatar">{initials(displayName)}</span>
+            {displayedProfilePhotoUrl ? (
+              <Image
+                className="avatar"
+                src={displayedProfilePhotoUrl.startsWith("blob:")
+                  ? displayedProfilePhotoUrl
+                  : apiUrl(displayedProfilePhotoUrl)}
+                alt=""
+                width={32}
+                height={32}
+                unoptimized
+              />
+            ) : (
+              <span className="avatar">{initials(displayName)}</span>
+            )}
             <span className="user-chip-text"><strong>{displayName}</strong><small>{principal.email}</small></span>
             <span className="user-menu-dot" aria-hidden="true">···</span>
           </button>
@@ -2488,6 +2508,8 @@ function DashboardWorkspace({
           {active === "gym-settings" && principal.role === "ADMIN" && (
             <GymSettings
               gym={gymSettings}
+              previewLogoUrl={logoPreviewUrl}
+              onLogoPreviewChange={setLogoPreviewUrl}
               onSave={async (payload) => {
                 try {
                   const result = await apiRequest<{ gym: GymInfo }>("/api/gym", "PATCH", payload);
@@ -2575,6 +2597,8 @@ function DashboardWorkspace({
             <ProfilePanel
               principal={portal?.user ?? principal}
               initialProfile={memberProfile}
+              photoPreviewUrl={profilePhotoPreviewUrl}
+              onPhotoPreviewChange={setProfilePhotoPreviewUrl}
               onboardingStep={memberProfile.onboardingStep}
               onboardingComplete={memberProfile.onboardingComplete}
               onProfileSaved={(updated) => {
@@ -2588,7 +2612,12 @@ function DashboardWorkspace({
             />
           )}
           {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
-            <GymAdminProfilePage profile={adminProfile} onSaved={setAdminProfile} />
+            <GymAdminProfilePage
+              profile={adminProfile}
+              photoPreviewUrl={profilePhotoPreviewUrl}
+              onPhotoPreviewChange={setProfilePhotoPreviewUrl}
+              onSaved={setAdminProfile}
+            />
           )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
@@ -2602,6 +2631,9 @@ function DashboardWorkspace({
           <StaffOnboardingDialog
             initialProfile={initialAdminProfile}
             role={principal.role === "TRAINER" ? "TRAINER" : "ADMIN"}
+            photoPreviewUrl={profilePhotoPreviewUrl}
+            onPhotoPreviewChange={setProfilePhotoPreviewUrl}
+            onPhotoUpdated={setAdminProfile}
             onComplete={(savedProfile) => {
               setAdminProfile(savedProfile);
               setAdminOnboardingComplete(true);
@@ -2617,9 +2649,13 @@ function DashboardWorkspace({
 
 function GymAdminProfilePage({
   profile: initialProfile,
+  photoPreviewUrl,
+  onPhotoPreviewChange,
   onSaved,
 }: {
   profile: GymAdminProfileResponse;
+  photoPreviewUrl: string | null;
+  onPhotoPreviewChange: (url: string | null) => void;
   onSaved: (profile: GymAdminProfileResponse) => void;
 }) {
   const [profile, setProfile] = useState(initialProfile);
@@ -2681,6 +2717,8 @@ function GymAdminProfilePage({
     setPhotoBusy(true);
     setError("");
     setMessage("");
+    const previewUrl = URL.createObjectURL(file);
+    onPhotoPreviewChange(previewUrl);
     try {
       const form = new FormData();
       form.append("photo", file);
@@ -2704,6 +2742,8 @@ function GymAdminProfilePage({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to upload your profile photo.");
     } finally {
+      onPhotoPreviewChange(null);
+      URL.revokeObjectURL(previewUrl);
       setPhotoBusy(false);
       input.value = "";
     }
@@ -2768,9 +2808,11 @@ function GymAdminProfilePage({
             <div className="profile-photo-field">
               <span className="field-label">Profile photo (optional)</span>
               <div className="profile-photo-controls">
-                {profile.profile.profilePhotoUrl
-                  ? <Image src={apiUrl(profile.profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
-                  : <div className="profile-photo-placeholder">Photo</div>}
+                {photoPreviewUrl
+                  ? <Image src={photoPreviewUrl} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : profile.profile.profilePhotoUrl
+                    ? <Image src={apiUrl(profile.profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                    : <div className="profile-photo-placeholder">Photo</div>}
                 <label className="button button-outline upload-label">
                   {photoBusy ? "Uploading..." : profile.profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
                   <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
@@ -2822,10 +2864,16 @@ function GymAdminProfilePage({
 function StaffOnboardingDialog({
   initialProfile,
   role,
+  photoPreviewUrl,
+  onPhotoPreviewChange,
+  onPhotoUpdated,
   onComplete,
 }: {
   initialProfile: GymAdminProfileResponse;
   role: "ADMIN" | "TRAINER";
+  photoPreviewUrl: string | null;
+  onPhotoPreviewChange: (url: string | null) => void;
+  onPhotoUpdated: (profile: GymAdminProfileResponse) => void;
   onComplete: (profile: GymAdminProfileResponse) => void;
 }) {
   const [profile, setProfile] = useState(initialProfile.profile);
@@ -2846,6 +2894,8 @@ function StaffOnboardingDialog({
     if (!file) return;
     setPhotoBusy(true);
     setFormError("");
+    const previewUrl = URL.createObjectURL(file);
+    onPhotoPreviewChange(previewUrl);
     try {
       const form = new FormData();
       form.append("photo", file);
@@ -2856,13 +2906,17 @@ function StaffOnboardingDialog({
       });
       const result = await readApiJson<{ error?: string; profilePhotoUrl?: string }>(response);
       if (!response.ok) throw new Error(result.error ?? "Unable to upload your profile photo.");
-      setProfile((current) => ({
-        ...current,
-        profilePhotoUrl: result.profilePhotoUrl ?? current.profilePhotoUrl,
-      }));
+      const updatedProfile = {
+        ...profile,
+        profilePhotoUrl: result.profilePhotoUrl ?? profile.profilePhotoUrl,
+      };
+      setProfile(updatedProfile);
+      onPhotoUpdated({ ...initialProfile, profile: updatedProfile });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Unable to upload your profile photo.");
     } finally {
+      onPhotoPreviewChange(null);
+      URL.revokeObjectURL(previewUrl);
       setPhotoBusy(false);
       input.value = "";
     }
@@ -2930,9 +2984,11 @@ function StaffOnboardingDialog({
             <div className="profile-photo-field">
               <span className="field-label">Profile photo (optional)</span>
               <div className="profile-photo-controls">
-                {profile.profilePhotoUrl
-                  ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
-                  : <div className="profile-photo-placeholder">Photo</div>}
+                {photoPreviewUrl
+                  ? <Image src={photoPreviewUrl} alt="Your profile photo" width={76} height={76} unoptimized />
+                  : profile.profilePhotoUrl
+                    ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                    : <div className="profile-photo-placeholder">Photo</div>}
                 <label className="button button-outline upload-label">
                   {photoBusy ? "Uploading..." : profile.profilePhotoUrl ? "Change photo" : "Choose photo"}
                   <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={busy || photoBusy} />
@@ -5420,11 +5476,15 @@ function tableCells(
 
 function GymSettings({
   gym,
+  previewLogoUrl,
+  onLogoPreviewChange,
   onSave,
   onUpload,
   onRemoveLogo,
 }: {
   gym: GymInfo | null;
+  previewLogoUrl: string | null;
+  onLogoPreviewChange: (url: string | null) => void;
   onSave: (payload: { name: string; timezone: string }) => Promise<void>;
   onUpload: (file: File) => Promise<void>;
   onRemoveLogo: () => Promise<void>;
@@ -5445,9 +5505,16 @@ function GymSettings({
     if (!file) return;
     setWorking(true);
     setMessage("");
+    const previewUrl = URL.createObjectURL(file);
+    onLogoPreviewChange(previewUrl);
     try { await onUpload(file); setMessage("Logo updated."); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Logo upload failed."); }
-    finally { setWorking(false); event.currentTarget.value = ""; }
+    finally {
+      onLogoPreviewChange(null);
+      URL.revokeObjectURL(previewUrl);
+      setWorking(false);
+      event.currentTarget.value = "";
+    }
   }
   return (
     <div className="settings-grid">
@@ -5464,8 +5531,14 @@ function GymSettings({
       </section>
       <section className="section-card settings-card">
         <span className="card-kicker">GYM BRANDING</span><h2>A familiar welcome</h2><p className="muted">Upload a square PNG, JPEG, or WebP logo up to 2 MB. Only your gym can change this image.</p>
-        <div className="logo-preview">{gym?.logoUrl ? <Image src={apiUrl(`/api/branding/${gym.id}?v=${encodeURIComponent(gym.logoUrl)}`)} alt={`${gym.name} logo`} width={96} height={96} unoptimized /> : <span>{gym?.name?.slice(0, 1).toUpperCase() ?? "C"}</span>}</div>
-        <div className="logo-actions"><label className="button button-outline upload-label">Choose logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void upload(event)} disabled={working} /></label>{gym?.logoUrl && <button className="button button-quiet" onClick={() => void onRemoveLogo()}>Remove</button>}</div>
+        <div className="logo-preview">
+          {previewLogoUrl
+            ? <Image src={previewLogoUrl} alt={`${name} logo`} width={96} height={96} unoptimized />
+            : gym?.logoUrl
+              ? <Image src={apiUrl(`/api/branding/${gym.id}?v=${encodeURIComponent(gym.logoUrl)}`)} alt={`${gym.name} logo`} width={96} height={96} unoptimized />
+              : <span>{gym?.name?.slice(0, 1).toUpperCase() ?? "C"}</span>}
+        </div>
+        <div className="logo-actions"><label className="button button-outline upload-label">Choose logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void upload(event)} disabled={working} /></label>{gym?.logoUrl && <button className="button button-quiet" onClick={() => void onRemoveLogo()} disabled={working}>Remove</button>}</div>
         {message && <p className="inline-feedback" role="status">{message}</p>}
       </section>
     </div>
@@ -6097,6 +6170,8 @@ function onboardingFieldsForStep(
 function ProfilePanel({
   principal,
   initialProfile,
+  photoPreviewUrl,
+  onPhotoPreviewChange,
   onboardingStep,
   onboardingComplete,
   onProfileSaved,
@@ -6106,6 +6181,8 @@ function ProfilePanel({
 }: {
   principal: Principal;
   initialProfile: MemberProfileResponse;
+  photoPreviewUrl: string | null;
+  onPhotoPreviewChange: (url: string | null) => void;
   onboardingStep: number;
   onboardingComplete: boolean;
   onProfileSaved: (profile: MemberProfileResponse) => void;
@@ -6258,6 +6335,8 @@ function ProfilePanel({
     if (!file) return;
     setPhotoBusy(true);
     onError("");
+    const previewUrl = URL.createObjectURL(file);
+    onPhotoPreviewChange(previewUrl);
     try {
       const form = new FormData();
       form.append("photo", file);
@@ -6275,6 +6354,8 @@ function ProfilePanel({
     } catch (error) {
       onError(error instanceof Error ? error.message : "Unable to upload your profile photo.");
     } finally {
+      onPhotoPreviewChange(null);
+      URL.revokeObjectURL(previewUrl);
       setPhotoBusy(false);
       input.value = "";
     }
@@ -6321,7 +6402,11 @@ function ProfilePanel({
         <div className="profile-photo-field">
           <span className="field-label">Profile photo</span>
           <div className="profile-photo-controls">
-            {profile.profilePhotoUrl ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized /> : <div className="profile-photo-placeholder">Photo</div>}
+            {photoPreviewUrl
+              ? <Image src={photoPreviewUrl} alt="Your profile photo" width={76} height={76} unoptimized />
+              : profile.profilePhotoUrl
+                ? <Image src={apiUrl(profile.profilePhotoUrl)} alt="Your profile photo" width={76} height={76} unoptimized />
+                : <div className="profile-photo-placeholder">Photo</div>}
             <label className="button button-outline upload-label">{photoBusy ? "Uploading..." : "Choose photo"}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadPhoto(event)} disabled={photoBusy} /></label>
             {profile.profilePhotoUrl && <button className="button button-quiet" type="button" onClick={() => void removePhoto()} disabled={photoBusy}>Remove</button>}
           </div>
