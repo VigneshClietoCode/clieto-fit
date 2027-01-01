@@ -7,11 +7,22 @@ export const logoDirectory =
   process.env.LOGO_STORAGE_DIR?.trim() ||
   path.resolve(process.cwd(), "..", "..", "storage", "logos");
 
-export function createGymLogoStorageKey(gymSlug: string, fileName: string): string {
-  if (!gymSlugPattern.test(gymSlug) || gymSlug.length > 60 || !logoFileNamePattern.test(fileName)) {
+export function createGymLogoStorageKey(adminName: string, fileName: string): string {
+  if (!logoFileNamePattern.test(fileName)) {
     throw new Error("Invalid gym logo storage key.");
   }
-  return `${gymSlug}/${fileName}`;
+  const adminFolder = adminName
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "") || "gym-administrator";
+  if (!gymSlugPattern.test(adminFolder)) {
+    throw new Error("Invalid gym administrator logo folder.");
+  }
+  return `${adminFolder}/${fileName}`;
 }
 
 export function isSafeLogoStorageKey(value: string | null): value is string {
