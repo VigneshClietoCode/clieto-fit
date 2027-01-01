@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
+import { createGymAdminMediaStorageKey, isSafeGymAdminMediaStorageKey } from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { ensureMemberProfile } from "@/lib/member-profile";
 import { deleteStoredMedia, readStoredMedia, storeMedia } from "@/lib/media-storage";
@@ -25,14 +26,20 @@ function detectImage(bytes: Buffer): { extension: string; contentType: string } 
 }
 
 function contentTypeFor(key: string | null): string | null {
-  if (!key || !/^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(key)) return null;
-  if (key.endsWith(".png")) return "image/png";
-  if (key.endsWith(".jpg")) return "image/jpeg";
+  if (!key) return null;
+  const fileName = isSafeGymAdminMediaStorageKey(key) ? key.slice(key.lastIndexOf("/") + 1) : key;
+  if (!/^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(fileName)) return null;
+  if (fileName.endsWith(".png")) return "image/png";
+  if (fileName.endsWith(".jpg")) return "image/jpeg";
   return "image/webp";
 }
 
+function areaForPhotoKey(key: string): "member-photos" | "profile-picture" {
+  return isSafeGymAdminMediaStorageKey(key) ? "profile-picture" : "member-photos";
+}
+
 async function removePhoto(key: string): Promise<void> {
-  await deleteStoredMedia("member-photos", key);
+  await deleteStoredMedia(areaForPhotoKey(key), key);
 }
 
 async function readPhotoForm(request: Request): Promise<FormData> {
@@ -96,7 +103,7 @@ async function getProfilePhoto(request: Request) {
     const { profile, principal } = await photoOwner(userId);
     const contentType = contentTypeFor(profile.profilePhotoKey);
     if (!contentType || !profile.profilePhotoKey) throw new ApiError("Profile photo not found.", 404);
-    const bytes = await readStoredMedia("member-photos", profile.profilePhotoKey);
+    const bytes = await readStoredMedia(areaForPhotoKey(profile.profilePhotoKey), profile.profilePhotoKey);
     if (!bytes) throw new ApiError("Profile photo not found.", 404);
     if (principal.role === "ADMIN" && userId !== principal.id) {
       await db.auditLog.create({
@@ -136,8 +143,13 @@ async function uploadProfilePhoto(request: Request) {
     const image = detectImage(bytes);
     if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
 
-    const key = `${randomUUID()}.${image.extension}`;
-    await storeMedia("member-photos", key, bytes, image.contentType);
+    const fileName = `${randomUUID()}.${image.extension}`;
+    const isGymAdmin = principal.role === "ADMIN";
+    const key = isGymAdmin
+      ? createGymAdminMediaStorageKey(principal.name, fileName)
+      : fileName;
+    const area = isGymAdmin ? "profile-picture" : "member-photos";
+    await storeMedia(area, key, bytes, image.contentType);
     const { profile } = await ensureMemberProfile(principal.id);
     try {
       await db.memberProfile.update({
