@@ -25,14 +25,14 @@ function attendanceTokenFromQr(value: string): string | null {
   return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-export default function MemberQrScanner({
+export default function AttendanceQrScanner({
   onScan,
   onClose,
 }: {
   onScan: (token: string) => void;
   onClose: () => void;
 }) {
-  const elementId = `member-qr-scanner-${useId().replace(/:/g, "")}`;
+  const elementId = `attendance-qr-scanner-${useId().replace(/:/g, "")}`;
   const onScanRef = useRef(onScan);
   const [error, setError] = useState("");
 
@@ -100,17 +100,17 @@ export default function MemberQrScanner({
   }, [elementId]);
 
   return (
-    <div className="member-qr-scanner-backdrop">
-      <section className="member-qr-scanner" role="dialog" aria-modal="true" aria-labelledby="member-qr-scanner-title">
-        <div className="member-qr-scanner-heading">
+    <div className="attendance-qr-scanner-backdrop">
+      <section className="attendance-qr-scanner" role="dialog" aria-modal="true" aria-labelledby="attendance-qr-scanner-title">
+        <div className="attendance-qr-scanner-heading">
           <div>
-            <span className="card-kicker">MEMBER CHECK-IN</span>
-            <h2 id="member-qr-scanner-title">Scan gym QR code</h2>
+            <span className="card-kicker">ATTENDANCE CHECK-IN</span>
+            <h2 id="attendance-qr-scanner-title">Scan gym QR code</h2>
           </div>
           <button className="button button-outline" type="button" onClick={onClose}>Close</button>
         </div>
         <p className="muted">Point your camera at the attendance QR code displayed at your gym entrance.</p>
-        <div id={elementId} className="member-qr-scanner-camera" />
+        <div id={elementId} className="attendance-qr-scanner-camera" />
         {error && <div className="alert alert-error" role="alert">{error}</div>}
       </section>
     </div>
