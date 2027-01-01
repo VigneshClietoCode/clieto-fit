@@ -2614,6 +2614,7 @@ function DashboardWorkspace({
           {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
             <GymAdminProfilePage
               profile={adminProfile}
+              gymCode={portal?.gym?.code ?? ""}
               photoPreviewUrl={profilePhotoPreviewUrl}
               onPhotoPreviewChange={setProfilePhotoPreviewUrl}
               onSaved={setAdminProfile}
@@ -2649,11 +2650,13 @@ function DashboardWorkspace({
 
 function GymAdminProfilePage({
   profile: initialProfile,
+  gymCode,
   photoPreviewUrl,
   onPhotoPreviewChange,
   onSaved,
 }: {
   profile: GymAdminProfileResponse;
+  gymCode: string;
   photoPreviewUrl: string | null;
   onPhotoPreviewChange: (url: string | null) => void;
   onSaved: (profile: GymAdminProfileResponse) => void;
@@ -2795,7 +2798,7 @@ function GymAdminProfilePage({
           <span className="card-kicker">PERSONAL INFORMATION</span>
           <h2>Your profile</h2>
           <div className="profile-fields-grid">
-            <label className="field"><span>Gym ID</span><input value={profile.profile.memberId} readOnly /></label>
+            <label className="field"><span>Gym ID</span><input value={gymCode} readOnly /></label>
             <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
