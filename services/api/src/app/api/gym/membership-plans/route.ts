@@ -20,6 +20,7 @@ const planSchema = z.object({
   billingCycle: z.enum(["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY", "CUSTOM"]),
   durationDays: z.number().int().positive().max(3650),
   amountMinor: z.number().int().nonnegative().max(100_000_000),
+  joiningFeeMinor: z.number().int().nonnegative().max(100_000_000).default(0),
   currency: z.string().length(3).default("INR"),
   taxPercentMinor: z.number().int().nonnegative().max(100000).default(0),
   trialDays: z.number().int().nonnegative().max(365).default(0),

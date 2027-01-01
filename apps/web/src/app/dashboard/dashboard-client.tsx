@@ -735,6 +735,7 @@ function SubscriptionPanel({
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [membershipPlanDialogOpen, setMembershipPlanDialogOpen] = useState(false);
+  const [editingMembershipPlanId, setEditingMembershipPlanId] = useState<string | null>(null);
   const membershipPlanDialogRef = useRef<HTMLDialogElement>(null);
   const [planDraft, setPlanDraft] = useState({
     name: "",
@@ -754,6 +755,7 @@ function SubscriptionPanel({
     billingCycle: "MONTHLY",
     durationDays: "30",
     amount: "",
+    joiningFee: "0",
     services: "",
     accessType: "FULL_ACCESS",
     gymAccessTiming: "ALL_DAY",
@@ -763,6 +765,7 @@ function SubscriptionPanel({
     groupClassesIncluded: false,
     lockerAccessIncluded: false,
     renewalPolicy: "MANUAL",
+    active: true,
   });
   const [clientAssignment, setClientAssignment] = useState({
     memberId: "",
@@ -946,34 +949,41 @@ function SubscriptionPanel({
     }
     setBusy(true);
     onError("");
+    const updating = editingMembershipPlanId !== null;
     try {
-      await apiRequest("/api/gym/membership-plans", "POST", {
-        name: membershipPlanDraft.name,
-        description: membershipPlanDraft.description,
-        billingCycle: membershipPlanDraft.billingCycle,
-        durationDays: Number(membershipPlanDraft.durationDays),
-        amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
-        currency: "INR",
-        includedServices: membershipPlanDraft.services
-          .split(/\r?\n|,/)
-          .map((service) => service.trim())
-          .filter(Boolean),
-        accessType: membershipPlanDraft.accessType,
-        gymAccessTiming: membershipPlanDraft.gymAccessTiming,
-        weeklyAccess: membershipPlanDraft.weeklyAccess,
-        accessDays: membershipPlanDraft.weeklyAccess === "SELECTED_DAYS" ? membershipPlanDraft.accessDays : [],
-        personalTrainingIncluded: membershipPlanDraft.personalTrainingIncluded,
-        groupClassesIncluded: membershipPlanDraft.groupClassesIncluded,
-        lockerAccessIncluded: membershipPlanDraft.lockerAccessIncluded,
-        renewalPolicy: membershipPlanDraft.renewalPolicy,
-        active: true,
-      });
+      await apiRequest(
+        updating ? `/api/gym/membership-plans/${encodeURIComponent(editingMembershipPlanId)}` : "/api/gym/membership-plans",
+        updating ? "PATCH" : "POST",
+        {
+          name: membershipPlanDraft.name,
+          description: membershipPlanDraft.description,
+          billingCycle: membershipPlanDraft.billingCycle,
+          durationDays: Number(membershipPlanDraft.durationDays),
+          amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
+          joiningFeeMinor: Math.round(Number(membershipPlanDraft.joiningFee) * 100),
+          currency: "INR",
+          includedServices: membershipPlanDraft.services
+            .split(/\r?\n|,/)
+            .map((service) => service.trim())
+            .filter(Boolean),
+          accessType: membershipPlanDraft.accessType,
+          gymAccessTiming: membershipPlanDraft.gymAccessTiming,
+          weeklyAccess: membershipPlanDraft.weeklyAccess,
+          accessDays: membershipPlanDraft.weeklyAccess === "SELECTED_DAYS" ? membershipPlanDraft.accessDays : [],
+          personalTrainingIncluded: membershipPlanDraft.personalTrainingIncluded,
+          groupClassesIncluded: membershipPlanDraft.groupClassesIncluded,
+          lockerAccessIncluded: membershipPlanDraft.lockerAccessIncluded,
+          renewalPolicy: membershipPlanDraft.renewalPolicy,
+          active: membershipPlanDraft.active,
+        },
+      );
       setMembershipPlanDraft({
         name: "",
         description: "",
         billingCycle: "MONTHLY",
         durationDays: "30",
         amount: "",
+        joiningFee: "0",
         services: "",
         accessType: "FULL_ACCESS",
         gymAccessTiming: "ALL_DAY",
@@ -983,12 +993,14 @@ function SubscriptionPanel({
         groupClassesIncluded: false,
         lockerAccessIncluded: false,
         renewalPolicy: "MANUAL",
+        active: true,
       });
+      setEditingMembershipPlanId(null);
       setMembershipPlanDialogOpen(false);
-      onNotice("Membership plan created and made available to your members.");
+      onNotice(updating ? "Membership plan updated." : "Membership plan created and made available to your members.");
       await reload();
     } catch (error) {
-      onError(error instanceof Error ? error.message : "Unable to create membership plan.");
+      onError(error instanceof Error ? error.message : updating ? "Unable to update membership plan." : "Unable to create membership plan.");
     } finally {
       setBusy(false);
     }
@@ -997,6 +1009,80 @@ function SubscriptionPanel({
   function closeMembershipPlanDialog() {
     if (busy) return;
     setMembershipPlanDialogOpen(false);
+    setEditingMembershipPlanId(null);
+  }
+
+  function openNewMembershipPlanDialog() {
+    setEditingMembershipPlanId(null);
+    setMembershipPlanDraft({
+      name: "",
+      description: "",
+      billingCycle: "MONTHLY",
+      durationDays: "30",
+      amount: "",
+      joiningFee: "0",
+      services: "",
+      accessType: "FULL_ACCESS",
+      gymAccessTiming: "ALL_DAY",
+      weeklyAccess: "ALL_DAYS",
+      accessDays: [],
+      personalTrainingIncluded: false,
+      groupClassesIncluded: false,
+      lockerAccessIncluded: false,
+      renewalPolicy: "MANUAL",
+      active: true,
+    });
+    onError("");
+    setMembershipPlanDialogOpen(true);
+  }
+
+  function openEditMembershipPlanDialog(plan: Record<string, unknown>) {
+    setEditingMembershipPlanId(String(plan.id));
+    setMembershipPlanDraft({
+      name: String(plan.name ?? ""),
+      description: String(plan.description ?? ""),
+      billingCycle: String(plan.billingCycle ?? "MONTHLY"),
+      durationDays: String(plan.durationDays ?? 30),
+      amount: (Number(plan.amountMinor ?? 0) / 100).toFixed(2),
+      joiningFee: (Number(plan.joiningFeeMinor ?? 0) / 100).toFixed(2),
+      services: Array.isArray(plan.includedServices)
+        ? plan.includedServices.filter((service): service is string => typeof service === "string").join("\n")
+        : "",
+      accessType: String(plan.accessType ?? "FULL_ACCESS"),
+      gymAccessTiming: String(plan.gymAccessTiming ?? "ALL_DAY"),
+      weeklyAccess: String(plan.weeklyAccess ?? "ALL_DAYS"),
+      accessDays: Array.isArray(plan.accessDays)
+        ? plan.accessDays.filter((day): day is string => typeof day === "string")
+        : [],
+      personalTrainingIncluded: plan.personalTrainingIncluded === true,
+      groupClassesIncluded: plan.groupClassesIncluded === true,
+      lockerAccessIncluded: plan.lockerAccessIncluded === true,
+      renewalPolicy: String(plan.renewalPolicy ?? "MANUAL"),
+      active: plan.active !== false,
+    });
+    onError("");
+    setMembershipPlanDialogOpen(true);
+  }
+
+  async function deleteMembershipPlan(plan: Record<string, unknown>) {
+    const planId = typeof plan.id === "string" ? plan.id : "";
+    if (!planId) {
+      onError("Unable to identify this membership plan.");
+      return;
+    }
+    if (!window.confirm(`Permanently delete "${String(plan.name ?? "this plan")}"? Plans with existing memberships cannot be deleted.`)) return;
+
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/gym/membership-plans/${encodeURIComponent(planId)}`, "DELETE");
+      onNotice("Membership plan deleted.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to delete membership plan.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function assignClientMembership(event: FormEvent<HTMLFormElement>) {
@@ -1021,7 +1107,7 @@ function SubscriptionPanel({
         ...(clientAssignment.recordOfflinePayment
           ? {
               offlinePayment: {
-                amountMinor: Number(plan.promotionalAmountMinor ?? plan.amountMinor),
+                amountMinor: Number(plan.promotionalAmountMinor ?? plan.amountMinor) + Number(plan.joiningFeeMinor ?? 0),
                 paymentMethod: clientAssignment.paymentMethod,
                 reference: clientAssignment.reference.trim(),
               },
@@ -1211,7 +1297,7 @@ function SubscriptionPanel({
           <section className="section-card editor-card">
             <div className="panel-title-row">
               <div><span className="card-kicker">GYM MEMBERSHIPS</span><h2>Membership plans</h2></div>
-              <button className="button button-primary" type="button" disabled={busy} onClick={() => { onError(""); setMembershipPlanDialogOpen(true); }}>＋ Create membership plan</button>
+              <button className="button button-primary" type="button" disabled={busy} onClick={openNewMembershipPlanDialog}>＋ Create membership plan</button>
             </div>
           </section>
           <dialog
@@ -1229,16 +1315,17 @@ function SubscriptionPanel({
             <header className="platform-modal-heading">
               <div>
                 <span className="card-kicker">GYM MEMBERSHIPS</span>
-                <h2 id="membership-plan-dialog-title">Create a membership plan</h2>
-                <p className="muted">Enter the details below to make this plan available to your members.</p>
+                <h2 id="membership-plan-dialog-title">{editingMembershipPlanId ? "Edit membership plan" : "Create a membership plan"}</h2>
+                <p className="muted">{editingMembershipPlanId ? "Update the plan details and member availability." : "Enter the details below to make this plan available to your members."}</p>
               </div>
-              <button className="platform-modal-close" type="button" onClick={closeMembershipPlanDialog} disabled={busy} aria-label="Close create form">×</button>
+              <button className="platform-modal-close" type="button" onClick={closeMembershipPlanDialog} disabled={busy} aria-label="Close membership plan form">×</button>
             </header>
             <form className="editor-form membership-plan-dialog-form" onSubmit={(event) => void createMembershipPlan(event)}>
               <label className="field membership-plan-main-field"><span>Plan name</span><input value={membershipPlanDraft.name} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
               <label className="field membership-plan-main-field"><span>Billing cycle</span><select value={membershipPlanDraft.billingCycle} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
               <label className="field membership-plan-compact-field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
-              <label className="field membership-plan-compact-field"><span>Price (INR)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
+              <label className="field membership-plan-compact-field"><span>Membership price (₹) *</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
+              <label className="field membership-plan-compact-field"><span>Joining fee (₹)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.joiningFee} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, joiningFee: event.target.value })} /></label>
               <label className="field membership-plan-compact-field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
               <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
               <label className="field field-span"><span>Other included services (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Sauna access, nutrition consultation" /></label>
@@ -1309,9 +1396,15 @@ function SubscriptionPanel({
                   </fieldset>
                 </div>
               </fieldset>
+              {editingMembershipPlanId && (
+                <label className="check-field membership-plan-active-toggle">
+                  <input type="checkbox" checked={membershipPlanDraft.active} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, active: event.target.checked })} />
+                  <span>Make this plan available to members</span>
+                </label>
+              )}
               <div className="resource-create-actions">
                 <button className="button button-outline" type="button" onClick={closeMembershipPlanDialog} disabled={busy}>Cancel</button>
-                <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create membership plan"}</button>
+                <button className="button button-primary" disabled={busy}>{busy ? (editingMembershipPlanId ? "Saving…" : "Creating…") : (editingMembershipPlanId ? "Save changes" : "Create membership plan")}</button>
               </div>
             </form>
           </dialog>
@@ -1327,7 +1420,7 @@ function SubscriptionPanel({
             </select></label>
             <label className="field"><span>Membership plan</span><select value={clientAssignment.planId} onChange={(event) => setClientAssignment({ ...clientAssignment, planId: event.target.value })} required>
               <option value="">Select an active plan</option>
-              {(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))}</option>)}
+              {(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))} membership + {moneyInr(Number(plan.joiningFeeMinor ?? 0))} joining</option>)}
             </select></label>
             <label className="check-field field-span"><input type="checkbox" checked={clientAssignment.recordOfflinePayment} onChange={(event) => setClientAssignment({ ...clientAssignment, recordOfflinePayment: event.target.checked })} /><span>Record an offline payment now (activates this membership)</span></label>
             {clientAssignment.recordOfflinePayment && (
@@ -1358,31 +1451,96 @@ function SubscriptionPanel({
       )}
       {module !== "gym-platform-plan" && <section className="section-card records-card">
         <div className="panel-title-row">
-          <div><span className="card-kicker">SUBSCRIPTION DATA</span><h2>{busy ? "Loading…" : `${records.length} ${records.length === 1 ? "record" : "records"}`}</h2></div>
+          <div>
+            <span className="card-kicker">{module === "available-memberships" ? "MEMBERSHIPS" : "SUBSCRIPTION DATA"}</span>
+            <h2>{busy ? "Loading…" : module === "available-memberships" ? "Choose Your Membership" : `${records.length} ${records.length === 1 ? "record" : "records"}`}</h2>
+            {module === "available-memberships" && <p className="member-membership-intro">Select a plan that matches your fitness goals.</p>}
+          </div>
           <button className="text-button" type="button" disabled={busy} onClick={() => void reload()}>Refresh</button>
         </div>
         {records.length === 0 ? (
-          <div className="empty-state"><span className="empty-mark">▤</span><strong>No subscription records yet</strong><p>Records will appear after plans or subscriptions are created.</p></div>
+          <div className="empty-state">
+            <span className="empty-mark">▤</span>
+            <strong>{module === "available-memberships" ? "No membership plans available" : "No subscription records yet"}</strong>
+            <p>{module === "available-memberships" ? "Check back later for membership options from your gym." : "Records will appear after plans or subscriptions are created."}</p>
+          </div>
+        ) : module === "available-memberships" ? (
+          <div className="member-membership-grid">
+            {records.map((plan, index) => {
+              const planId = String(plan.id ?? index);
+              const planName = String(plan.name ?? "Membership plan");
+              const pricing = membershipPlanPricing(plan);
+              const access = membershipPlanAccessSummary(plan);
+              const benefits = membershipPlanBenefitItems(plan);
+              const durationDays = Number(plan.durationDays);
+              const validity = durationDays > 0 ? `${durationDays} days` : humanize(String(plan.billingCycle ?? "CUSTOM"));
+              const renewal = plan.renewalPolicy === "AUTO" ? "Automatic renewal" : "Manual renewal";
+              return (
+                <article className="member-membership-card" key={planId}>
+                  <header className="member-membership-card-header">
+                    <h3>{planName}</h3>
+                    <strong className="member-membership-price">{moneyInr(pricing.membershipPriceMinor)}</strong>
+                    <small>Membership price</small>
+                    <span className="member-membership-validity">{validity} · {humanize(String(plan.billingCycle ?? "CUSTOM"))}</span>
+                  </header>
+                  <div className="member-membership-divider" />
+                  <section className="member-membership-details" aria-label="Plan access and benefits">
+                    <h4>Access and included benefits</h4>
+                    <ul>
+                      <li className="member-membership-benefit-included"><span aria-hidden="true">✓</span><span>{access.access}</span></li>
+                      <li className="member-membership-benefit-included"><span aria-hidden="true">✓</span><span>Weekly access · {access.schedule}</span></li>
+                      {benefits.map((benefit) => (
+                        <li className={benefit.included ? "member-membership-benefit-included" : "member-membership-benefit-excluded"} key={benefit.label}>
+                          <span aria-hidden="true">{benefit.included ? "✓" : "×"}</span>
+                          <span>{benefit.label} · {benefit.included ? "Included" : "Not included"}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="member-membership-renewal"><span>Renewal</span><strong>{renewal}</strong></div>
+                  </section>
+                  <dl className="member-membership-total">
+                    <div><dt>Membership price</dt><dd>{moneyInr(pricing.membershipPriceMinor)}</dd></div>
+                    {pricing.joiningFeeMinor > 0 && <div><dt>Joining fee (one-time)</dt><dd>{moneyInr(pricing.joiningFeeMinor)}</dd></div>}
+                    {pricing.taxMinor > 0 && <div><dt>Tax</dt><dd>{moneyInr(pricing.taxMinor)}</dd></div>}
+                    <div className="member-membership-total-due"><dt>Total payable</dt><dd>{moneyInr(pricing.totalMinor)}</dd></div>
+                  </dl>
+                  <button className="button button-primary member-membership-choose" type="button" disabled={busy} onClick={() => void checkout(planId)}>Choose plan</button>
+                </article>
+              );
+            })}
+          </div>
         ) : (
           <div className="table-scroll">
-            <table className={`data-table${module === "membership-plans" || module === "available-memberships" ? " membership-plans-table" : ""}`}>
-              <thead><tr><th>Name</th><th>Status</th><th>Amount</th><th>Period</th>{(module === "membership-plans" || module === "available-memberships") && <th>Access and benefits</th>}{module === "available-memberships" && <th>Actions</th>}</tr></thead>
+            <table className={`data-table${module === "membership-plans" ? " membership-plans-table" : ""}`}>
+              <thead><tr><th>Name</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{module === "membership-plans" && <th>Actions</th>}</tr></thead>
               <tbody>
                 {records.map((row, index) => {
                   const plan = row.plan as Record<string, unknown> | undefined;
                   const member = row.member as Record<string, unknown> | undefined;
                   const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
                   const status = String(row.status ?? row.active === false ? "INACTIVE" : "ACTIVE");
-                  const amountMinor = Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
+                  const membershipPricing = module === "membership-plans" ? membershipPlanPricing(row) : null;
+                  const amountMinor = membershipPricing?.membershipPriceMinor ?? Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
                   const period = row.endAt ? formatDate(String(row.endAt), timeZone) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
-                  const planAccess = module === "membership-plans" || module === "available-memberships"
+                  const planAccess = module === "membership-plans"
                     ? membershipPlanAccessSummary(row)
                     : null;
+                  const planSubscriptionCount = row._count && typeof row._count === "object"
+                    ? Number((row._count as Record<string, unknown>).clientSubscriptions ?? 0)
+                    : 0;
                   return (
                     <tr key={String(row.id ?? index)}>
                       <td><strong className="cell-title">{name}</strong></td>
                       <td><span className={`status-pill ${["ACTIVE", "TRIAL", "PAID"].includes(status) ? "status-good" : "status-muted"}`}><i />{humanize(status)}</span></td>
-                      <td className="amount-cell">{amountMinor > 0 ? moneyInr(amountMinor) : "—"}</td>
+                      {membershipPricing ? (
+                        <td className="amount-cell membership-plan-price-cell">
+                          <strong className="cell-title">{moneyInr(amountMinor)}</strong>
+                          <small>Membership price</small>
+                          <small>Joining fee (one-time): {moneyInr(membershipPricing?.joiningFeeMinor ?? Number(row.joiningFeeMinor ?? 0))}</small>
+                        </td>
+                      ) : (
+                        <td className="amount-cell">{amountMinor > 0 ? moneyInr(amountMinor) : "—"}</td>
+                      )}
                       <td>{period}</td>
                       {planAccess && (
                         <td className="membership-plan-summary-cell">
@@ -1391,8 +1549,21 @@ function SubscriptionPanel({
                           <small className="cell-subtitle">{planAccess.benefits}</small>
                         </td>
                       )}
-                      {module === "available-memberships" && (
-                        <td><button className="action-button" disabled={busy} onClick={() => void checkout(String(row.id))}>Choose plan</button></td>
+                      {module === "membership-plans" && (
+                        <td className="row-actions membership-plan-actions">
+                          <div>
+                            <button className="action-button" disabled={busy} onClick={() => openEditMembershipPlanDialog(row)}>Edit</button>
+                            <button
+                              className="action-button action-danger"
+                              disabled={busy || planSubscriptionCount > 0}
+                              title={planSubscriptionCount > 0 ? "Plans with existing memberships cannot be deleted." : "Delete membership plan"}
+                              onClick={() => void deleteMembershipPlan(row)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                          {planSubscriptionCount > 0 && <small className="cell-subtitle">In use by {planSubscriptionCount} {planSubscriptionCount === 1 ? "membership" : "memberships"}</small>}
+                        </td>
                       )}
                     </tr>
                   );
@@ -6374,6 +6545,40 @@ function membershipPlanAccessSummary(plan: Record<string, unknown>) {
     schedule,
     benefits: benefits.length > 0 ? `Included: ${benefits.join(", ")}` : "No additional benefits included",
   };
+}
+
+function membershipPlanPricing(plan: Record<string, unknown>) {
+  const membershipPriceMinor = Number(plan.promotionalAmountMinor ?? plan.amountMinor ?? 0);
+  const joiningFeeMinor = Number(plan.joiningFeeMinor ?? 0);
+  const subtotalMinor = membershipPriceMinor + joiningFeeMinor;
+  const taxMinor = Math.round(subtotalMinor * Number(plan.taxPercentMinor ?? 0) / 100000);
+
+  return {
+    membershipPriceMinor,
+    joiningFeeMinor,
+    taxMinor,
+    totalMinor: subtotalMinor + taxMinor,
+  };
+}
+
+function membershipPlanBenefitItems(plan: Record<string, unknown>) {
+  const benefits = [
+    { label: "Personal training", included: plan.personalTrainingIncluded === true },
+    { label: "Group classes", included: plan.groupClassesIncluded === true },
+    { label: "Locker access", included: plan.lockerAccessIncluded === true },
+  ];
+  const standardBenefitLabels = new Set(benefits.map((benefit) => benefit.label.toLowerCase()));
+  const services = Array.isArray(plan.includedServices)
+    ? plan.includedServices
+      .filter((service): service is string => typeof service === "string")
+      .map((service) => service.trim())
+      .filter((service) => service.length > 0 && !standardBenefitLabels.has(service.toLowerCase()))
+    : [];
+
+  return [
+    ...benefits,
+    ...services.map((label) => ({ label, included: true })),
+  ];
 }
 
 function initials(name: string): string {

@@ -1,0 +1,2 @@
+ALTER TABLE "GymMembershipPlan"
+  ADD COLUMN "joiningFeeMinor" INTEGER NOT NULL DEFAULT 0;
