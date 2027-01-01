@@ -1,7 +1,7 @@
 import { handleApiError, requirePrincipal } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { billingMonthForTimeZone, isPaymentFullyPaid, localDateForTimeZone } from "@/lib/policies";
-import { subscriptionExpiryDate } from "@/lib/subscriptions";
+import { latestSubscriptionPerMember, subscriptionExpiryDate } from "@/lib/subscriptions";
 import { NextResponse } from "next/server";
 import {
   DISABLED_ROLE_MENUS_SETTING,
@@ -133,14 +133,15 @@ async function getPortal() {
       });
     }
 
-    const [payment, subscription, trainingPlans, dietPlans, attendanceCount] = await Promise.all([
+    const [payment, subscriptions, trainingPlans, dietPlans, attendanceCount] = await Promise.all([
       db.payment.findUnique({
         where: { gymId_memberId_billingMonth: { gymId, memberId: principal.id, billingMonth } },
         select: { status: true, amountCents: true, expectedCents: true, dueAt: true },
       }),
-      db.clientSubscription.findFirst({
+      db.clientSubscription.findMany({
         where: { gymId, memberId: principal.id },
         select: {
+          memberId: true,
           status: true,
           trialEndsAt: true,
           endAt: true,
@@ -148,12 +149,14 @@ async function getPortal() {
           cancelAt: true,
           plan: { select: { name: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+        take: 1000,
       }),
       db.trainingPlan.count({ where: { gymId, memberId: principal.id } }),
       db.dietPlan.count({ where: { gymId, memberId: principal.id } }),
       db.attendance.count({ where: { gymId, userId: principal.id } }),
     ]);
+    const subscription = latestSubscriptionPerMember(subscriptions)[0] ?? null;
     const expiresAt = subscription
       ? subscriptionExpiryDate(subscription.status, {
           periodEnd: subscription.endAt,

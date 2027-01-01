@@ -64,7 +64,6 @@ type Module =
   | "platform-subscriptions"
   | "membership-plans"
   | "client-subscriptions"
-  | "gym-payments"
   | "monthly-revenue"
   | "gym-platform-plan"
   | "available-memberships"
@@ -119,7 +118,14 @@ const shiftWeekdays = [
   { value: "SATURDAY", label: "Saturday" },
   { value: "SUNDAY", label: "Sunday" },
 ];
-type GymInfo = { id: string; name: string; code: string; slug: string; timezone: string; logoUrl: string | null };
+type GymInfo = {
+  id: string;
+  name: string;
+  code: string;
+  slug: string;
+  timezone: string;
+  logoUrl: string | null;
+};
 type Metrics = {
   gyms?: number;
   admins?: number;
@@ -247,12 +253,26 @@ type Row = {
   status?: string;
   feeId?: string | null;
   fee?: { id: string; name: string; amountCents: number } | null;
+  clientSubscriptions?: Array<{
+    id: string;
+    status: string;
+    expectedAmountMinor: number;
+    plan: {
+      id: string;
+      name: string;
+      amountMinor: number;
+      promotionalAmountMinor: number | null;
+      joiningFeeMinor: number;
+      taxPercentMinor: number;
+      currency: string;
+    };
+  }>;
   title?: string;
   details?: string;
   memberId?: string;
   trainerId?: string | null;
   schedule?: string;
-  member?: { id: string; name: string };
+  member?: { id: string; name: string; memberCode?: string | null; email?: string; phone?: string | null };
   trainer?: { id: string; name: string; trainerCode?: string } | null;
   assignedTrainerId?: string | null;
   assignedTrainer?: { id: string; name: string; trainerCode?: string | null; status?: string } | null;
@@ -265,9 +285,19 @@ type Row = {
   locationVerified?: boolean | null;
   amountCents?: number;
   expectedCents?: number;
+  pendingBalanceCents?: number;
+  paymentType?: "FULL" | "PARTIAL";
+  currency?: string;
+  clientSubscriptionId?: string | null;
+  clientSubscription?: {
+    expectedAmountMinor: number;
+    plan: { id: string; name: string };
+  } | null;
   billingMonth?: string;
   dueAt?: string | null;
   recordedAt?: string;
+  paymentMethod?: string | null;
+  transactionRef?: string | null;
   active?: boolean;
   description?: string;
   enabled?: boolean;
@@ -357,7 +387,6 @@ const roleNavigationGroups: Partial<
         "gym-platform-plan",
         "membership-plans",
         "client-subscriptions",
-        "gym-payments",
         "payments",
         "monthly-revenue",
         "expenditure-management",
@@ -422,7 +451,6 @@ const titles: Record<Module, string> = {
   "platform-subscriptions": "Subscription plans & gym billing",
   "membership-plans": "Gym membership plans",
   "client-subscriptions": "Membership subscriptions",
-  "gym-payments": "Payments & receipts",
   "monthly-revenue": "Monthly Revenue",
   "gym-platform-plan": "Gym platform subscription",
   "available-memberships": "Available memberships",
@@ -480,6 +508,16 @@ function money(cents?: number | null): string {
 function moneyInr(amountMinor?: number | null): string {
   if (typeof amountMinor !== "number") return "—";
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(amountMinor / 100);
+}
+
+function paymentAmount(amountMinor?: number | null, currency = "INR", display: "symbol" | "code" = "symbol"): string {
+  if (typeof amountMinor !== "number") return "—";
+  const normalizedCurrency = currency === "USD" ? "USD" : "INR";
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: normalizedCurrency,
+    currencyDisplay: display,
+  }).format(amountMinor / 100);
 }
 
 function calendarDateForTimeZone(date: Date, timeZone: string): string {
@@ -791,6 +829,7 @@ function SubscriptionPanel({
     paymentMethod: "UPI",
     reference: "",
   });
+  const clientAssignmentInProgress = useRef(false);
 
   useEffect(() => {
     const dialog = membershipPlanDialogRef.current;
@@ -805,10 +844,8 @@ function SubscriptionPanel({
       ? "/api/gym/membership-plans"
       : module === "client-subscriptions"
         ? "/api/gym/client-subscriptions"
-        : module === "gym-payments"
-          ? "/api/gym/payments"
-          : module === "gym-platform-plan"
-            ? "/api/gym/subscription"
+        : module === "gym-platform-plan"
+          ? "/api/gym/subscription"
           : module === "available-memberships"
             ? "/api/member/subscriptions?discovery=true"
             : "/api/member/subscriptions";
@@ -1104,6 +1141,7 @@ function SubscriptionPanel({
 
   async function assignClientMembership(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (clientAssignmentInProgress.current) return;
     const plans = Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : [];
     const plan = plans.find((item) => item.id === clientAssignment.planId);
     if (!clientAssignment.memberId || !plan) {
@@ -1114,10 +1152,11 @@ function SubscriptionPanel({
       onError("Enter the offline payment transaction reference.");
       return;
     }
+    clientAssignmentInProgress.current = true;
     setBusy(true);
     onError("");
     try {
-      await apiRequest("/api/gym/client-subscriptions", "POST", {
+      const response = await apiRequest<{ reused?: boolean }>("/api/gym/client-subscriptions", "POST", {
         memberId: clientAssignment.memberId,
         planId: clientAssignment.planId,
         autoRenew: false,
@@ -1138,13 +1177,16 @@ function SubscriptionPanel({
         paymentMethod: "UPI",
         reference: "",
       });
-      onNotice(clientAssignment.recordOfflinePayment
+      onNotice(response.reused
+        ? "This member already has this plan; no duplicate assignment was created."
+        : clientAssignment.recordOfflinePayment
         ? "Membership assigned and offline payment recorded."
         : "Membership assigned. It remains Pending until payment is confirmed.");
       await reload();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Unable to assign membership.");
     } finally {
+      clientAssignmentInProgress.current = false;
       setBusy(false);
     }
   }
@@ -1155,18 +1197,13 @@ function SubscriptionPanel({
       ? "plans"
       : module === "client-subscriptions"
         ? "subscriptions"
-        : module === "gym-payments"
-          ? "payments"
-          : module === "available-memberships"
-            ? "plans"
-            : null;
+        : module === "available-memberships"
+          ? "plans"
+          : null;
   const records = recordKey && Array.isArray(data?.[recordKey])
     ? data[recordKey] as Array<Record<string, unknown>>
-    : module === "my-subscription" && data
-      ? [
-          ...((Array.isArray(data.subscriptions) ? data.subscriptions : []) as Array<Record<string, unknown>>),
-          ...((Array.isArray(data.payments) ? data.payments : []) as Array<Record<string, unknown>>),
-        ]
+    : module === "my-subscription" && data?.currentSubscription && typeof data.currentSubscription === "object"
+      ? [data.currentSubscription as Record<string, unknown>]
       : [];
   const gymSubscription = data?.subscription && typeof data.subscription === "object"
     ? data.subscription as Record<string, unknown>
@@ -1456,9 +1493,9 @@ function SubscriptionPanel({
           <div className="panel-title-row"><div><span className="card-kicker">CANCELLATION REQUEST</span><h2>Request a membership change</h2></div></div>
           <form className="editor-form" onSubmit={(event) => {
             event.preventDefault();
-            const subscription = (Array.isArray(data?.subscriptions) ? data.subscriptions : []).find(
-              (item) => typeof item === "object" && item !== null,
-            ) as Record<string, unknown> | undefined;
+            const subscription = data?.currentSubscription && typeof data.currentSubscription === "object"
+              ? data.currentSubscription as Record<string, unknown>
+              : undefined;
             if (subscription?.id) void cancel(String(subscription.id));
           }}>
             <label className="field"><span>Reason</span><textarea value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={2000} required /></label>
@@ -1529,13 +1566,13 @@ function SubscriptionPanel({
         ) : (
           <div className="table-scroll">
             <table className={`data-table${module === "membership-plans" ? " membership-plans-table" : ""}`}>
-              <thead><tr><th>Name</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{module === "membership-plans" && <th>Actions</th>}</tr></thead>
+              <thead><tr><th>{module === "client-subscriptions" ? "Member / plan" : "Name"}</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{module === "membership-plans" && <th>Actions</th>}</tr></thead>
               <tbody>
                 {records.map((row, index) => {
                   const plan = row.plan as Record<string, unknown> | undefined;
                   const member = row.member as Record<string, unknown> | undefined;
                   const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
-                  const status = String(row.status ?? row.active === false ? "INACTIVE" : "ACTIVE");
+                  const status = String(row.status ?? (row.active === false ? "INACTIVE" : "ACTIVE"));
                   const membershipPricing = module === "membership-plans" ? membershipPlanPricing(row) : null;
                   const amountMinor = membershipPricing?.membershipPriceMinor ?? Number(row.amountMinor ?? row.amountCents ?? plan?.amountMinor ?? 0);
                   const period = row.endAt ? formatDate(String(row.endAt), timeZone) : row.durationDays ? `${String(row.durationDays)} days` : row.billingCycle ? String(row.billingCycle) : "—";
@@ -1547,7 +1584,14 @@ function SubscriptionPanel({
                     : 0;
                   return (
                     <tr key={String(row.id ?? index)}>
-                      <td><strong className="cell-title">{name}</strong></td>
+                      <td>
+                        {module === "client-subscriptions" ? (
+                          <>
+                            <strong className="cell-title">{String(member?.name ?? "Member")}</strong>
+                            <small className="cell-subtitle">{String(plan?.name ?? "Membership plan")}</small>
+                          </>
+                        ) : <strong className="cell-title">{name}</strong>}
+                      </td>
                       <td><span className={`status-pill ${["ACTIVE", "TRIAL", "PAID"].includes(status) ? "status-good" : "status-muted"}`}><i />{humanize(status)}</span></td>
                       {membershipPricing ? (
                         <td className="amount-cell membership-plan-price-cell">
@@ -1802,6 +1846,8 @@ function DashboardWorkspace({
   const [memberOptions, setMemberOptions] = useState<Row[]>([]);
   const [trainerOptions, setTrainerOptions] = useState<Row[]>([]);
   const [feeOptions, setFeeOptions] = useState<Row[]>([]);
+  const recordsRequestVersion = useRef(0);
+  const saveRecordInProgress = useRef(false);
   const dropdownOptionsCache = useRef(
     new Map<string, { records?: Row[]; expiresAt: number; pending?: Promise<Row[]> }>(),
   );
@@ -1854,9 +1900,10 @@ function DashboardWorkspace({
   }, []);
 
   const loadAttendanceRecords = useCallback(async (range = memberAttendanceRange.current) => {
+    const requestVersion = ++recordsRequestVersion.current;
     const query = `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
     const data = await apiRequest<{ records: Row[] }>(`/api/records/attendance?${query}`);
-    setRecords(data.records);
+    if (requestVersion === recordsRequestVersion.current) setRecords(data.records);
   }, []);
 
   const loadDropdownOptions = useCallback((resource: "members" | "trainers" | "fees") => {
@@ -1910,6 +1957,7 @@ function DashboardWorkspace({
   const loadRecords = useCallback(async (module: Module) => {
     const resource = moduleForResource(module);
     if (!resource) return;
+    const requestVersion = ++recordsRequestVersion.current;
     const needsMembers =
       ["ADMIN", "TRAINER"].includes(principal.role) &&
       ["training", "diets", "attendance", "payments"].includes(module);
@@ -1922,7 +1970,7 @@ function DashboardWorkspace({
     const recordsPromise = principal.role === "ADMIN" && module === "attendance"
       ? loadAttendanceRecords().then(() => null)
       : apiRequest<{ records: Row[] }>(`/api/records/${resource}`).then((result) => {
-          setRecords(result.records);
+          if (requestVersion === recordsRequestVersion.current) setRecords(result.records);
           return result.records;
         });
     const membersPromise = needsMembers
@@ -2109,8 +2157,8 @@ function DashboardWorkspace({
     setNotice("");
     setError("");
     setDraft(
-      module === "payments" && portal?.metrics.billingMonth
-        ? { billingMonth: portal.metrics.billingMonth }
+      module === "payments"
+        ? { billingMonth: portal?.metrics.billingMonth ?? attendanceDateForTimeZone(timeZone).slice(0, 7), paymentType: "FULL" }
         : {},
     );
     setEditing(null);
@@ -2138,7 +2186,8 @@ function DashboardWorkspace({
   async function saveRecord(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault();
     const resource = moduleForResource(active);
-    if (!resource) return false;
+    if (!resource || saveRecordInProgress.current) return false;
+    saveRecordInProgress.current = true;
     setBusy(true);
     setError("");
     setNotice("");
@@ -2151,6 +2200,20 @@ function DashboardWorkspace({
         payload,
       );
       saveSucceeded = true;
+      if (active === "payments" && !editing && response.record?.id) {
+        recordsRequestVersion.current += 1;
+        setRecords((current) => {
+          const updated = [
+            response.record,
+            ...current.filter((record) => record.id !== response.record.id),
+          ];
+          updated.sort((left, right) =>
+            (right.billingMonth ?? "").localeCompare(left.billingMonth ?? "") ||
+            (right.recordedAt ?? "").localeCompare(left.recordedAt ?? ""),
+          );
+          return updated.slice(0, 500);
+        });
+      }
       invalidateDropdownOptions(resource);
       setNotice(editing ? "Changes saved." : "Record added.");
       setEditing(null);
@@ -2170,6 +2233,7 @@ function DashboardWorkspace({
       setError(requestError instanceof Error ? requestError.message : "Could not save this record.");
       return saveSucceeded;
     } finally {
+      saveRecordInProgress.current = false;
       setBusy(false);
     }
   }
@@ -2517,6 +2581,11 @@ function DashboardWorkspace({
                 onUpdate={updateRecord}
                 onDelete={deleteRecord}
                 onViewMemberProfile={(row) => void viewMemberProfile(row.id)}
+                onDownloadReceipt={(row) => {
+                  void downloadPaymentReceipt(row, portal?.gym ?? null).catch((receiptError: unknown) => {
+                    setError(receiptError instanceof Error ? receiptError.message : "Unable to generate the payment receipt.");
+                  });
+                }}
                 onExportError={setError}
               />
             )
@@ -2626,7 +2695,6 @@ function DashboardWorkspace({
             "platform-subscriptions",
             "membership-plans",
             "client-subscriptions",
-            "gym-payments",
             "gym-platform-plan",
             "available-memberships",
             "my-subscription",
@@ -3611,6 +3679,7 @@ function ResourcePanel({
   onUpdate,
   onDelete,
   onViewMemberProfile,
+  onDownloadReceipt,
   onExportError,
 }: {
   module: Module;
@@ -3631,6 +3700,7 @@ function ResourcePanel({
   onUpdate: (resource: string, id: string, payload: unknown) => void;
   onDelete: (resource: string, id: string) => void;
   onViewMemberProfile: (row: Row) => void;
+  onDownloadReceipt: (row: Row) => void;
   onExportError: (message: string) => void;
 }) {
   const [memberSearch, setMemberSearch] = useState("");
@@ -3728,6 +3798,7 @@ function ResourcePanel({
     }
   }
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
+  const canDownloadReceipt = module === "payments" && (admin || role === "USER");
   const canCreate = canManage || (role === "TRAINER" && module === "members");
   const attendanceTotals = module === "attendance" && admin
     ? {
@@ -3751,7 +3822,7 @@ function ResourcePanel({
     diets: "Diet guidance will show up here when it’s assigned.",
     attendance: "Your check-ins will appear here.",
     fees: "Create a fee structure to make membership costs clear.",
-    payments: "No payment records for this billing period yet.",
+    payments: "No payment installments have been recorded yet.",
     offers: "There are no active offers to show right now.",
     equipment: "Equipment details will appear here.",
   };
@@ -3761,7 +3832,7 @@ function ResourcePanel({
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
-            {editorFields(module, members, trainers, fees, draft, onField, Boolean(editing), role, timeZone)}
+            {editorFields(module, members, trainers, fees, records, draft, onField, Boolean(editing), role, timeZone)}
             <button className="button button-primary" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : submitLabel(module)}</button>
           </form>
         </section>
@@ -3818,7 +3889,7 @@ function ResourcePanel({
         </section>
       )}
       {module === "payments" && role === "ADMIN" && (
-        <div className="policy-callout"><span>i</span><p><strong>{currentMonthLabel(timeZone)}</strong> counts a member as paid only when a PAID record covers the full assigned fee. Partial, refunded, overdue, or unrecorded members remain unpaid.</p></div>
+        <div className="policy-callout"><span>i</span><p>Each full or partial payment is kept as a separate history record. The outstanding balance updates after every installment.</p></div>
       )}
       <section className="section-card records-card">
         <div className="panel-title-row">
@@ -3896,7 +3967,7 @@ function ResourcePanel({
               <button className="platform-modal-close" type="button" onClick={closeCreateDialog} disabled={busy} aria-label="Close create form">×</button>
             </header>
             <form onSubmit={(event) => void submitCreateDialog(event)} className="editor-form">
-              {editorFields(module, members, trainers, fees, draft, onField, false, role, timeZone)}
+              {editorFields(module, members, trainers, fees, records, draft, onField, false, role, timeZone)}
               <div className="resource-create-actions">
                 <button className="button button-outline" type="button" onClick={closeCreateDialog} disabled={busy}>Cancel</button>
                 <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : submitLabel(module)}</button>
@@ -3913,19 +3984,19 @@ function ResourcePanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{canManage && <th className="actions-heading">Actions</th>}</tr></thead>
+              <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{(canManage || canDownloadReceipt) && <th className="actions-heading">Actions</th>}</tr></thead>
               <tbody>
                 {filteredRecords.map((row) => (
                   <tr key={row.id}>
                     {tableCells(module, row, role, fees, onUpdate, timeZone)}
-                    {canManage && <td className="row-actions">
-                      {module !== "attendance" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
+                    {(canManage || canDownloadReceipt) && <td className="row-actions">
+                      {module !== "attendance" && module !== "payments" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
                       {module === "members" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
                       {module === "trainer-management" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
                       {module === "members" && <button className="action-button" onClick={() => onViewMemberProfile(row)}>View profile</button>}
                       {module === "fees" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { active: !row.active })}>{row.active ? "Deactivate" : "Activate"}</button>}
                       {module === "offers" && <button className="action-button" onClick={() => onUpdate(resource, row.id, { enabled: !row.enabled })}>{row.enabled ? "Disable" : "Enable"}</button>}
-                      {module === "payments" && row.status !== "PAID" && row.amountCents !== undefined && row.expectedCents !== undefined && row.amountCents >= row.expectedCents && <button className="action-button" onClick={() => onUpdate(resource, row.id, { status: "PAID" })}>Mark paid</button>}
+                      {canDownloadReceipt && <button className="action-button" onClick={() => onDownloadReceipt(row)}>Download Receipt</button>}
                       {["training", "diets", "attendance", "offers", "equipment"].includes(module) && <button className="action-button action-warn" onClick={() => onDelete(resource, row.id)}>Delete</button>}
                     </td>}
                   </tr>
@@ -5231,7 +5302,7 @@ function editorTitle(module: Module, editing: boolean): string {
     diets: "Add diet guidance",
     attendance: "Record a member check-in",
     fees: "Set up a fee structure",
-    payments: "Record a monthly payment",
+    payments: "Record a member payment",
     offers: "Add an offer",
     equipment: "Add gym equipment",
   };
@@ -5243,6 +5314,7 @@ function editorFields(
   members: Row[],
   trainers: Row[],
   fees: Row[],
+  records: Row[],
   draft: Record<string, string>,
   onField: (name: string, value: string) => void,
   editing: boolean,
@@ -5258,6 +5330,57 @@ function editorFields(
   const select = (name: string, label: string, choices: Array<{ id: string; name: string }>, placeholder: string) => (
     <label className="field" key={name}><span>{label}</span><select required value={draft[name] ?? ""} onChange={(event) => onField(name, event.target.value)}><option value="">{placeholder}</option>{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
   );
+  const selectedMember = module === "payments"
+    ? members.find((member) => member.id === draft.memberId)
+    : undefined;
+  const selectedSubscription = selectedMember?.clientSubscriptions?.[0];
+  const selectedFee = fees.find((fee) => fee.id === selectedMember?.feeId);
+  const billingMonth = draft.billingMonth || attendanceDateForTimeZone(timeZone).slice(0, 7);
+  const selectedSubscriptionPayments = selectedMember && selectedSubscription
+    ? records.filter((payment) =>
+        payment.memberId === selectedMember.id &&
+        payment.billingMonth === billingMonth &&
+        payment.status === "PAID" &&
+        (payment.clientSubscriptionId === selectedSubscription.id ||
+          payment.clientSubscription?.plan.id === selectedSubscription.plan.id),
+      )
+    : [];
+  const latestPayment = selectedMember
+    ? selectedSubscription
+      ? records.find((payment) =>
+          payment.memberId === selectedMember.id &&
+          payment.billingMonth === billingMonth &&
+          (payment.clientSubscriptionId === selectedSubscription.id ||
+            payment.clientSubscription?.plan.id === selectedSubscription.plan.id),
+        )
+      : records.find((payment) =>
+          payment.memberId === selectedMember.id &&
+          !payment.clientSubscriptionId &&
+          payment.billingMonth === billingMonth,
+        )
+    : undefined;
+  const planSubtotal = selectedSubscription
+    ? Math.max(
+        0,
+        selectedSubscription.plan.promotionalAmountMinor ?? selectedSubscription.plan.amountMinor,
+      ) + selectedSubscription.plan.joiningFeeMinor
+    : 0;
+  const planExpectedAmount = selectedSubscription
+    ? planSubtotal + Math.round(planSubtotal * selectedSubscription.plan.taxPercentMinor / 100000)
+    : undefined;
+  const assignedExpectedAmount = selectedSubscription
+    ? selectedSubscription.expectedAmountMinor || planExpectedAmount
+    : selectedFee?.amountCents;
+  const expectedPaymentAmount = latestPayment?.expectedCents ?? assignedExpectedAmount;
+  const pendingPaymentAmount = selectedSubscription && expectedPaymentAmount !== undefined
+    ? Math.max(
+        0,
+        expectedPaymentAmount - selectedSubscriptionPayments.reduce(
+          (total, payment) => total + (payment.amountCents ?? 0),
+          0,
+        ),
+      )
+    : latestPayment?.pendingBalanceCents ?? expectedPaymentAmount;
   const presetTitleField = (fieldId: string, options: string[], placeholder: string) => (
     <div className="field" key={`${fieldId}-choice`}>
       <label htmlFor={fieldId}>Title</label>
@@ -5359,10 +5482,44 @@ function editorFields(
     if (!editing) {
       fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
     }
-    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: currentMonthLabel(timeZone) }));
-    fields.push(input("amount", "Amount received", { type: "number", min: "0", step: "0.01", placeholder: "e.g. 49.00" }));
     fields.push(
-      <label className="field" key="status"><span>Payment status</span><select required value={draft.status ?? "PAID"} onChange={(event) => onField("status", event.target.value)}><option value="PAID">Paid in full</option><option value="PARTIAL">Partial</option><option value="OVERDUE">Overdue</option><option value="REFUNDED">Refunded</option></select></label>,
+      <p className="field-hint field-span" key="payment-balance-hint">
+        {selectedMember
+          ? `${selectedSubscription?.plan.name ?? selectedFee?.name ?? "Membership"} · Total ${paymentAmount(expectedPaymentAmount, selectedSubscription?.plan.currency)} · Paid ${paymentAmount(
+              expectedPaymentAmount !== undefined && pendingPaymentAmount !== undefined
+                ? expectedPaymentAmount - pendingPaymentAmount
+                : undefined,
+              selectedSubscription?.plan.currency,
+            )} · Remaining ${paymentAmount(pendingPaymentAmount, selectedSubscription?.plan.currency)}`
+          : "Select a member to see their assigned membership and outstanding balance."}
+      </p>,
+    );
+    fields.push(input("billingMonth", "Billing month", { type: "month", placeholder: billingMonth }));
+    fields.push(input("amount", "Amount received", { type: "number", min: "0.01", step: "0.01", placeholder: "Enter the amount received" }));
+    fields.push(
+      <label className="field" key="paymentType">
+        <span>Payment type</span>
+        <select required value={draft.paymentType ?? "FULL"} onChange={(event) => onField("paymentType", event.target.value)}>
+          <option value="FULL">Full Payment</option>
+          <option value="PARTIAL">Partial Payment</option>
+        </select>
+      </label>,
+    );
+    fields.push(
+      <label className="field" key="paymentMethod">
+        <span>Payment mode</span>
+        <select required value={draft.paymentMethod ?? "CASH"} onChange={(event) => onField("paymentMethod", event.target.value)}>
+          {["CASH", "UPI", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "DEBIT_CARD", "CREDIT_CARD", "CHEQUE", "OTHER"].map((method) => (
+            <option key={method} value={method}>{humanize(method)}</option>
+          ))}
+        </select>
+      </label>,
+    );
+    fields.push(
+      <label className="field" key="transactionRef">
+        <span>Transaction/reference ID (optional)</span>
+        <input maxLength={200} value={draft.transactionRef ?? ""} onChange={(event) => onField("transactionRef", event.target.value)} />
+      </label>,
     );
     fields.push(input("dueAt", "Due date (optional)", { type: "date", required: false }));
   } else if (module === "offers") {
@@ -5370,7 +5527,7 @@ function editorFields(
     fields.push(textarea("description", "Description", "Share the details and eligibility."));
     fields.push(input("startsAt", "Starts (optional)", { type: "datetime-local", required: false }));
     fields.push(input("endsAt", "Ends (optional)", { type: "datetime-local", required: false }));
-    fields.push(<label className="check-field" key="enabled"><input type="checkbox" checked={draft.enabled === "true"} onChange={(event) => onField("enabled", String(event.target.checked))} /><span>Make this offer visible to eligible members</span></label>);
+    fields.push(<label className="check-field" key="enabled"><input type="checkbox" checked={editing ? draft.enabled === "true" : draft.enabled !== "false"} onChange={(event) => onField("enabled", String(event.target.checked))} /><span>Make this offer visible to eligible members</span></label>);
   } else if (module === "equipment") {
     fields.push(input("name", "Equipment name", { placeholder: "e.g. Adjustable bench" }));
     fields.push(textarea("description", "Details", "Add useful notes for members."));
@@ -5429,7 +5586,9 @@ function buildRecordPayload(
       memberId: draft.memberId,
       billingMonth: draft.billingMonth,
       amountCents: Math.round(Number(draft.amount) * 100),
-      status: draft.status || "PAID",
+      paymentType: draft.paymentType || "FULL",
+      paymentMethod: draft.paymentMethod || "CASH",
+      transactionRef: draft.transactionRef?.trim() || null,
       dueAt: draft.dueAt ? dateTimeLocalToISOString(`${draft.dueAt}T12:00`, timeZone) : null,
     };
   }
@@ -5437,7 +5596,7 @@ function buildRecordPayload(
     return {
       title: draft.title,
       description: draft.description ?? "",
-      enabled: draft.enabled === "true",
+      enabled: editing ? draft.enabled === "true" : draft.enabled !== "false",
       startsAt: draft.startsAt ? dateTimeLocalToISOString(draft.startsAt, timeZone) : null,
       endsAt: draft.endsAt ? dateTimeLocalToISOString(draft.endsAt, timeZone) : null,
     };
@@ -5475,7 +5634,13 @@ function editDraft(module: Module, row: Row, timeZone: string): Record<string, s
     return { name: row.name ?? "", amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2), description: row.description ?? "" };
   }
   if (module === "payments") {
-    return { amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2), status: row.status ?? "PARTIAL", dueAt: row.dueAt?.slice(0, 10) ?? "" };
+    return {
+      amount: row.amountCents === undefined ? "" : (row.amountCents / 100).toFixed(2),
+      paymentType: row.paymentType ?? "FULL",
+      paymentMethod: row.paymentMethod ?? "CASH",
+      transactionRef: row.transactionRef ?? "",
+      dueAt: row.dueAt?.slice(0, 10) ?? "",
+    };
   }
   if (module === "offers") {
     return { title: row.title ?? "", description: row.description ?? "", enabled: String(row.enabled ?? false), startsAt: dateTimeInput(row.startsAt, timeZone), endsAt: dateTimeInput(row.endsAt, timeZone) };
@@ -5504,7 +5669,7 @@ function tableHeaders(module: Module, role: Role): string[] {
       ? ["Member", "Member ID", "Gym day", "Checked in", "Checked out", "Duration", "Method", "GPS"]
       : ["Check-in date", "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
-    payments: [...(admin ? ["Member"] : []), "Billing month", "Amount", "Status", "Due date"],
+    payments: [...(admin ? ["Member"] : []), "Membership / month", "Amount paid", "Pending balance", "Type", "Status", "Payment date"],
     offers: ["Offer", "Details", "Validity", "Status"],
     equipment: ["Equipment", "Details"],
   };
@@ -5574,7 +5739,16 @@ function tableCells(
     return <>{nameCell(row.name ?? "Membership")}{<td className="amount-cell">{money(row.amountCents)}<small> / month</small></td>}<td className="details-cell">{row.description || "—"}</td><td>{status(row.active ? "ACTIVE" : "INACTIVE")}</td></>;
   }
   if (module === "payments") {
-    return <>{admin && nameCell(row.member?.name ?? "Member")}<td>{row.billingMonth}</td><td className="amount-cell">{money(row.amountCents)}{row.expectedCents !== undefined && row.amountCents !== row.expectedCents && <small> of {money(row.expectedCents)}</small>}</td><td>{status(row.status, row.status === "PAID" && (row.amountCents ?? 0) >= (row.expectedCents ?? 0))}</td><td>{formatDate(row.dueAt, timeZone)}</td></>;
+    const membership = row.clientSubscription?.plan.name ?? row.fee?.name;
+    return <>
+      {admin && nameCell(row.member?.name ?? "Member")}
+      <td>{membership ?? "Monthly fee"}<small className="cell-subtitle">{row.billingMonth}</small></td>
+      <td className="amount-cell">{paymentAmount(row.amountCents, row.currency)}</td>
+      <td className="amount-cell">{paymentAmount(row.pendingBalanceCents, row.currency)}</td>
+      <td>{row.paymentType === "PARTIAL" ? "Partial" : "Full"}</td>
+      <td>{status(row.status)}</td>
+      <td>{row.recordedAt ? formatDate(row.recordedAt, timeZone) : "—"}</td>
+    </>;
   }
   if (module === "offers") {
     return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt, timeZone) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt, timeZone)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
@@ -5662,6 +5836,170 @@ function downloadFile(blob: Blob, fileName: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadPaymentReceipt(payment: Row, gym: GymInfo | null) {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const document = await PDFDocument.create();
+  const page = document.addPage([595, 842]);
+  const regularFont = await document.embedFont(StandardFonts.Helvetica);
+  const boldFont = await document.embedFont(StandardFonts.HelveticaBold);
+  const pageWidth = 595;
+  const margin = 52;
+  const contentWidth = pageWidth - margin * 2;
+  const red = rgb(0.7, 0.13, 0.14);
+  const ink = rgb(0.06, 0.06, 0.07);
+  const textColor = rgb(0.13, 0.14, 0.16);
+  const muted = rgb(0.4, 0.41, 0.43);
+  const rule = rgb(0.65, 0.65, 0.66);
+  const white = rgb(1, 1, 1);
+  const safeText = (value: string | null | undefined) => {
+    const normalized = (value ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return normalized.replace(/[^\x20-\x7E]/g, "?") || "-";
+  };
+  const fitText = (value: string, font: typeof regularFont, size: number, maxWidth: number) => {
+    const text = safeText(value);
+    if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
+    let trimmed = text;
+    while (trimmed.length > 0 && font.widthOfTextAtSize(`${trimmed}...`, size) > maxWidth) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return `${trimmed.trimEnd()}...`;
+  };
+
+  const drawText = (
+    value: string,
+    x: number,
+    y: number,
+    size = 10,
+    bold = false,
+    color = textColor,
+    maxWidth = contentWidth,
+  ) => {
+    const font = bold ? boldFont : regularFont;
+    page.drawText(fitText(value, font, size, maxWidth), { x, y, size, font, color });
+  };
+  const drawRightText = (
+    value: string,
+    rightX: number,
+    y: number,
+    size = 10,
+    bold = false,
+    color = textColor,
+    maxWidth = rightX - margin,
+  ) => {
+    const font = bold ? boldFont : regularFont;
+    const text = fitText(value, font, size, maxWidth);
+    page.drawText(text, { x: rightX - font.widthOfTextAtSize(text, size), y, size, font, color });
+  };
+  const drawRule = (y: number) => {
+    page.drawLine({ start: { x: margin, y }, end: { x: pageWidth - margin, y }, thickness: 0.7, color: rule });
+  };
+  const recordedAt = payment.recordedAt
+    ? formatDateTimeForTimeZone(payment.recordedAt, gym?.timezone ?? DEFAULT_TIME_ZONE)
+    : "-";
+  const dueAt = payment.dueAt
+    ? formatDate(payment.dueAt, gym?.timezone ?? DEFAULT_TIME_ZONE)
+    : "-";
+  const membershipName = payment.clientSubscription?.plan.name ?? payment.fee?.name ?? "Membership";
+  const membershipDescription = `${membershipName} - ${payment.billingMonth ?? "Membership payment"}`;
+  const receiptDate = recordedAt;
+  const gymName = gym?.name ?? "Gym";
+  const initials = safeText(
+    gymName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0])
+      .join("")
+      .toUpperCase(),
+  );
+
+  page.drawRectangle({ x: 0, y: 836, width: pageWidth, height: 6, color: red });
+  page.drawRectangle({ x: 402, y: 807, width: 193, height: 24, color: red });
+  page.drawLine({
+    start: { x: 458, y: 831 },
+    end: { x: 542, y: 740 },
+    thickness: 28,
+    color: ink,
+  });
+  page.drawCircle({ x: 75, y: 779, size: 25, color: ink });
+  const initialsWidth = boldFont.widthOfTextAtSize(initials, 12);
+  page.drawText(initials, {
+    x: 75 - initialsWidth / 2,
+    y: 775,
+    size: 12,
+    font: boldFont,
+    color: white,
+  });
+  drawText(gymName, 112, 787, 17, true, ink, 250);
+  drawText(`Gym ID: ${gym?.code ?? "-"}`, 112, 769, 9, false, muted, 250);
+  drawText(`Workspace: ${gym?.slug ?? "-"}`, 112, 755, 9, false, muted, 250);
+  drawText(`Timezone: ${gym?.timezone ?? DEFAULT_TIME_ZONE}`, 112, 741, 9, false, muted, 250);
+
+  drawText("Payment Receipt", margin, 684, 36, true, red, 290);
+  drawRightText(`Receipt No: ${payment.id}`, pageWidth - margin, 704, 9);
+  drawRightText(`Receipt Date: ${receiptDate}`, pageWidth - margin, 689, 9);
+  drawRightText(`Due Date: ${dueAt}`, pageWidth - margin, 674, 9);
+
+  drawText("BILL TO", margin, 628, 12, true, ink);
+  drawText(payment.member?.name ?? "Member", margin, 606, 12, true);
+  drawRightText(`Member ID: ${payment.member?.memberCode ?? "-"}`, pageWidth - margin, 606, 10);
+  drawText(`Email: ${payment.member?.email ?? "-"}`, margin, 587, 9, false, muted, 230);
+  drawRightText(`Phone: ${payment.member?.phone ?? "-"}`, pageWidth - margin, 587, 9, false, muted, 210);
+  drawRule(568);
+
+  const tableY = 524;
+  const tableHeight = 28;
+  page.drawRectangle({ x: margin + 12, y: tableY, width: contentWidth - 24, height: tableHeight, color: red });
+  page.drawCircle({ x: margin + 12, y: tableY + tableHeight / 2, size: tableHeight / 2, color: red });
+  page.drawCircle({ x: pageWidth - margin - 12, y: tableY + tableHeight / 2, size: tableHeight / 2, color: red });
+  drawText("No", margin + 17, tableY + 9, 10, true, white, 25);
+  drawText("Description", margin + 56, tableY + 9, 10, true, white, 215);
+  drawText("Qty", 347, tableY + 9, 10, true, white, 35);
+  drawText("Price", 383, tableY + 9, 10, true, white, 60);
+  drawRightText("Total", pageWidth - margin - 18, tableY + 9, 10, true, white);
+  drawText("1", margin + 18, 486, 10);
+  drawText(membershipDescription, margin + 56, 486, 10, false, textColor, 215);
+  drawText("1", 347, 486, 10);
+  drawText(paymentAmount(payment.amountCents, payment.currency, "code"), 383, 486, 9, false, textColor, 65);
+  drawRightText(paymentAmount(payment.amountCents, payment.currency, "code"), pageWidth - margin - 18, 486, 9, false, textColor, 70);
+  drawRule(466);
+
+  drawText("PAYMENT DETAILS", margin, 438, 12, true, ink);
+  drawText("Payment date", margin, 416, 9, true, muted);
+  drawText(receiptDate, margin, 401, 9, false, textColor, 220);
+  drawText("Payment method", margin, 381, 9, true, muted);
+  drawText(payment.paymentMethod ? humanize(payment.paymentMethod) : "-", margin, 366, 9, false, textColor, 220);
+  drawText("Reference ID", margin, 346, 9, true, muted);
+  drawText(payment.transactionRef ?? "-", margin, 331, 9, false, textColor, 220);
+  drawText(`Status: ${payment.status ? humanize(payment.status) : "-"}`, margin, 310, 9, true, textColor, 220);
+
+  const summaryX = 310;
+  drawText("Total membership fee", summaryX, 416, 9, false, textColor, 145);
+  drawRightText(paymentAmount(payment.expectedCents, payment.currency, "code"), pageWidth - margin, 416, 9, false, textColor, 118);
+  drawText("Payment type", summaryX, 397, 9, false, textColor, 145);
+  drawRightText(payment.paymentType === "PARTIAL" ? "Partial" : "Full", pageWidth - margin, 397, 9);
+  page.drawRectangle({ x: summaryX, y: 360, width: pageWidth - margin - summaryX, height: 26, color: red });
+  drawText("AMOUNT PAID", summaryX + 10, 369, 9, true, white, 110);
+  drawRightText(paymentAmount(payment.amountCents, payment.currency, "code"), pageWidth - margin - 10, 369, 10, true, white, 118);
+  drawText("Pending balance", summaryX, 342, 9, false, textColor, 145);
+  drawRightText(paymentAmount(payment.pendingBalanceCents, payment.currency, "code"), pageWidth - margin, 342, 9, true, textColor, 118);
+
+  drawRule(285);
+  drawText("PAYMENT NOTE", margin, 260, 10, true, ink);
+  drawText("This receipt confirms the payment recorded above.", margin, 243, 9, false, muted, 230);
+  drawText("Any remaining balance is due according to your membership plan.", margin, 229, 9, false, muted, 230);
+  drawText(`Thank you for choosing ${gymName}.`, 315, 249, 10, true, ink, 228);
+  drawText("Stay strong and healthy!", 315, 231, 10, true, ink, 228);
+  page.drawRectangle({ x: 0, y: 0, width: pageWidth, height: 6, color: red });
+
+  const bytes = await document.save();
+  downloadFile(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), `payment-receipt-${payment.id}.pdf`);
 }
 
 function downloadCsv(headers: string[], rows: unknown[][], fileName: string) {
@@ -6665,7 +7003,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "client-subscriptions") return "Assign membership plans to gym members and manage subscription access.";
   if (module === "trainer-attendance") return "Check in and out, review your attendance history, and track your working hours for a selected date range.";
   if (module === "trainer-management") return "Create Trainer accounts for your gym, update their details, and manage access.";
-  if (module === "payments") return role === "USER" ? "A transparent record of your monthly membership." : "Manual payment records, with monthly status derived from the assigned fee.";
+  if (module === "payments") return role === "USER" ? "A transparent history of membership payments and remaining balances." : "Record full or partial member payments and track each installment.";
   if (module === "attendance") return role === "USER" ? "Your check-ins, in your gym’s local time." : role === "ADMIN" ? "Switch between member and trainer attendance to monitor your gym." : "A quick view of gym check-ins and daily momentum.";
   if (module === "platform") return "Set up gyms and keep platform accounts in the right hands.";
   if (module === "gym-settings") return "View your gym name and manage the timezone and member-facing logo.";
@@ -6685,7 +7023,7 @@ function recordHeading(module: Module, count: number): string {
   if (module === "diets") return "Diet guidance";
   if (module === "attendance") return "Check-in history";
   if (module === "fees") return "Membership fees";
-  if (module === "payments") return "Monthly payment records";
+  if (module === "payments") return "Payment history";
   if (module === "offers") return "Offers";
   return "Gym equipment";
 }
@@ -6796,8 +7134,4 @@ function firstName(name: string): string {
 function greeting(timeZone = DEFAULT_TIME_ZONE): string {
   const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
   return hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
-}
-
-function currentMonthLabel(timeZone = DEFAULT_TIME_ZONE): string {
-  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone }).format(new Date());
 }

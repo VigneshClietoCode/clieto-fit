@@ -8,7 +8,6 @@ export const ROLE_MENUS = {
     { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
     { id: "membership-plans", label: "Membership plans", icon: "▦" },
     { id: "client-subscriptions", label: "Membership subscriptions", icon: "▤" },
-    { id: "gym-payments", label: "Payments & receipts", icon: "＄" },
     { id: "monthly-revenue", label: "Monthly Revenue", icon: "▤" },
     { id: "expenditure-management", label: "Expenditure Management", icon: "◫" },
     { id: "training", label: "Training plans", icon: "↗" },
@@ -55,6 +54,7 @@ const validDisabledMenuKeys = new Set([
   ...Object.entries(ROLE_MENUS).flatMap(([role, items]) =>
     items.map((item) => `${role}:${item.id}`),
   ),
+  "ADMIN:gym-payments",
   "USER:fees",
 ]);
 

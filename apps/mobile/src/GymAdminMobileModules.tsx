@@ -525,55 +525,6 @@ function ClientSubscriptions(props: MobileModuleProps) {
   </Page>;
 }
 
-function GymPayments(props: MobileModuleProps) {
-  const { busy, act } = useAction(props);
-  const [draft, setDraft] = useState({ memberId: "", amount: "", method: "UPI", reference: "" });
-  const [members, setMembers] = useState<Row[]>([]);
-  const payments = asRows(props.data?.payments);
-  useEffect(() => {
-    let active = true;
-    requestMobileApi<{ records?: Row[] }>(props.token, "/api/records/members")
-      .then((result) => {
-        if (active) setMembers((result.records ?? []).filter((member) => member.status === "ACTIVE"));
-      })
-      .catch((error: unknown) => {
-        if (active) props.onError(error instanceof Error ? error.message : "Unable to load members.");
-      });
-    return () => { active = false; };
-  }, [props.token, props.onError]);
-  const recordPayment = () => {
-    const amountMinor = Math.round(Number(draft.amount) * 100);
-    if (!draft.memberId.trim() || amountMinor <= 0 || !draft.reference.trim()) return props.onError("Member ID, positive amount, and transaction reference are required.");
-    void act(() => requestMobileApi(props.token, "/api/gym/payments", {
-      method: "POST",
-      body: { memberId: draft.memberId.trim(), amountMinor, paymentMethod: draft.method, reference: draft.reference.trim() },
-    }), "Offline payment recorded and receipt created.");
-    setDraft({ memberId: "", amount: "", method: "UPI", reference: "" });
-  };
-  return <Page>
-    <Heading title="Payments & receipts" detail="View transactions and record offline payments." />
-    <Card title="Record offline payment">
-      {members.length ? (
-        <Choice
-          label="Member"
-          value={draft.memberId || String(members[0].id)}
-          options={members.map((member) => String(member.id))}
-          optionLabels={members.map((member) => `${text(member.name)} · ${text(member.email)}`)}
-          onChange={(memberId) => setDraft({ ...draft, memberId })}
-        />
-      ) : <Text style={styles.muted}>No active members available.</Text>}
-      <Field label="Amount (INR)" value={draft.amount} onChange={(amount) => setDraft({ ...draft, amount })} keyboardType="numeric" />
-      <Choice label="Payment method" value={draft.method} options={["UPI", "CASH", "CARD", "NET_BANKING", "WALLET", "BANK_TRANSFER"]} onChange={(method) => setDraft({ ...draft, method })} />
-      <Field label="Transaction reference" value={draft.reference} onChange={(reference) => setDraft({ ...draft, reference })} />
-      <Action label={busy ? "Recording…" : "Record payment"} disabled={busy || !members.length} onPress={recordPayment} />
-    </Card>
-    <Card title={`Transactions (${payments.length})`}>
-      {payments.map((payment) => <RecordCard key={String(payment.id)} title={text(nested(payment, "member").name, "Member")} detail={`${inr(payment.amountMinor)} · ${text(payment.paymentMethod)} · ${text(payment.offlineReference ?? payment.gatewayOrderId, "No reference")}`} meta={`${text(payment.status)} · ${text(payment.confirmedAt ?? payment.createdAt)}`} />)}
-      {!payments.length ? <Text style={styles.muted}>No payment transactions found.</Text> : null}
-    </Card>
-  </Page>;
-}
-
 function PlatformPlan(props: MobileModuleProps) {
   const subscription = asObject(props.data?.subscription);
   const plan = nested(subscription, "plan");
@@ -1086,8 +1037,6 @@ export function GymAdminMobileModule(props: MobileModuleProps): React.ReactEleme
       return <MembershipPlans {...props} />;
     case "client-subscriptions":
       return <ClientSubscriptions {...props} />;
-    case "gym-payments":
-      return <GymPayments {...props} />;
     case "gym-platform-plan":
       return <PlatformPlan {...props} />;
     case "monthly-revenue":

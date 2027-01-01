@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { addDays } from "@/lib/subscriptions";
+import { addDays, calculateGymMembershipCharge } from "@/lib/subscriptions";
 
 type RouteContext = { params: Promise<{ subscriptionId: string }> };
 
@@ -31,10 +31,16 @@ async function subscriptionAction(request: Request, context: RouteContext) {
     if (input.action === "renew") {
       const base = existing.endAt && existing.endAt > new Date() ? existing.endAt : new Date();
       const endAt = addDays(base, existing.plan.durationDays);
+      const charge = calculateGymMembershipCharge(
+        existing.plan.promotionalAmountMinor ?? existing.plan.amountMinor,
+        existing.plan.joiningFeeMinor,
+        existing.plan.taxPercentMinor,
+      );
       const updated = await db.clientSubscription.update({
         where: { id: existing.id },
         data: {
           status: "ACTIVE",
+          expectedAmountMinor: charge.amountMinor,
           startAt: input.startAt ?? base,
           endAt,
           graceEndsAt: existing.plan.gracePeriodDays > 0 ? addDays(endAt, existing.plan.gracePeriodDays) : null,
@@ -92,9 +98,18 @@ async function subscriptionAction(request: Request, context: RouteContext) {
       where: { id: input.planId, gymId: principal.gymId, active: true },
     });
     if (!plan) throw new ApiError("Active membership plan not found.", 404);
+    const charge = calculateGymMembershipCharge(
+      plan.promotionalAmountMinor ?? plan.amountMinor,
+      plan.joiningFeeMinor,
+      plan.taxPercentMinor,
+    );
     const updated = await db.clientSubscription.update({
       where: { id: existing.id },
-      data: { planId: plan.id, endAt: addDays(existing.endAt ?? new Date(), plan.durationDays - existing.plan.durationDays) },
+      data: {
+        planId: plan.id,
+        expectedAmountMinor: charge.amountMinor,
+        endAt: addDays(existing.endAt ?? new Date(), plan.durationDays - existing.plan.durationDays),
+      },
     });
     await db.subscriptionHistory.create({
       data: { billingLevel: "GYM_CLIENT", clientSubscriptionId: existing.id, actorId: principal.id, eventType: input.action === "upgrade" ? "SUBSCRIPTION_UPGRADED" : "SUBSCRIPTION_DOWNGRADED", fromStatus: existing.status, toStatus: updated.status },
