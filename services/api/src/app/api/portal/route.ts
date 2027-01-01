@@ -96,15 +96,16 @@ async function getPortal() {
     }
 
     if (principal.role === "TRAINER") {
-      const [members, trainingPlans] = await Promise.all([
+      const [members, trainingPlans, assignedMembers] = await Promise.all([
         db.user.count({ where: { gymId, role: "USER", status: "ACTIVE" } }),
         db.trainingPlan.count({ where: { gymId } }),
+        db.user.count({ where: { gymId, role: "USER", assignedTrainerId: principal.id } }),
       ]);
       return NextResponse.json({
         user: principal,
         gym,
         disabledMenus,
-        metrics: { members, trainingPlans },
+        metrics: { members, trainingPlans, assignedMembers },
       });
     }
 

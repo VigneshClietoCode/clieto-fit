@@ -1,0 +1,8 @@
+ALTER TABLE "GymMembershipPlan"
+  ADD COLUMN "accessType" TEXT NOT NULL DEFAULT 'FULL_ACCESS',
+  ADD COLUMN "gymAccessTiming" TEXT NOT NULL DEFAULT 'ALL_DAY',
+  ADD COLUMN "weeklyAccess" TEXT NOT NULL DEFAULT 'ALL_DAYS',
+  ADD COLUMN "accessDays" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  ADD COLUMN "personalTrainingIncluded" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "groupClassesIncluded" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "lockerAccessIncluded" BOOLEAN NOT NULL DEFAULT false;
