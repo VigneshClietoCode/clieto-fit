@@ -511,6 +511,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .alert button { margin-left: auto; color: inherit; background: transparent; border: 0; font-size: 18px; cursor: pointer; }
 .alert-error { color: #8f514a; background: #fff2ef; border: 1px solid #f1d9d4; }
 .alert-success { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+.alert-error[role="alert"], .form-error[role="alert"], .assigned-error[role="alert"] {
+  position: fixed;
+  z-index: 1000;
+  top: 50%;
+  left: 50%;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  margin: 0;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, .2), 0 0 0 100vmax rgba(18, 18, 18, .34);
+  transform: translate(-50%, -50%);
+}
+.form-error[role="alert"] { display: flex; align-items: center; color: #8f514a; background: #fff2ef; border: 1px solid #f1d9d4; }
+.assigned-error[role="alert"] { display: flex; align-items: center; }
 .module-chunk-loading { min-height: 220px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .portal-loading-screen { position: relative; isolation: isolate; min-height: 100vh; min-height: 100svh; display: grid; place-items: center; overflow: hidden; padding: 24px; color: #fff; background: #09090b; }
 .portal-loading-video { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; filter: saturate(.82) brightness(.65); }
@@ -1105,6 +1123,8 @@ html[data-theme="dark"] .policy-callout strong,
 html[data-theme="dark"] .policy-callout > span { color: #fdba74; }
 html[data-theme="dark"] .alert-success { color: #fdba74; background: #211811; border-color: #4a2a16; }
 html[data-theme="dark"] .alert-error { color: #fca5a5; background: #2b1717; border-color: #5a2929; }
+html[data-theme="dark"] .form-error[role="alert"],
+html[data-theme="dark"] .assigned-error[role="alert"] { color: #fca5a5; background: #2b1717; border-color: #5a2929; }
 html[data-theme="dark"] .status-good,
 html[data-theme="dark"] .status-muted,
 html[data-theme="dark"] .assigned-badge { color: #fdba74; background: #2a1c13; }
