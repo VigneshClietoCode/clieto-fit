@@ -553,6 +553,7 @@ model GymMembershipPlan {
   billingCycle       String
   durationDays       Int
   amountMinor        Int
+  joiningFeeMinor    Int      @default(0)
   currency           String   @default("INR")
   taxPercentMinor    Int      @default(0)
   trialDays          Int      @default(0)

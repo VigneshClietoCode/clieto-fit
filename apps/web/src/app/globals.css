@@ -253,6 +253,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .membership-plan-options-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .membership-plan-day-picker, .membership-plan-benefits { grid-column: 1 / -1; min-width: 0; padding: 0; margin: 0; border: 0; }
 .membership-plan-day-picker > legend, .membership-plan-benefits > legend { margin-bottom: 5px; }
+.membership-plan-active-toggle { grid-column: 1 / -1; }
 .membership-plan-days-grid, .membership-plan-benefits-grid { display: grid; gap: 0 12px; }
 .membership-plan-days-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .membership-plan-benefits-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -297,8 +298,35 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .record-count { padding: 5px 9px; color: #849087; background: #f4f6f3; border-radius: 20px; font-size: 10px; }
 .table-scroll { width: 100%; overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; text-align: left; }
-.membership-plans-table { min-width: 790px; }
+.membership-plans-table { min-width: 1000px; }
 .membership-plan-summary-cell { min-width: 230px !important; }
+.membership-plan-price-cell { min-width: 200px !important; }
+.membership-plan-price-cell small { display: block; margin-top: 4px; }
+.member-membership-intro { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+.member-membership-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: stretch; gap: 12px; padding: 18px 20px 20px; }
+.member-membership-card { min-width: 0; display: flex; flex-direction: column; gap: 13px; padding: 18px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.member-membership-card-header { display: grid; justify-items: start; gap: 4px; }
+.member-membership-card-header h3 { margin: 0 0 5px; color: var(--ink); font: 700 15px Manrope, "Segoe UI", sans-serif; }
+.member-membership-price { color: var(--ink); font-size: 24px; line-height: 1.2; }
+.member-membership-card-header > small { color: var(--muted); font-size: 10px; }
+.member-membership-validity { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+.member-membership-divider { border-top: 1px solid var(--line); }
+.member-membership-details { display: grid; gap: 8px; }
+.member-membership-details h4 { margin: 0; color: var(--ink); font-size: 11px; }
+.member-membership-details ul { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.member-membership-details li { display: grid; grid-template-columns: 15px minmax(0, 1fr); align-items: start; gap: 7px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.member-membership-benefit-included > span:first-child { color: #16a34a; font-weight: 700; }
+.member-membership-benefit-excluded > span:first-child { color: #a1a1aa; }
+.member-membership-renewal { display: flex; justify-content: space-between; gap: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 10px; }
+.member-membership-renewal > span { color: var(--muted); }
+.member-membership-renewal > strong { color: var(--ink); }
+.member-membership-total { display: grid; gap: 7px; padding: 11px 0 0; margin: auto 0 0; border-top: 1px solid var(--line); }
+.member-membership-total > div { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; }
+.member-membership-total dt { color: var(--muted); }
+.member-membership-total dd { margin: 0; color: var(--ink); font-weight: 600; }
+.member-membership-total-due { padding-top: 7px; border-top: 1px solid var(--line); }
+.member-membership-total-due dt, .member-membership-total-due dd { color: var(--ink); font-size: 12px; font-weight: 700; }
+.member-membership-choose { width: 100%; min-height: 38px; }
 .data-table th { padding: 11px 16px; color: #8a968e; background: #fafbf9; border-top: 1px solid #f0f2ef; border-bottom: 1px solid #edf0ed; font-size: 9px; font-weight: 700; letter-spacing: .55px; text-transform: uppercase; white-space: nowrap; }
 .data-table td { min-width: 90px; padding: 13px 16px; color: #627067; border-bottom: 1px solid #f0f2ef; font-size: 11px; vertical-align: middle; }
 .data-table tbody tr:last-child td { border-bottom: 0; }
@@ -322,6 +350,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .inline-select { max-width: 180px; padding: 6px; color: #3f3f46; border: 1px solid #e4e4e7; border-radius: 6px; background: #fff; font-size: 10px; }
 .actions-heading { text-align: right; }
 .row-actions { min-width: 130px !important; text-align: right; white-space: nowrap; }
+.membership-plan-actions { min-width: 175px !important; }
+.membership-plan-actions > div { display: flex; justify-content: flex-end; gap: 8px; }
+.membership-plan-actions .action-button { margin-left: 0; }
+.membership-plan-actions .action-button:disabled { opacity: .5; cursor: not-allowed; }
+.membership-plan-actions > .cell-subtitle { white-space: normal; }
 .action-button { padding: 5px 7px; margin-left: 4px; color: #c2410c; background: transparent; border: 0; border-radius: 5px; font-size: 9px; font-weight: 700; cursor: pointer; }
 .action-button:hover { background: #fff7ed; }
 .action-warn { color: #a36f53; }
@@ -458,9 +491,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .resource-create-dialog { width: min(100% - 32px, 680px); }
 .resource-create-dialog .editor-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .membership-plan-dialog { width: min(100% - 32px, 760px); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
-.membership-plan-dialog .membership-plan-dialog-form { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px 12px; }
-.membership-plan-dialog .membership-plan-dialog-form > .membership-plan-main-field { grid-column: span 3; }
-.membership-plan-dialog .membership-plan-dialog-form > .membership-plan-compact-field { grid-column: span 2; }
+.membership-plan-dialog .membership-plan-dialog-form { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px 12px; }
+.membership-plan-dialog .membership-plan-dialog-form > .membership-plan-main-field { grid-column: span 6; }
+.membership-plan-dialog .membership-plan-dialog-form > .membership-plan-compact-field { grid-column: span 3; }
 .membership-plan-dialog .membership-plan-dialog-form > .field-span,
 .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-options { grid-column: 1 / -1; }
 .shift-create-dialog .editor-form > .field-span { grid-column: 1 / -1; }
@@ -717,8 +750,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .shift-assignment-controls .button { width: 100%; }
   .shift-management-actions { justify-content: flex-start; }
   .records-card > .panel-title-row { padding: 15px 14px 0; }
+  .member-membership-grid { grid-template-columns: 1fr; padding: 14px; }
   .data-table { min-width: 620px; }
-  .membership-plans-table { min-width: 790px; }
+  .membership-plans-table { min-width: 1000px; }
   .trainer-roster-table { min-width: 520px; }
   .trainer-roster-admin-table { min-width: 640px; }
   .data-table td { padding: 12px 11px; }

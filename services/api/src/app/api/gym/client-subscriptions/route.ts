@@ -4,6 +4,7 @@ import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } fr
 import { db, withDatabaseRoute } from "@/lib/db";
 import {
   addDays,
+  calculateGymMembershipCharge,
   clientSubscriptionStatusForAssignment,
   generateInvoiceNumber,
 } from "@/lib/subscriptions";
@@ -14,7 +15,7 @@ const createSchema = z.object({
   startAt: z.coerce.date().optional(),
   autoRenew: z.boolean().default(false),
   offlinePayment: z.object({
-    amountMinor: z.number().int().nonnegative().max(100_000_000),
+    amountMinor: z.number().int().nonnegative().max(200_000_000),
     paymentMethod: z.enum(["UPI", "CASH", "CARD", "NET_BANKING", "WALLET", "BANK_TRANSFER"]),
     reference: z.string().trim().min(1).max(200),
   }).optional(),
@@ -60,10 +61,17 @@ async function createSubscription(request: Request) {
     const startAt = input.startAt ?? new Date();
     const endAt = addDays(startAt, plan.durationDays);
     const now = new Date();
-    const calculatedAmount = plan.promotionalAmountMinor ?? plan.amountMinor;
-    const taxMinor = Math.round(calculatedAmount * plan.taxPercentMinor / 100000);
-    if (input.offlinePayment && input.offlinePayment.amountMinor + taxMinor !== calculatedAmount + taxMinor) {
-      throw new ApiError("Offline payment amount must match the server-calculated payable amount.", 400);
+    const membershipPriceMinor = plan.promotionalAmountMinor ?? plan.amountMinor;
+    const charge = calculateGymMembershipCharge(
+      membershipPriceMinor,
+      plan.joiningFeeMinor,
+      plan.taxPercentMinor,
+    );
+    if (input.offlinePayment && input.offlinePayment.amountMinor !== charge.subtotalMinor) {
+      throw new ApiError(
+        "Offline payment must match the membership price plus joining fee, before tax.",
+        400,
+      );
     }
     const subscription = await db.$transaction(async (transaction) => {
       await transaction.clientSubscription.updateMany({
@@ -96,8 +104,8 @@ async function createSubscription(request: Request) {
             gymId: principal.gymId!,
             memberId: member.id,
             clientSubscriptionId: created.id,
-            amountMinor: calculatedAmount,
-            taxMinor,
+            amountMinor: charge.subtotalMinor,
+            taxMinor: charge.taxMinor,
             currency: plan.currency,
             status: "PAID",
             paymentMethod: input.offlinePayment.paymentMethod,
@@ -110,8 +118,8 @@ async function createSubscription(request: Request) {
             transactionId: transactionRecord.id,
             invoiceNumber: generateInvoiceNumber(),
             billingLevel: "GYM_CLIENT",
-            amountMinor: calculatedAmount,
-            taxMinor,
+            amountMinor: charge.subtotalMinor,
+            taxMinor: charge.taxMinor,
             currency: plan.currency,
           },
         });
