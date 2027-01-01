@@ -3622,6 +3622,7 @@ function ResourcePanel({
   }
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
   const canCreate = canManage || (role === "TRAINER" && module === "members");
+  const usesCreateDialog = admin || (role === "TRAINER" && module === "training");
   const attendanceTotals = module === "attendance" && admin
     ? {
         visits: records.length,
@@ -3650,7 +3651,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canCreate && module !== "attendance" && !(admin && !editing) && (
+      {canCreate && module !== "attendance" && !(usesCreateDialog && !editing) && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -3716,7 +3717,7 @@ function ResourcePanel({
       <section className="section-card records-card">
         <div className="panel-title-row">
           <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          {admin && canCreate && module !== "attendance" && !editing ? (
+          {usesCreateDialog && canCreate && module !== "attendance" && !editing ? (
             <button
               className="button button-primary"
               type="button"
@@ -3767,7 +3768,7 @@ function ResourcePanel({
             </div>
           </div>
         )}
-        {admin && canCreate && module !== "attendance" && (
+        {usesCreateDialog && canCreate && module !== "attendance" && (
           <dialog
             ref={createDialogRef}
             className="platform-modal-card resource-create-dialog"
