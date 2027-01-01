@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { logoDirectory } from "@/lib/branding-storage";
+import { isSafeGymAdminMediaStorageKey, logoDirectory } from "@/lib/branding-storage";
 import { memberPhotoDirectory } from "@/lib/member-photo-storage";
 
 type MediaArea = "logos" | "member-photos" | "profile-picture";
@@ -54,6 +54,19 @@ function getBucket(): MediaBucket {
   return bucket;
 }
 
+export function getR2MediaStorageKeys(area: MediaArea, key: string): string[] {
+  const legacyKey = `${area}/${key}`;
+  if ((area === "logos" || area === "profile-picture") && isSafeGymAdminMediaStorageKey(key)) {
+    const separator = key.indexOf("/");
+    const adminFolder = key.slice(0, separator);
+    const fileName = key.slice(separator + 1);
+    const folder = area === "logos" ? "logo" : "Profile Picture";
+    const currentKey = `${adminFolder}/${folder}/${fileName}`;
+    return currentKey === legacyKey ? [currentKey] : [currentKey, legacyKey];
+  }
+  return [legacyKey];
+}
+
 export async function storeMedia(
   area: MediaArea,
   key: string,
@@ -61,7 +74,8 @@ export async function storeMedia(
   contentType: string,
 ): Promise<void> {
   if (isCloudflareWorker()) {
-    await getBucket().put(`${area}/${key}`, bytes, { httpMetadata: { contentType } });
+    const [storageKey] = getR2MediaStorageKeys(area, key);
+    await getBucket().put(storageKey, bytes, { httpMetadata: { contentType } });
     return;
   }
 
@@ -76,8 +90,12 @@ export async function readStoredMedia(
   key: string,
 ): Promise<ArrayBuffer | null> {
   if (isCloudflareWorker()) {
-    const object = await getBucket().get(`${area}/${key}`);
-    return object ? object.arrayBuffer() : null;
+    const bucket = getBucket();
+    for (const storageKey of getR2MediaStorageKeys(area, key)) {
+      const object = await bucket.get(storageKey);
+      if (object) return object.arrayBuffer();
+    }
+    return null;
   }
 
   try {
@@ -100,7 +118,10 @@ export async function readStoredMedia(
 
 export async function deleteStoredMedia(area: MediaArea, key: string): Promise<void> {
   if (isCloudflareWorker()) {
-    await getBucket().delete(`${area}/${key}`);
+    const bucket = getBucket();
+    for (const storageKey of getR2MediaStorageKeys(area, key)) {
+      await bucket.delete(storageKey);
+    }
     return;
   }
 
