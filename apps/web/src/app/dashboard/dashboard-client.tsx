@@ -2588,7 +2588,11 @@ function DashboardWorkspace({
             />
           )}
           {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
-            <GymAdminProfilePage profile={adminProfile} onSaved={setAdminProfile} />
+            <GymAdminProfilePage
+              profile={adminProfile}
+              gymCode={portal?.gym?.code ?? ""}
+              onSaved={setAdminProfile}
+            />
           )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
@@ -2617,9 +2621,11 @@ function DashboardWorkspace({
 
 function GymAdminProfilePage({
   profile: initialProfile,
+  gymCode,
   onSaved,
 }: {
   profile: GymAdminProfileResponse;
+  gymCode: string;
   onSaved: (profile: GymAdminProfileResponse) => void;
 }) {
   const [profile, setProfile] = useState(initialProfile);
@@ -2755,7 +2761,7 @@ function GymAdminProfilePage({
           <span className="card-kicker">PERSONAL INFORMATION</span>
           <h2>Your profile</h2>
           <div className="profile-fields-grid">
-            <label className="field"><span>Gym ID</span><input value={profile.profile.memberId} readOnly /></label>
+            <label className="field"><span>Gym ID</span><input value={gymCode} readOnly /></label>
             <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
