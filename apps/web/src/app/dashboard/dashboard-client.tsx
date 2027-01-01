@@ -139,7 +139,14 @@ type Metrics = {
   dietPlans?: number;
   attendanceCount?: number;
 };
-type PortalData = { user: Principal; gym?: GymInfo; metrics: Metrics; disabledMenus: string[] };
+type SubscriptionSummary = { status: string; planName: string; expiresAt: string | null };
+type PortalData = {
+  user: Principal;
+  gym?: GymInfo;
+  subscription?: SubscriptionSummary | null;
+  metrics: Metrics;
+  disabledMenus: string[];
+};
 type AttendanceSessionRecord = {
   id: string;
   localDate: string;
@@ -492,6 +499,16 @@ function formatDate(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(date);
+}
+
+function subscriptionRemainingLabel(expiresAt: string | null | undefined, now: Date): string {
+  if (!expiresAt) return "No expiry date";
+  const expiryTime = new Date(expiresAt).getTime();
+  if (Number.isNaN(expiryTime)) return "Expiry date unavailable";
+  const remainingMilliseconds = expiryTime - now.getTime();
+  if (remainingMilliseconds <= 0) return "Expired";
+  const daysRemaining = Math.ceil(remainingMilliseconds / 86_400_000);
+  return `${daysRemaining} day${daysRemaining === 1 ? "" : "s"} left`;
 }
 
 function formatAttendanceDate(value: string): string {
@@ -1801,6 +1818,7 @@ function DashboardWorkspace({
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
   const [trainerAssignmentRefreshKey, setTrainerAssignmentRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
+  const [subscriptionNow, setSubscriptionNow] = useState(() => new Date());
   const ticketNotificationCursor = useRef<string | null>(null);
   const ticketNotificationStorageKey = `clieto-fit:ticket-notifications:${principal.id}`;
 
@@ -1810,6 +1828,11 @@ function DashboardWorkspace({
     window.localStorage.setItem(ticketNotificationStorageKey, cursor);
     setTicketNotificationCount(0);
   }, [ticketNotificationStorageKey]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setSubscriptionNow(new Date()), 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const loadPortal = useCallback(async () => {
     const data = await apiRequest<PortalData>("/api/portal");
@@ -2327,6 +2350,23 @@ function DashboardWorkspace({
           <div className="breadcrumb"><span>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? "Workspace"}</span><b>/</b><strong>{title}</strong></div>
           <div className="topbar-actions">
             <span className="today-label">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(new Date())}</span>
+            {(principal.role === "ADMIN" || principal.role === "USER") && (
+              <button
+                className="subscription-header-reminder"
+                type="button"
+                aria-label={`${principal.role === "ADMIN" ? "Platform" : "Gym"} subscription: ${portal?.subscription ? `${humanize(portal.subscription.status)}. ${subscriptionRemainingLabel(portal.subscription.expiresAt, subscriptionNow)}. Expires ${formatDate(portal.subscription.expiresAt, timeZone)}.` : "No subscription details available."}`}
+                title={`${principal.role === "ADMIN" ? "Platform" : "Gym"} subscription`}
+                onClick={() => navigate(principal.role === "ADMIN" ? "gym-platform-plan" : "my-subscription")}
+              >
+                <span className="subscription-header-icon" aria-hidden="true">◷</span>
+                <span className="subscription-header-copy">
+                  <strong>{portal?.subscription ? humanize(portal.subscription.status) : "No subscription"}</strong>
+                  <small>{portal?.subscription
+                    ? subscriptionRemainingLabel(portal.subscription.expiresAt, subscriptionNow)
+                    : "Review details"}</small>
+                </span>
+              </button>
+            )}
             <ThemeToggle />
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
             <button className="button button-quiet button-signout" onClick={() => void signOut()}>Sign out</button>
@@ -2404,7 +2444,7 @@ function DashboardWorkspace({
           {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
           {active === "overview" && (
-            <Overview principal={principal} portal={portal} onNavigate={navigate} />
+            <Overview principal={principal} portal={portal} now={subscriptionNow} onNavigate={navigate} />
           )}
           {principal.role === "ADMIN" && active === "attendance" && (
             <div className="attendance-view-switch" role="group" aria-label="Attendance type">
@@ -3355,13 +3395,60 @@ function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) =
   );
 }
 
+function SubscriptionSummaryCard({
+  heading,
+  subscription,
+  timeZone,
+  now,
+  emptyMessage,
+  actionLabel,
+  onAction,
+}: {
+  heading: string;
+  subscription: SubscriptionSummary | null;
+  timeZone: string;
+  now: Date;
+  emptyMessage: string;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  const statusClass = subscription && ["ACTIVE", "TRIAL", "GRACE_PERIOD"].includes(subscription.status)
+    ? "status-good"
+    : "status-muted";
+
+  return (
+    <section className="subscription-summary-card section-card">
+      <div className="subscription-summary-heading">
+        <div>
+          <span className="card-kicker">{heading}</span>
+          <h3>{subscription?.planName ?? "No subscription assigned"}</h3>
+        </div>
+        {subscription && (
+          <span className={`status-pill ${statusClass}`}><i />{humanize(subscription.status)}</span>
+        )}
+      </div>
+      {subscription ? (
+        <div className="subscription-summary-details">
+          <div><span>Expiry date</span><strong>{formatDate(subscription.expiresAt, timeZone)}</strong></div>
+          <div><span>Remaining</span><strong>{subscriptionRemainingLabel(subscription.expiresAt, now)}</strong></div>
+        </div>
+      ) : (
+        <p className="subscription-summary-empty">{emptyMessage}</p>
+      )}
+      <button className="button button-outline" type="button" onClick={onAction}>{actionLabel} <span>→</span></button>
+    </section>
+  );
+}
+
 function Overview({
   principal,
   portal,
+  now,
   onNavigate,
 }: {
   principal: Principal;
   portal: PortalData | null;
+  now: Date;
   onNavigate: (module: Module) => void;
 }) {
   const metrics = portal?.metrics;
@@ -3401,6 +3488,15 @@ function Overview({
           <div className="banner-orbit">✳</div>
           <button className="button button-light" onClick={() => onNavigate("training")}>Build a training plan <span>→</span></button>
         </div>
+        <SubscriptionSummaryCard
+          heading="PLATFORM SUBSCRIPTION"
+          subscription={portal?.subscription ?? null}
+          timeZone={portal?.gym?.timezone ?? DEFAULT_TIME_ZONE}
+          now={now}
+          emptyMessage="Contact the Platform Administrator to assign a plan."
+          actionLabel="View subscription"
+          onAction={() => onNavigate("gym-platform-plan")}
+        />
         <div className="stat-grid stat-grid-five">
           <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" onClick={() => onNavigate("members")} />
           <StatCard label="Active trainers" value={metrics.trainers ?? 0} note="Available for assignments" icon="◈" tone="purple" onClick={() => onNavigate("trainer-management")} />
@@ -3446,6 +3542,15 @@ function Overview({
         <div className="banner-orbit">✳</div>
         <button className="button button-light" onClick={() => onNavigate("training")}>See my training <span>→</span></button>
       </div>
+      <SubscriptionSummaryCard
+        heading="GYM MEMBERSHIP"
+        subscription={portal?.subscription ?? null}
+        timeZone={portal?.gym?.timezone ?? DEFAULT_TIME_ZONE}
+        now={now}
+        emptyMessage="No gym membership subscription is currently assigned."
+        actionLabel="View membership"
+        onAction={() => onNavigate("my-subscription")}
+      />
       <div className="stat-grid">
         <StatCard label="Training plans" value={metrics.trainingPlans ?? 0} note="Assigned by your trainer" icon="↗" tone="green" onClick={() => onNavigate("training")} />
         <StatCard label="Diet guidance" value={metrics.dietPlans ?? 0} note="Made for your routine" icon="◌" tone="blue" onClick={() => onNavigate("diets")} />

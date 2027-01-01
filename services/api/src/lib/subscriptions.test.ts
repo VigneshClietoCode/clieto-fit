@@ -5,6 +5,7 @@ import {
   calculateGymMembershipCharge,
   clientSubscriptionStatusForAssignment,
   SUBSCRIPTION_STATUSES,
+  subscriptionExpiryDate,
 } from "./subscriptions";
 
 test("addDays advances a UTC date without changing the date time", () => {
@@ -26,6 +27,30 @@ test("subscription status set contains every lifecycle state", () => {
   ] as const) {
     assert.ok(SUBSCRIPTION_STATUSES.includes(status));
   }
+});
+
+test("subscription expiry follows trial, period, and grace status", () => {
+  const dates = {
+    periodEnd: new Date("2027-03-01T00:00:00.000Z"),
+    trialEndsAt: new Date("2027-01-15T00:00:00.000Z"),
+    graceEndsAt: new Date("2027-03-08T00:00:00.000Z"),
+    cancelAt: new Date("2027-02-20T00:00:00.000Z"),
+  };
+
+  assert.equal(subscriptionExpiryDate("TRIAL", dates), dates.trialEndsAt);
+  assert.equal(subscriptionExpiryDate("PENDING", dates), dates.trialEndsAt);
+  assert.equal(subscriptionExpiryDate("ACTIVE", dates), dates.periodEnd);
+  assert.equal(subscriptionExpiryDate("GRACE_PERIOD", dates), dates.graceEndsAt);
+  assert.equal(subscriptionExpiryDate("EXPIRED", dates), dates.graceEndsAt);
+  assert.equal(subscriptionExpiryDate("CANCELLED", dates), dates.cancelAt);
+  assert.equal(
+    subscriptionExpiryDate("EXPIRED", { ...dates, graceEndsAt: null }),
+    dates.periodEnd,
+  );
+  assert.equal(
+    subscriptionExpiryDate("PENDING", { ...dates, trialEndsAt: null }),
+    dates.periodEnd,
+  );
 });
 
 test("gym membership discounts apply to membership price, not the joining fee", () => {
