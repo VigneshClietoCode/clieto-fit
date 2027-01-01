@@ -368,6 +368,7 @@ const roleNavigationGroups: Partial<
     },
     { id: "coaching", label: "Coaching", moduleIds: ["training", "diets"] },
     { id: "attendance", label: "Attendance", moduleIds: ["trainer-attendance"] },
+    { id: "account", label: "Account", moduleIds: ["admin-profile"] },
     { id: "support", label: "Support", moduleIds: ["tickets"] },
   ],
   USER: [
@@ -2611,7 +2612,7 @@ function DashboardWorkspace({
               onUpdated={loadPortal}
             />
           )}
-          {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
+          {["ADMIN", "TRAINER"].includes(principal.role) && active === "admin-profile" && adminProfile && (
             <GymAdminProfilePage
               profile={adminProfile}
               photoPreviewUrl={profilePhotoPreviewUrl}
@@ -6566,7 +6567,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
   if (module === "smart-explorer") return "Explore muscle groups, exercise ideas, and your trainer-assigned workouts.";
-  if (module === "admin-profile") return "View the personal and address details saved to your administrator profile.";
+  if (module === "admin-profile") return "View and update your personal and address details.";
   return "Everything you need, with access scoped to the right people.";
 }
 

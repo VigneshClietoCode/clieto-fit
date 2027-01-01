@@ -30,6 +30,7 @@ export const ROLE_MENUS = {
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "trainer-attendance", label: "My Attendance", icon: "◷" },
+    { id: "admin-profile", label: "My profile", icon: "○" },
     { id: "tickets", label: "Support tickets", icon: "▣" },
   ],
   USER: [
