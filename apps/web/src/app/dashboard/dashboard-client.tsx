@@ -2213,7 +2213,18 @@ function DashboardWorkspace({
         </a>
         <div className="workspace-label">{principal.role === "PLATFORM_ADMIN" ? "PLATFORM MANAGEMENT CONSOLE" : "WORKSPACE"}</div>
         <div className="workspace-switcher">
-          <span className="workspace-avatar">{(portal?.gym?.name ?? "C").slice(0, 1).toUpperCase()}</span>
+          {principal.role === "ADMIN" && portal?.gym?.logoUrl ? (
+            <Image
+              className="workspace-avatar"
+              src={apiUrl(`/api/branding/${portal.gym.id}?v=${encodeURIComponent(portal.gym.logoUrl)}`)}
+              alt=""
+              width={34}
+              height={34}
+              unoptimized
+            />
+          ) : (
+            <span className="workspace-avatar">{(portal?.gym?.name ?? "C").slice(0, 1).toUpperCase()}</span>
+          )}
           <span className="workspace-copy">
             <strong>{principal.role === "PLATFORM_ADMIN" ? "Platform" : portal?.gym?.name ?? principal.gymName ?? "Your gym"}</strong>
             <small>{roleLabels[principal.role]}</small>

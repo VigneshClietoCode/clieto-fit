@@ -4,7 +4,7 @@ import path from "node:path";
 import { logoDirectory } from "@/lib/branding-storage";
 import { memberPhotoDirectory } from "@/lib/member-photo-storage";
 
-type MediaArea = "logos" | "member-photos";
+type MediaArea = "logos" | "member-photos" | "profile-picture";
 
 type StoredObject = {
   arrayBuffer(): Promise<ArrayBuffer>;
@@ -29,6 +29,10 @@ export function shouldUseR2MediaStorage(
   return nodeEnvironment === "production" || Boolean(userAgent?.includes("Cloudflare-Workers"));
 }
 
+const profilePictureDirectory =
+  process.env.PROFILE_PICTURE_STORAGE_DIR?.trim() ||
+  path.resolve(process.cwd(), "..", "..", "storage", "profile-picture");
+
 function isCloudflareWorker(): boolean {
   return shouldUseR2MediaStorage(
     process.env.NODE_ENV,
@@ -37,7 +41,9 @@ function isCloudflareWorker(): boolean {
 }
 
 function getAreaDirectory(area: MediaArea): string {
-  return area === "logos" ? logoDirectory : memberPhotoDirectory;
+  if (area === "logos") return logoDirectory;
+  if (area === "profile-picture") return profilePictureDirectory;
+  return memberPhotoDirectory;
 }
 
 function getBucket(): MediaBucket {
