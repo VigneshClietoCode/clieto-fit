@@ -1098,6 +1098,7 @@ html[data-theme="dark"] .exercise-facts strong,
 html[data-theme="dark"] .exercise-instructions h3,
 html[data-theme="dark"] .exercise-modal h2,
 html[data-theme="dark"] .member-context-card strong { color: #e4e4e7; }
+html[data-theme="dark"] .amount-cell { color: #fff !important; }
 html[data-theme="dark"] .stat-label,
 html[data-theme="dark"] .stat-note,
 html[data-theme="dark"] .quick-card small,

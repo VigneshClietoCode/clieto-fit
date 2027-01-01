@@ -19,6 +19,16 @@ import {
 import { isValidLocalDate, localDateForTimeZone } from "@/lib/policies";
 import { contactPhoneSchema } from "@/lib/validation";
 import { assertUniqueMemberPlanTitle } from "@/lib/plan-duplicates";
+import {
+  buildPaymentHistory,
+  hasDuplicatePaymentReference,
+} from "@/lib/payment-history";
+import {
+  addDays,
+  calculateGymMembershipCharge,
+  calculatePaymentInstallment,
+  generateInvoiceNumber,
+} from "@/lib/subscriptions";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import { NextResponse } from "next/server";
 
@@ -114,6 +124,27 @@ async function listResource(
         feeId: true,
         createdAt: true,
         fee: { select: { id: true, name: true, amountCents: true } },
+        clientSubscriptions: {
+          where: { status: { in: ["TRIAL", "PENDING", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "EXPIRED"] } },
+          orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            expectedAmountMinor: true,
+            plan: {
+              select: {
+                id: true,
+                name: true,
+                amountMinor: true,
+                promotionalAmountMinor: true,
+                joiningFeeMinor: true,
+                taxPercentMinor: true,
+                currency: true,
+              },
+            },
+          },
+        },
       },
       orderBy: { name: "asc" },
     });
@@ -206,17 +237,37 @@ async function listResource(
     });
   }
   if (resource === "payments") {
-    return db.payment.findMany({
-      where: isAdmin ? { gymId } : { gymId, memberId: principal.id },
-      include: isAdmin
-        ? {
-            member: { select: { id: true, name: true } },
-            fee: { select: { id: true, name: true } },
-          }
-        : undefined,
-      orderBy: [{ billingMonth: "desc" }, { recordedAt: "desc" }],
-      take: 500,
-    });
+    const [feePayments, transactions] = await Promise.all([
+      db.payment.findMany({
+        where: isAdmin ? { gymId } : { gymId, memberId: principal.id },
+        include: {
+          member: { select: { id: true, name: true, memberCode: true, email: true, phone: true } },
+          fee: { select: { id: true, name: true } },
+        },
+        orderBy: [{ billingMonth: "desc" }, { recordedAt: "desc" }],
+        take: 500,
+      }),
+      db.paymentTransaction.findMany({
+        where: {
+          billingLevel: "GYM_CLIENT",
+          gymId,
+          ...(isAdmin ? {} : { memberId: principal.id }),
+          status: { in: ["PAID", "REFUNDED"] },
+        },
+        include: {
+          member: { select: { id: true, name: true, memberCode: true, email: true, phone: true } },
+          clientSubscription: {
+            select: {
+              expectedAmountMinor: true,
+              plan: { select: { id: true, name: true } },
+            },
+          },
+        },
+        orderBy: [{ confirmedAt: "desc" }, { createdAt: "desc" }],
+        take: 1000,
+      }),
+    ]);
+    return buildPaymentHistory(feePayments, transactions);
   }
   if (resource === "offers") {
     const now = new Date();
@@ -272,14 +323,16 @@ const feeSchema = z.object({
 const paymentSchema = z.object({
   memberId: z.string().cuid(),
   billingMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-  amountCents: z.number().int().nonnegative().max(100_000_000),
-  status: z.enum(["PAID", "PARTIAL", "OVERDUE", "REFUNDED"]),
+  amountCents: z.number().int().positive().max(100_000_000),
+  paymentType: z.enum(["FULL", "PARTIAL"]).default("FULL"),
+  paymentMethod: z.string().trim().min(1).max(40).default("CASH"),
+  transactionRef: z.string().trim().max(200).nullable().optional(),
   dueAt: z.coerce.date().nullable().optional(),
 });
 const offerSchema = z.object({
   title: z.string().trim().min(2).max(120),
   description: z.string().trim().max(4000).default(""),
-  enabled: z.boolean().default(false),
+  enabled: z.boolean().default(true),
   startsAt: z.coerce.date().nullable().optional(),
   endsAt: z.coerce.date().nullable().optional(),
 });
@@ -453,26 +506,266 @@ async function createRecord(request: Request, context: RouteContext) {
       } else if (resource === "payments") {
         requireRoles(principal, ["ADMIN"]);
         const input = paymentSchema.parse(body);
-        const member = await assertMemberInGym(input.memberId, gymId);
-        const fee = member.feeId
-          ? await db.feeStructure.findFirst({
-              where: { id: member.feeId, gymId, active: true },
-              select: { id: true, amountCents: true },
-            })
-          : null;
-        if (!fee) throw new ApiError("Assign an active fee to this member first.", 400);
-        if (input.status === "PAID" && input.amountCents < fee.amountCents) {
-          throw new ApiError("A paid record must cover the full monthly fee.", 400);
-        }
-        record = await db.payment.create({
-          data: {
-            ...input,
-            dueAt: input.dueAt ?? null,
-            gymId,
-            feeId: fee.id,
-            expectedCents: fee.amountCents,
-          },
-        });
+        const recordedAt = new Date();
+
+        const result = await db.$transaction(async (transaction) => {
+          const lockedMembers = await transaction.$queryRaw<Array<{ id: string; feeId: string | null }>>`
+            SELECT "id", "feeId"
+            FROM "User"
+            WHERE "id" = ${input.memberId}
+              AND "gymId" = ${gymId}
+              AND "role" = 'USER'
+              AND "status" = 'ACTIVE'
+            FOR UPDATE
+          `;
+          const member = lockedMembers[0];
+          if (!member) throw new ApiError("Member not found in this gym.", 404);
+
+          const subscription = await transaction.clientSubscription.findFirst({
+            where: {
+              gymId,
+              memberId: member.id,
+              status: { in: ["TRIAL", "PENDING", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "EXPIRED"] },
+            },
+            include: {
+              plan: {
+                select: {
+                  id: true,
+                  name: true,
+                  amountMinor: true,
+                  promotionalAmountMinor: true,
+                  joiningFeeMinor: true,
+                  taxPercentMinor: true,
+                  currency: true,
+                  durationDays: true,
+                  gracePeriodDays: true,
+                },
+              },
+            },
+            orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+          });
+          const fee = !subscription && member.feeId
+            ? await transaction.feeStructure.findFirst({
+                where: { id: member.feeId, gymId, active: true },
+                select: { id: true, name: true, amountCents: true },
+              })
+            : null;
+          if (!subscription && !fee) {
+            throw new ApiError("Assign an active fee or membership plan to this member first.", 400);
+          }
+          const planCharge = subscription
+            ? calculateGymMembershipCharge(
+                subscription.plan.promotionalAmountMinor ?? subscription.plan.amountMinor,
+                subscription.plan.joiningFeeMinor,
+                subscription.plan.taxPercentMinor,
+              )
+            : null;
+          const expectedAmount = subscription
+            ? subscription.expectedAmountMinor || planCharge!.amountMinor
+            : fee!.amountCents;
+          const currency = subscription?.plan.currency ?? "INR";
+
+          if (input.transactionRef) {
+            const priorReferences = await transaction.paymentTransaction.findMany({
+              where: {
+                billingLevel: "GYM_CLIENT",
+                gymId,
+                memberId: member.id,
+                billingMonth: input.billingMonth,
+                status: "PAID",
+              },
+              select: { offlineReference: true },
+            });
+            if (hasDuplicatePaymentReference(
+              input.transactionRef,
+              priorReferences.map((payment) => payment.offlineReference),
+            )) {
+              throw new ApiError(
+                "This transaction/reference ID has already been recorded for this member and billing month.",
+                409,
+              );
+            }
+          }
+
+          let previouslyPaid = 0;
+          let existingMonthlyPayment: {
+            amountCents: number;
+            dueAt: Date | null;
+          } | null = null;
+          if (subscription) {
+            const samePlanSubscriptions = await transaction.clientSubscription.findMany({
+              where: { gymId, memberId: member.id, planId: subscription.plan.id },
+              select: { id: true },
+            });
+            const priorPayments = await transaction.paymentTransaction.findMany({
+              where: {
+                billingLevel: "GYM_CLIENT",
+                gymId,
+                clientSubscriptionId: { in: samePlanSubscriptions.map((item) => item.id) },
+                billingMonth: input.billingMonth,
+                status: { in: ["PAID", "REFUNDED"] },
+              },
+              select: { amountMinor: true, taxMinor: true, refundedAmountMinor: true, status: true },
+            });
+            previouslyPaid = priorPayments.reduce(
+              (total, payment) => total + (
+                payment.status === "PAID"
+                  ? Math.max(0, payment.amountMinor + payment.taxMinor - payment.refundedAmountMinor)
+                  : 0
+              ),
+              0,
+            );
+          } else {
+            existingMonthlyPayment = await transaction.payment.findUnique({
+              where: {
+                gymId_memberId_billingMonth: {
+                  gymId,
+                  memberId: member.id,
+                  billingMonth: input.billingMonth,
+                },
+              },
+              select: { amountCents: true, dueAt: true },
+            });
+            previouslyPaid = existingMonthlyPayment?.amountCents ?? 0;
+          }
+
+          const installment = calculatePaymentInstallment(
+            expectedAmount,
+            previouslyPaid,
+            input.amountCents,
+            input.paymentType,
+          );
+          if (!installment.valid) throw new ApiError(installment.reason, 400);
+
+          const payment = await transaction.paymentTransaction.create({
+            data: {
+              billingLevel: "GYM_CLIENT",
+              gymId,
+              memberId: member.id,
+              clientSubscriptionId: subscription?.id ?? null,
+              billingMonth: input.billingMonth,
+              amountMinor: input.amountCents,
+              taxMinor: 0,
+              expectedAmountMinor: expectedAmount,
+              paymentType: input.paymentType,
+              currency,
+              status: "PAID",
+              paymentMethod: input.paymentMethod,
+              offlineReference: input.transactionRef ?? null,
+              confirmedAt: recordedAt,
+            },
+            include: {
+              member: {
+                select: { id: true, name: true, memberCode: true, email: true, phone: true },
+              },
+              clientSubscription: {
+                select: {
+                  expectedAmountMinor: true,
+                  plan: { select: { id: true, name: true } },
+                },
+              },
+            },
+          });
+          await transaction.invoice.create({
+            data: {
+              transactionId: payment.id,
+              invoiceNumber: generateInvoiceNumber(),
+              billingLevel: "GYM_CLIENT",
+              amountMinor: input.amountCents,
+              currency,
+            },
+          });
+
+          if (fee) {
+            const paymentSummary = {
+              gymId,
+              memberId: member.id,
+              feeId: fee.id,
+              billingMonth: input.billingMonth,
+              amountCents: installment.paidAmountMinor,
+              expectedCents: expectedAmount,
+              status: installment.pendingBalanceMinor === 0 ? "PAID" : "PARTIAL",
+              paymentMethod: input.paymentMethod,
+              transactionRef: input.transactionRef ?? null,
+              dueAt: input.dueAt ?? existingMonthlyPayment?.dueAt ?? null,
+            };
+            await transaction.payment.upsert({
+              where: {
+                gymId_memberId_billingMonth: {
+                  gymId,
+                  memberId: member.id,
+                  billingMonth: input.billingMonth,
+                },
+              },
+              create: paymentSummary,
+              update: paymentSummary,
+            });
+          }
+
+          if (subscription) {
+            let nextStatus = subscription.status;
+            if (installment.pendingBalanceMinor === 0) {
+              const startAt = subscription.status === "PENDING" || subscription.status === "TRIAL"
+                ? recordedAt
+                : subscription.endAt && subscription.endAt > recordedAt
+                  ? subscription.endAt
+                  : recordedAt;
+              const endAt = addDays(startAt, subscription.plan.durationDays);
+              await transaction.clientSubscription.update({
+                where: { id: subscription.id },
+                data: {
+                  status: "ACTIVE",
+                  expectedAmountMinor: expectedAmount,
+                  startAt,
+                  endAt,
+                  graceEndsAt: subscription.plan.gracePeriodDays > 0
+                    ? addDays(endAt, subscription.plan.gracePeriodDays)
+                    : null,
+                  suspendedAt: null,
+                  cancelledAt: null,
+                  cancelAt: null,
+                },
+              });
+              nextStatus = "ACTIVE";
+            }
+            await transaction.subscriptionHistory.create({
+              data: {
+                billingLevel: "GYM_CLIENT",
+                clientSubscriptionId: subscription.id,
+                actorId: principal.id,
+                eventType: installment.pendingBalanceMinor === 0
+                  ? "PAYMENT_CONFIRMED"
+                  : "PAYMENT_PARTIAL",
+                fromStatus: subscription.status,
+                toStatus: nextStatus,
+              },
+            });
+          }
+
+          await transaction.auditLog.create({
+            data: {
+              actorId: principal.id,
+              action: "member_payment.recorded",
+              entityType: "PaymentTransaction",
+              entityId: payment.id,
+            },
+          });
+
+          return {
+            ...payment,
+            billingMonth: input.billingMonth,
+            amountCents: input.amountCents,
+            expectedCents: expectedAmount,
+            pendingBalanceCents: installment.pendingBalanceMinor,
+            paymentType: input.paymentType,
+            transactionRef: input.transactionRef ?? null,
+            dueAt: input.dueAt ?? existingMonthlyPayment?.dueAt ?? null,
+            recordedAt,
+            currency,
+            fee,
+          };
+        }, { isolationLevel: "ReadCommitted" });
+        record = result;
       } else if (resource === "offers") {
         requireRoles(principal, ["ADMIN"]);
         const input = offerSchema.parse(body);

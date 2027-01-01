@@ -406,6 +406,8 @@ model Payment {
   amountCents Int
   expectedCents Int
   status      String
+  paymentMethod String?
+  transactionRef String?
   dueAt       DateTime?
   recordedAt  DateTime @default(now())
   gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
@@ -587,6 +589,7 @@ model ClientSubscription {
   gymId              String
   memberId           String
   planId             String
+  expectedAmountMinor Int     @default(0)
   status             String   @default("PENDING")
   startAt            DateTime?
   endAt              DateTime?
@@ -661,8 +664,11 @@ model PaymentTransaction {
   memberId            String?
   gymSubscriptionId   String?
   clientSubscriptionId String?
+  billingMonth        String?
   amountMinor         Int
   taxMinor            Int      @default(0)
+  expectedAmountMinor Int?
+  paymentType         String?
   currency            String   @default("INR")
   status              String   @default("PENDING")
   paymentMethod       String?

@@ -98,6 +98,8 @@ const paymentUpdateSchema = z
   .object({
     amountCents: z.number().int().nonnegative().max(100_000_000).optional(),
     status: z.enum(["PAID", "PARTIAL", "OVERDUE", "REFUNDED"]).optional(),
+    paymentMethod: z.string().trim().min(1).max(40).optional(),
+    transactionRef: z.string().trim().max(200).nullable().optional(),
     dueAt: z.coerce.date().nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0);

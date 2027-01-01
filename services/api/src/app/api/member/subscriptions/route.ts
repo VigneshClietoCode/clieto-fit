@@ -2,7 +2,14 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { calculateGymMembershipCharge, generateInvoiceNumber } from "@/lib/subscriptions";
+import { localDateForTimeZone } from "@/lib/policies";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import {
+  calculateGymMembershipCharge,
+  generateInvoiceNumber,
+  hasCurrentSubscriptionAccess,
+  latestSubscriptionPerMember,
+} from "@/lib/subscriptions";
 
 const checkoutSchema = z.object({
   planId: z.string().cuid(),
@@ -25,14 +32,15 @@ async function getMemberSubscriptions(request: Request) {
     const subscriptions = await db.clientSubscription.findMany({
       where: { gymId: principal.gymId, memberId: principal.id },
       include: { plan: true },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
     });
+    const currentSubscription = latestSubscriptionPerMember(subscriptions)[0] ?? null;
     const payments = await db.paymentTransaction.findMany({
       where: { billingLevel: "GYM_CLIENT", gymId: principal.gymId, memberId: principal.id },
       include: { invoices: true },
       orderBy: { createdAt: "desc" },
     });
-    return NextResponse.json({ subscriptions, payments });
+    return NextResponse.json({ subscriptions, currentSubscription, payments });
   } catch (error) {
     return handleApiError(error);
   }
@@ -80,35 +88,86 @@ async function initiateCheckout(request: Request) {
     );
     const now = new Date();
     const result = await db.$transaction(async (transaction) => {
-      const subscription = await transaction.clientSubscription.create({
-        data: {
+      const existingSubscriptions = await transaction.clientSubscription.findMany({
+        where: {
+          gymId: principal.gymId!,
+          memberId: principal.id,
+          planId: plan.id,
+          status: { in: ["ACTIVE", "TRIAL", "GRACE_PERIOD"] },
+        },
+      });
+      if (existingSubscriptions.some((subscription) => hasCurrentSubscriptionAccess(subscription, now))) {
+        throw new ApiError("This membership plan is already active.", 409);
+      }
+
+      const existingPending = await transaction.clientSubscription.findFirst({
+        where: {
           gymId: principal.gymId!,
           memberId: principal.id,
           planId: plan.id,
           status: "PENDING",
-          startAt: now,
         },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
       });
+      const pendingPayment = existingPending
+        ? await transaction.paymentTransaction.findFirst({
+          where: {
+            billingLevel: "GYM_CLIENT",
+            gymId: principal.gymId!,
+            memberId: principal.id,
+            clientSubscriptionId: existingPending.id,
+            status: "PENDING",
+          },
+          orderBy: { createdAt: "desc" },
+        })
+        : null;
+      if (existingPending && pendingPayment) {
+        return { subscription: existingPending, payment: pendingPayment, created: false };
+      }
+
+      const subscription = existingPending
+        ? await transaction.clientSubscription.update({
+          where: { id: existingPending.id },
+          data: { expectedAmountMinor: charge.amountMinor },
+        })
+        : await transaction.clientSubscription.create({
+          data: {
+            gymId: principal.gymId!,
+            memberId: principal.id,
+            planId: plan.id,
+            expectedAmountMinor: charge.amountMinor,
+            status: "PENDING",
+            startAt: now,
+          },
+        });
+      if (!existingPending) {
+        await transaction.subscriptionHistory.create({
+          data: {
+            billingLevel: "GYM_CLIENT",
+            clientSubscriptionId: subscription.id,
+            actorId: principal.id,
+            eventType: "SUBSCRIPTION_CREATED",
+            toStatus: "PENDING",
+          },
+        });
+      }
       const payment = await transaction.paymentTransaction.create({
         data: {
           billingLevel: "GYM_CLIENT",
           gymId: principal.gymId!,
           memberId: principal.id,
           clientSubscriptionId: subscription.id,
+          billingMonth: localDateForTimeZone(
+            new Date(),
+            principal.gymTimezone ?? DEFAULT_TIME_ZONE,
+          ).slice(0, 7),
           amountMinor: charge.subtotalMinor,
           taxMinor: charge.taxMinor,
+          expectedAmountMinor: charge.amountMinor,
+          paymentType: "FULL",
           currency: plan.currency,
           status: "PENDING",
           merchantReference: `CF-${subscription.id}`,
-        },
-      });
-      await transaction.subscriptionHistory.create({
-        data: {
-          billingLevel: "GYM_CLIENT",
-          clientSubscriptionId: subscription.id,
-          actorId: principal.id,
-          eventType: "SUBSCRIPTION_CREATED",
-          toStatus: "PENDING",
         },
       });
       await transaction.subscriptionHistory.create({
@@ -121,20 +180,20 @@ async function initiateCheckout(request: Request) {
           toStatus: "PENDING",
         },
       });
-      return { subscription, payment };
-    });
+      return { subscription, payment, created: true };
+    }, { isolationLevel: "Serializable" });
     return NextResponse.json({
       subscription: result.subscription,
       payment: result.payment,
       checkout: {
         invoiceNumber: generateInvoiceNumber(),
-        subtotalMinor: charge.subtotalMinor,
-        taxMinor: charge.taxMinor,
-        amountMinor: charge.amountMinor,
-        currency: plan.currency,
+        subtotalMinor: result.payment.amountMinor,
+        taxMinor: result.payment.taxMinor,
+        amountMinor: result.payment.amountMinor + result.payment.taxMinor,
+        currency: result.payment.currency,
         configuredProvider: process.env.GYM_PAYMENT_PROVIDER ?? null,
       },
-    }, { status: 201 });
+    }, { status: result.created ? 201 : 200 });
   } catch (error) {
     return handleApiError(error);
   }
