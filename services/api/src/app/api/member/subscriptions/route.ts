@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { generateInvoiceNumber } from "@/lib/subscriptions";
+import { calculateGymMembershipCharge, generateInvoiceNumber } from "@/lib/subscriptions";
 
 const checkoutSchema = z.object({
   planId: z.string().cuid(),
@@ -49,6 +49,7 @@ async function initiateCheckout(request: Request) {
     });
     if (!plan) throw new ApiError("Membership plan not found.", 404);
 
+    const membershipPriceMinor = plan.promotionalAmountMinor ?? plan.amountMinor;
     let discountMinor = 0;
     if (input.discountCode) {
       const now = new Date();
@@ -68,13 +69,15 @@ async function initiateCheckout(request: Request) {
       }
       discountMinor = offer.discountType === "FIXED"
         ? offer.discountValueMinor
-        : Math.round((plan.promotionalAmountMinor ?? plan.amountMinor) * offer.discountValueMinor / 10000);
+        : Math.round(membershipPriceMinor * offer.discountValueMinor / 10000);
     }
 
-    const baseMinor = plan.promotionalAmountMinor ?? plan.amountMinor;
-    const subtotalMinor = Math.max(0, baseMinor - discountMinor);
-    const taxMinor = Math.round(subtotalMinor * plan.taxPercentMinor / 100000);
-    const amountMinor = subtotalMinor + taxMinor;
+    const charge = calculateGymMembershipCharge(
+      membershipPriceMinor,
+      plan.joiningFeeMinor,
+      plan.taxPercentMinor,
+      discountMinor,
+    );
     const now = new Date();
     const result = await db.$transaction(async (transaction) => {
       const subscription = await transaction.clientSubscription.create({
@@ -92,8 +95,8 @@ async function initiateCheckout(request: Request) {
           gymId: principal.gymId!,
           memberId: principal.id,
           clientSubscriptionId: subscription.id,
-          amountMinor,
-          taxMinor,
+          amountMinor: charge.subtotalMinor,
+          taxMinor: charge.taxMinor,
           currency: plan.currency,
           status: "PENDING",
           merchantReference: `CF-${subscription.id}`,
@@ -125,9 +128,9 @@ async function initiateCheckout(request: Request) {
       payment: result.payment,
       checkout: {
         invoiceNumber: generateInvoiceNumber(),
-        subtotalMinor,
-        taxMinor,
-        amountMinor,
+        subtotalMinor: charge.subtotalMinor,
+        taxMinor: charge.taxMinor,
+        amountMinor: charge.amountMinor,
         currency: plan.currency,
         configuredProvider: process.env.GYM_PAYMENT_PROVIDER ?? null,
       },

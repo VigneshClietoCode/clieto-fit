@@ -31,10 +31,80 @@ export const openApiDocument = {
     { name: "Platform", description: "Super-admin operations" },
     { name: "Records", description: "Gym members and operational records" },
     { name: "Trainer Attendance", description: "Trainer check-in, checkout, and work-hour summaries" },
-    { name: "Shifts", description: "Trainer shifts and member assignments" },
+    { name: "Trainer Assignments", description: "Direct member-to-trainer assignments" },
+    { name: "Shifts", description: "Member shift schedules and legacy Trainer shift endpoints" },
     { name: "Tickets", description: "Support incident reporting and resolution" },
   ],
   paths: {
+    "/api/trainer-assignments": {
+      get: {
+        tags: ["Trainer Assignments"],
+        summary: "List members available for trainer assignment",
+        description:
+          "Gym Administrators can view all gym members. Trainers can view unassigned active members and members assigned to themselves.",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Members and assignment context.", {
+            type: "object",
+            properties: {
+              members: { type: "array", items: { type: "object", additionalProperties: true } },
+              trainerId: { type: "string", nullable: true },
+              principalRole: { type: "string", enum: ["ADMIN", "TRAINER"] },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Trainer Assignments"],
+        summary: "Assign a member directly to a trainer",
+        description:
+          "Gym Administrators can assign an active member to any active trainer in their gym. Trainers can assign unassigned members to themselves. Existing assignments must be removed before a member can be assigned again.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: {
+            memberId: { type: "string", description: "Active Member CUID." },
+            trainerId: { type: "string", description: "Required for Gym Administrators." },
+          },
+        }),
+        responses: {
+          "201": jsonResponse("Member assigned to a trainer.", { type: "object", properties: { assignment: { type: "object" } } }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+      delete: {
+        tags: ["Trainer Assignments"],
+        summary: "Remove a member's trainer assignment",
+        description:
+          "Gym Administrators can remove any assignment in their gym. Trainers can remove only members assigned to themselves.",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          type: "object",
+          required: ["memberId"],
+          properties: { memberId: { type: "string", description: "Member CUID." } },
+        }),
+        responses: {
+          "200": jsonResponse("Trainer assignment removed.", {
+            type: "object",
+            properties: { removed: { type: "boolean" } },
+          }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/health": {
       get: {
         tags: ["System"],
@@ -391,10 +461,11 @@ export const openApiDocument = {
     },
     "/api/shifts": {
       get: {
+        deprecated: true,
         tags: ["Shifts"],
-        summary: "List shifts available to the signed-in role",
+        summary: "List legacy Trainer shifts",
         description:
-          "Gym Administrators can view all shifts for their gym. Trainers can view only shifts assigned to themselves. Members can view only shifts they are assigned to, without seeing other member assignments.",
+          "Legacy endpoint retained for backward compatibility. Current portals use direct member-to-trainer assignments instead of Trainer shifts.",
         security: sessionSecurity,
         responses: {
           "200": jsonResponse("Shifts visible to the current user.", {
@@ -409,10 +480,11 @@ export const openApiDocument = {
         },
       },
       post: {
+        deprecated: true,
         tags: ["Shifts"],
-        summary: "Create a shift and assign it to a Trainer",
+        summary: "Create a legacy Trainer shift",
         description:
-          "Gym Administrators only. The Trainer must be active and belong to the current gym. Times use the gym-local timezone; a shift may include a specific date, recurring weekdays, or both.",
+          "Legacy endpoint retained for backward compatibility. Current portals assign Members directly to Trainers at /api/trainer-assignments.",
         security: sessionSecurity,
         requestBody: jsonRequest({
           type: "object",
@@ -443,9 +515,10 @@ export const openApiDocument = {
     },
     "/api/shifts/{shiftId}": {
       patch: {
+        deprecated: true,
         tags: ["Shifts"],
-        summary: "Update or activate a shift",
-        description: "Gym Administrators only. Shift definitions and Trainer assignments are editable; active state can be toggled.",
+        summary: "Update a legacy Trainer shift",
+        description: "Legacy endpoint retained for backward compatibility. Current portals manage direct member-to-trainer assignments.",
         security: sessionSecurity,
         parameters: [
           { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
@@ -474,16 +547,18 @@ export const openApiDocument = {
           "401": responseRef,
           "403": responseRef,
           "404": responseRef,
+          "409": responseRef,
           "500": responseRef,
         },
       },
     },
     "/api/shifts/{shiftId}/members": {
       post: {
+        deprecated: true,
         tags: ["Shifts"],
-        summary: "Assign an active Member to a shift",
+        summary: "Assign an active Member to a legacy Trainer shift",
         description:
-          "Gym Administrators can assign members to any gym shift. Trainers can assign members only to shifts assigned to themselves. The shift and Member must be active and belong to the current gym.",
+          "Legacy endpoint retained for backward compatibility. Current portals assign Members directly to Trainers at /api/trainer-assignments.",
         security: sessionSecurity,
         parameters: [
           { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
@@ -504,10 +579,11 @@ export const openApiDocument = {
         },
       },
       delete: {
+        deprecated: true,
         tags: ["Shifts"],
-        summary: "Remove a Member from a shift",
+        summary: "Remove a Member from a legacy Trainer shift",
         description:
-          "Gym Administrators can remove members from any gym shift. Trainers can remove members only from shifts assigned to themselves.",
+          "Legacy endpoint retained for backward compatibility.",
         security: sessionSecurity,
         parameters: [
           { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
@@ -585,7 +661,7 @@ export const openApiDocument = {
         tags: ["Shifts"],
         summary: "Update or activate a member shift",
         description:
-          "Gym Administrators can update any member shift in their gym. Trainers can update only shifts they created.",
+          "Gym Administrators can update any member shift in their gym. Trainers can update only shifts they created. A Member can have only one active member-shift assignment.",
         security: sessionSecurity,
         parameters: [
           { name: "shiftId", in: "path", required: true, schema: { type: "string" } },
@@ -613,6 +689,7 @@ export const openApiDocument = {
           "401": responseRef,
           "403": responseRef,
           "404": responseRef,
+          "409": responseRef,
           "500": responseRef,
         },
       },
@@ -622,7 +699,7 @@ export const openApiDocument = {
         tags: ["Shifts"],
         summary: "Assign an active Member to a member shift",
         description:
-          "Gym Administrators can assign any active Member in their gym. Trainers can assign any active Member in their gym to shifts they created.",
+          "Gym Administrators can assign any active Member in their gym. Trainers can assign active Members in their gym to shifts they created. A Member can have only one active member-shift assignment.",
         security: sessionSecurity,
         parameters: [
           { name: "shiftId", in: "path", required: true, schema: { type: "string" } },

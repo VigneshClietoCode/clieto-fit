@@ -311,6 +311,36 @@ export function checkInWithQr(
   });
 }
 
+export function checkInSelfManually(
+  token: string,
+  trainer = false,
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request(trainer ? "/api/trainer/attendance" : "/api/member/attendance", {
+    token,
+    method: "POST",
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: {},
+  });
+}
+
+export function checkInTrainerWithQr(
+  token: string,
+  qrToken: string,
+  location?: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    locationTimestamp: string;
+  },
+): Promise<{ attendance: Record<string, unknown> }> {
+  return request("/api/trainer/attendance", {
+    token,
+    method: "POST",
+    headers: { "Idempotency-Key": Crypto.randomUUID() },
+    body: { token: qrToken, ...location },
+  });
+}
+
 export function signOut(token: string): Promise<{ ok: boolean }> {
   return request("/api/auth/logout", { token, method: "POST", body: {} });
 }
@@ -330,7 +360,7 @@ export function getMobileSection(
     "admin-profile": "/api/admin-profile",
     "monthly-revenue": "/api/gym/revenue",
     "expenditure-management": "/api/gym/expenditures",
-    "shift-management": "/api/shifts",
+    "shift-management": "/api/trainer-assignments",
     "member-shift-management": "/api/member-shifts",
     "trainer-attendance": "/api/trainer/attendance",
     "available-memberships": "/api/member/subscriptions?discovery=true",

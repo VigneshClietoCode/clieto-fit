@@ -25,7 +25,7 @@ async function recordManualAttendance(request: Request) {
     const idempotencyKey = assertAttendanceIdempotencyKey(request.headers.get("Idempotency-Key"));
     const input = manualSchema.parse(await readJson(request));
     const settings = await getAttendanceSettings(gymId);
-    if (!settings.manualAttendanceEnabled) {
+    if (input.action === "check-in" && !settings.manualAttendanceEnabled) {
       throw new ApiError("Manual attendance is disabled for this gym.", 403);
     }
 
@@ -56,6 +56,10 @@ async function recordManualAttendance(request: Request) {
     if (input.action === "check-in") {
       await assertMemberMembershipEligibility(gymId, member.id, settings, now);
       const attendance = await db.$transaction(async (transaction) => {
+        const activeSettings = await transaction.attendanceSettings.findUnique({ where: { gymId } });
+        if (!activeSettings?.manualAttendanceEnabled) {
+          throw new ApiError("Manual attendance is disabled for this gym.", 403);
+        }
         await transaction.$queryRaw<Array<{ id: string }>>`
           SELECT "id" FROM "User" WHERE "id" = ${member.id} AND "gymId" = ${gymId} FOR UPDATE
         `;
@@ -65,7 +69,7 @@ async function recordManualAttendance(request: Request) {
         });
         if (open) throw new ApiError("Member is already checked in.", 409);
         const localDate = localDateForTimeZone(now, principal.gymTimezone ?? DEFAULT_TIME_ZONE);
-        if (!settings.allowMultipleVisits || !settings.checkoutEnabled) {
+        if (!activeSettings.allowMultipleVisits || !activeSettings.checkoutEnabled) {
           const today = await transaction.attendance.findFirst({
             where: { gymId, userId: member.id, localDate },
             select: { id: true },
@@ -78,8 +82,8 @@ async function recordManualAttendance(request: Request) {
             userId: member.id,
             localDate,
             checkedAt: now,
-            checkedOutAt: settings.checkoutEnabled ? null : now,
-            durationMinutes: settings.checkoutEnabled ? null : 0,
+            checkedOutAt: activeSettings.checkoutEnabled ? null : now,
+            durationMinutes: activeSettings.checkoutEnabled ? null : 0,
             attendanceMethod: "MANUAL",
             checkInIdempotencyKey: idempotencyKey,
             recordedById: principal.id,

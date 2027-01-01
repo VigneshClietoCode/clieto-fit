@@ -150,14 +150,12 @@ function useAction(props: MobileModuleProps) {
   return { busy, act };
 }
 
-function ShiftModule(props: MobileModuleProps) {
-  const memberShift = props.section === "member-shift-management";
+function MemberShiftModule(props: MobileModuleProps) {
   const { busy, act } = useAction(props);
   const [shifts, setShifts] = useState<Row[]>([]);
   const [members, setMembers] = useState<Row[]>([]);
-  const [trainers, setTrainers] = useState<Row[]>([]);
   const [draft, setDraft] = useState({
-    id: "", name: "", trainerId: "", startTime: "09:00", endTime: "10:00",
+    id: "", name: "", startTime: "09:00", endTime: "10:00",
     scheduledDate: "", weekdays: "", notes: "",
   });
   const [memberId, setMemberId] = useState("");
@@ -165,25 +163,20 @@ function ShiftModule(props: MobileModuleProps) {
   useEffect(() => {
     let active = true;
     Promise.all([
-      requestMobileApi<{ shifts?: Row[] }>(props.token, memberShift ? "/api/member-shifts" : "/api/shifts"),
+      requestMobileApi<{ shifts?: Row[] }>(props.token, "/api/member-shifts"),
       requestMobileApi<{ records?: Row[] }>(props.token, "/api/records/members"),
-      memberShift
-        ? Promise.resolve({ records: [] as Row[] })
-        : requestMobileApi<{ records?: Row[] }>(props.token, "/api/records/trainers"),
     ])
-      .then(([result, memberResult, trainerResult]) => {
+      .then(([result, memberResult]) => {
         if (!active) return;
         setShifts(result.shifts ?? []);
         setMembers((memberResult.records ?? []).filter((row) => row.status === "ACTIVE"));
-        setTrainers((trainerResult.records ?? []).filter((row) => row.status === "ACTIVE"));
       })
       .catch((error: unknown) => { if (active) props.onError(error instanceof Error ? error.message : "Unable to load shifts."); });
     return () => { active = false; };
-  }, [memberShift, props.token, props.onError, props.data]);
+  }, [props.token, props.onError, props.data]);
 
   const save = () => {
     const weekdays = draft.weekdays.split(",").map((day) => day.trim().toUpperCase()).filter(Boolean);
-    const trainerId = draft.trainerId || String(trainers[0]?.id ?? "");
     const body = {
       name: draft.name,
       startTime: draft.startTime,
@@ -191,68 +184,60 @@ function ShiftModule(props: MobileModuleProps) {
       scheduledDate: draft.scheduledDate || null,
       weekdays,
       notes: draft.notes,
-      ...(!memberShift ? { trainerId } : {}),
     };
     void act(
-      () => requestMobileApi(props.token, draft.id
-        ? `${memberShift ? "/api/member-shifts" : "/api/shifts"}/${draft.id}`
-        : memberShift ? "/api/member-shifts" : "/api/shifts", { method: draft.id ? "PATCH" : "POST", body }),
+      () => requestMobileApi(
+        props.token,
+        draft.id ? `/api/member-shifts/${draft.id}` : "/api/member-shifts",
+        { method: draft.id ? "PATCH" : "POST", body },
+      ),
       draft.id ? "Shift updated." : "Shift created.",
     );
-    setDraft({ id: "", name: "", trainerId: "", startTime: "09:00", endTime: "10:00", scheduledDate: "", weekdays: "", notes: "" });
+    setDraft({ id: "", name: "", startTime: "09:00", endTime: "10:00", scheduledDate: "", weekdays: "", notes: "" });
   };
 
   const toggle = (shift: Row) => void act(
-    () => requestMobileApi(props.token, `${memberShift ? "/api/member-shifts" : "/api/shifts"}/${String(shift.id)}`, { method: "PATCH", body: { active: !shift.active } }),
+    () => requestMobileApi(props.token, `/api/member-shifts/${String(shift.id)}`, { method: "PATCH", body: { active: !shift.active } }),
     shift.active ? "Shift deactivated." : "Shift activated.",
   );
   const assign = (shift: Row) => {
     const selectedMemberId = memberId || String(members[0]?.id ?? "");
     if (!selectedMemberId) return props.onError("Choose a member to assign.");
     void act(
-      () => requestMobileApi(props.token, `${memberShift ? "/api/member-shifts" : "/api/shifts"}/${String(shift.id)}/members`, { method: "POST", body: { memberId: selectedMemberId } }),
+      () => requestMobileApi(props.token, `/api/member-shifts/${String(shift.id)}/members`, { method: "POST", body: { memberId: selectedMemberId } }),
       "Member assigned to shift.",
     );
     setMemberId("");
   };
   const remove = (shift: Row, member: Row) => void act(
-    () => requestMobileApi(props.token, `${memberShift ? "/api/member-shifts" : "/api/shifts"}/${String(shift.id)}/members`, { method: "DELETE", body: { memberId: member.id } }),
+    () => requestMobileApi(props.token, `/api/member-shifts/${String(shift.id)}/members`, { method: "DELETE", body: { memberId: member.id } }),
     `${text(member.name, "Member")} removed from shift.`,
   );
 
   return <Page>
-    <Heading title={memberShift ? "Member shifts" : "Trainer shifts"} detail="Create schedules and manage assignments." />
+    <Heading title="Member shifts" detail="Create member schedules and manage assignments." />
+    <Text style={styles.muted}>Each member can have only one active member shift. Remove the current assignment before assigning another.</Text>
     <Card title={draft.id ? "Edit shift" : "Create shift"}>
       <Field label="Shift name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} />
-      {!memberShift && trainers.length
-        ? <Choice
-            label="Trainer"
-            value={draft.trainerId || String(trainers[0].id)}
-            options={trainers.map((trainer) => String(trainer.id))}
-            optionLabels={trainers.map((trainer) => `${text(trainer.name)}${trainer.trainerCode ? ` · ${text(trainer.trainerCode)}` : ""}`)}
-            onChange={(trainerId) => setDraft({ ...draft, trainerId })}
-          />
-        : !memberShift ? <Text style={styles.muted}>No active trainers available.</Text> : null}
       <Field label="Start time (HH:MM)" value={draft.startTime} onChange={(startTime) => setDraft({ ...draft, startTime })} />
       <Field label="End time (HH:MM)" value={draft.endTime} onChange={(endTime) => setDraft({ ...draft, endTime })} />
       <Field label="Scheduled date (optional)" value={draft.scheduledDate} onChange={(scheduledDate) => setDraft({ ...draft, scheduledDate })} placeholder="YYYY-MM-DD" />
       <Field label="Weekdays (comma separated)" value={draft.weekdays} onChange={(weekdays) => setDraft({ ...draft, weekdays })} placeholder="MONDAY, WEDNESDAY, FRIDAY" />
       <Field label="Notes" value={draft.notes} onChange={(notes) => setDraft({ ...draft, notes })} multiline />
-      <Action label={busy ? "Saving…" : draft.id ? "Update shift" : "Create shift"} disabled={busy || !draft.name || (!memberShift && !draft.trainerId && !trainers.length)} onPress={save} />
-      {draft.id ? <Action secondary label="Cancel edit" onPress={() => setDraft({ id: "", name: "", trainerId: "", startTime: "09:00", endTime: "10:00", scheduledDate: "", weekdays: "", notes: "" })} /> : null}
+      <Action label={busy ? "Saving…" : draft.id ? "Update shift" : "Create shift"} disabled={busy || !draft.name} onPress={save} />
+      {draft.id ? <Action secondary label="Cancel edit" onPress={() => setDraft({ id: "", name: "", startTime: "09:00", endTime: "10:00", scheduledDate: "", weekdays: "", notes: "" })} /> : null}
     </Card>
-    <Card title={`${shifts.length} shifts`}>
-      {!shifts.length ? <Text style={styles.muted}>No shifts yet.</Text> : shifts.map((shift) => {
+    <Card title={`${shifts.length} member shifts`}>
+      {!shifts.length ? <Text style={styles.muted}>No member shifts yet.</Text> : shifts.map((shift) => {
         const assignments = asRows(shift.assignments);
-        const trainer = nested(shift, "trainer");
         return <RecordCard
           key={String(shift.id)}
           title={text(shift.name)}
-          detail={`${text(shift.startTime)}–${text(shift.endTime)} · ${text(shift.scheduledDate, Array.isArray(shift.weekdays) ? shift.weekdays.join(", ") : "No schedule")} · ${text(memberShift ? nested(shift, "createdBy").name : trainer.name, "Trainer")}`}
+          detail={`${text(shift.startTime)}–${text(shift.endTime)} · ${text(shift.scheduledDate, Array.isArray(shift.weekdays) ? shift.weekdays.join(", ") : "No schedule")} · ${text(nested(shift, "createdBy").name, "Gym Admin")}`}
           meta={`${shift.active ? "Active" : "Inactive"} · ${assignments.length} assigned`}
           action={<View style={styles.actionGroup}>
             <Action secondary label="Edit" onPress={() => setDraft({
-              id: String(shift.id), name: text(shift.name, ""), trainerId: text(shift.trainerId, ""),
+              id: String(shift.id), name: text(shift.name, ""),
               startTime: text(shift.startTime, "09:00"), endTime: text(shift.endTime, "10:00"),
               scheduledDate: text(shift.scheduledDate, ""), weekdays: Array.isArray(shift.weekdays) ? shift.weekdays.join(", ") : "",
               notes: text(shift.notes, ""),
@@ -281,6 +266,100 @@ function ShiftModule(props: MobileModuleProps) {
           </View>
         </RecordCard>;
       })}
+    </Card>
+  </Page>;
+}
+
+export function TrainerAssignmentModule(props: MobileModuleProps) {
+  const { busy, act } = useAction(props);
+  const isTrainer = props.data?.principalRole === "TRAINER";
+  const currentTrainerId = text(props.data?.trainerId, "");
+  const members = asRows(props.data?.members);
+  const [trainers, setTrainers] = useState<Row[]>([]);
+  const [trainerId, setTrainerId] = useState("");
+  const [memberId, setMemberId] = useState("");
+  const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
+  const availableMembers = members.filter((member) => member.status === "ACTIVE" && !member.assignedTrainerId);
+  const assignedMembers = members.filter((member) =>
+    member.assignedTrainerId && (!isTrainer || member.assignedTrainerId === currentTrainerId),
+  );
+
+  useEffect(() => {
+    if (isTrainer) return;
+    let active = true;
+    requestMobileApi<{ records?: Row[] }>(props.token, "/api/records/trainers")
+      .then((result) => {
+        if (!active) return;
+        const nextTrainers = result.records ?? [];
+        setTrainers(nextTrainers);
+        setTrainerId((current) => current || String(nextTrainers.find((trainer) => trainer.status === "ACTIVE")?.id ?? ""));
+      })
+      .catch((error: unknown) => {
+        if (active) props.onError(error instanceof Error ? error.message : "Unable to load trainers.");
+      });
+    return () => { active = false; };
+  }, [isTrainer, props.token, props.onError]);
+
+  const assign = () => {
+    const selectedMemberId = memberId || String(availableMembers[0]?.id ?? "");
+    const selectedTrainerId = isTrainer ? currentTrainerId : trainerId;
+    if (!selectedMemberId) return props.onError("Choose an active member to assign.");
+    if (!selectedTrainerId) return props.onError("Choose an active trainer.");
+    void act(
+      () => requestMobileApi(props.token, "/api/trainer-assignments", {
+        method: "POST",
+        body: { memberId: selectedMemberId, ...(isTrainer ? {} : { trainerId: selectedTrainerId }) },
+      }),
+      "Member assigned to trainer.",
+    );
+    setMemberId("");
+  };
+
+  const unassign = (member: Row) => void act(
+    () => requestMobileApi(props.token, "/api/trainer-assignments", {
+      method: "DELETE",
+      body: { memberId: member.id },
+    }),
+    `${text(member.name, "Member")} removed from trainer assignment.`,
+  );
+
+  return <Page>
+    <Heading
+      title="Assign Trainer"
+      detail={isTrainer ? "Assign unassigned members to yourself and manage your roster." : "Assign each member to one trainer."}
+    />
+    <Card title="Assign a member">
+      {!isTrainer ? activeTrainers.length ? <Choice
+        label="Trainer"
+        value={trainerId || String(activeTrainers[0].id)}
+        options={activeTrainers.map((trainer) => String(trainer.id))}
+        optionLabels={activeTrainers.map((trainer) => `${text(trainer.name)}${trainer.trainerCode ? ` · ${text(trainer.trainerCode)}` : ""}`)}
+        onChange={setTrainerId}
+      /> : <Text style={styles.muted}>No active trainers are available.</Text> : null}
+      {availableMembers.length ? <Choice
+        label="Member"
+        value={memberId || String(availableMembers[0].id)}
+        options={availableMembers.map((member) => String(member.id))}
+        optionLabels={availableMembers.map((member) => `${text(member.name)}${member.memberCode ? ` · ${text(member.memberCode)}` : ""}`)}
+        onChange={setMemberId}
+      /> : <Text style={styles.muted}>No active unassigned members are available.</Text>}
+      <Action
+        label="Assign member"
+        disabled={busy || !availableMembers.length || (!isTrainer && !activeTrainers.length)}
+        onPress={assign}
+      />
+    </Card>
+    <Card title={isTrainer ? "Your assigned members" : "Current assignments"}>
+      {assignedMembers.length ? assignedMembers.map((member) => {
+        const assignedTrainer = nested(member, "assignedTrainer");
+        return <RecordCard
+          key={String(member.id)}
+          title={text(member.name, "Member")}
+          detail={`${text(member.memberCode, "No Member ID")} · ${text(assignedTrainer.name, "Trainer")}`}
+          meta={member.status === "ACTIVE" ? "Active" : "Inactive member"}
+          action={<Action secondary label="Unassign" disabled={busy} onPress={() => unassign(member)} />}
+        />;
+      }) : <Text style={styles.muted}>No members are assigned yet.</Text>}
     </Card>
   </Page>;
 }
@@ -807,8 +886,8 @@ function AttendanceQr(props: MobileModuleProps) {
     regenerate ? "A new QR code was created; previous codes are invalid." : "QR code created.",
   );
   const boolOptions: [keyof AttendanceSettings, string][] = [
-    ["staticQrEnabled", "Enable static QR"], ["checkoutEnabled", "Allow check-out"],
-    ["allowMultipleVisits", "Allow multiple daily visits"], ["manualAttendanceEnabled", "Allow manual attendance"],
+    ["staticQrEnabled", "Enable QR check-in for members and trainers"], ["checkoutEnabled", "Allow check-out"],
+    ["allowMultipleVisits", "Allow multiple daily visits"], ["manualAttendanceEnabled", "Enable manual check-in for members, trainers, and staff"],
     ["restrictExpiredMemberships", "Restrict expired memberships"], ["restrictSuspendedMemberships", "Restrict suspended memberships"],
     ["restrictFrozenMemberships", "Restrict frozen memberships"], ["gpsValidationEnabled", "Require GPS validation"],
     ["attendanceNotificationsEnabled", "Enable attendance notifications"],
@@ -820,7 +899,7 @@ function AttendanceQr(props: MobileModuleProps) {
       {typeof current?.token === "string" && current.isActive ? (
         <View style={styles.qrCode}>
           <QRCode value={current.token} size={220} />
-          <Text style={styles.hint}>Display this code at your gym entrance for member check-in.</Text>
+          <Text style={styles.hint}>Display this code at your gym entrance for member or trainer check-in.</Text>
         </View>
       ) : null}
       {!current ? <Action label="Generate QR code" disabled={busy || !settings?.staticQrEnabled} onPress={() => generate(false)} /> : <>
@@ -829,6 +908,7 @@ function AttendanceQr(props: MobileModuleProps) {
       </>}
     </Card>
     {settings ? <Card title="Attendance settings">
+      <Text style={styles.hint}>QR and manual check-in can both be enabled for members and trainers.</Text>
       {boolOptions.map(([key, label]) => <View style={styles.switchRow} key={key}>
         <Text style={styles.label}>{label}</Text>
         <Switch value={Boolean(settings[key])} onValueChange={(value) => setSettings({ ...settings, [key]: value })} />
@@ -982,7 +1062,7 @@ function AdminProfile(props: MobileModuleProps) {
     <Heading title="My profile" detail="Edit administrator profile and account password." />
     <Card title="Personal and address information">
       <RecordCard title="Email" detail={text(profile.email)} />
-      <RecordCard title="Member ID" detail={text(person.memberId)} />
+      <RecordCard title="Gym ID" detail={text(person.memberId)} />
       {fields.map(([key, label]) => <Field key={key} label={label} value={text(person[key], "")} onChange={(value) => change(key, value)} />)}
       <Field label="Mobile number" value={text(profile.mobileNumber, "")} onChange={(mobileNumber) => setProfile({ ...profile, mobileNumber })} keyboardType="phone-pad" />
       <Action label={busy ? "Saving…" : "Save profile"} disabled={busy} onPress={saveProfile} />
@@ -999,8 +1079,9 @@ export function GymAdminMobileModule(props: MobileModuleProps): React.ReactEleme
   const section: Section = props.section;
   switch (section) {
     case "shift-management":
+      return <TrainerAssignmentModule {...props} />;
     case "member-shift-management":
-      return <ShiftModule {...props} />;
+      return <MemberShiftModule {...props} />;
     case "membership-plans":
       return <MembershipPlans {...props} />;
     case "client-subscriptions":

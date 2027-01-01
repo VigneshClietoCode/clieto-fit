@@ -79,7 +79,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "overview", label: "Overview" },
     { id: "members", label: "Members", resource: "members" },
     { id: "trainer-management", label: "Trainers", resource: "trainer-management" },
-    { id: "shift-management", label: "Trainer shifts" },
+    { id: "shift-management", label: "Assign Trainer" },
     { id: "member-shift-management", label: "Member shifts" },
     { id: "membership-plans", label: "Membership plans" },
     { id: "client-subscriptions", label: "Subscriptions" },
@@ -102,7 +102,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
   TRAINER: [
     { id: "overview", label: "Overview" },
     { id: "members", label: "Members", resource: "members" },
-    { id: "shift-management", label: "My shifts" },
+    { id: "shift-management", label: "Assign Trainer" },
     { id: "member-shift-management", label: "Member shifts" },
     { id: "trainer-attendance", label: "Attendance" },
     { id: "training", label: "Training", resource: "training" },
@@ -119,7 +119,6 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "smart-explorer", label: "Smart Muscle Explorer" },
     { id: "diets", label: "Diet guidance", resource: "diets" },
     { id: "attendance", label: "Attendance", resource: "attendance" },
-    { id: "fees", label: "Membership fee", resource: "fees" },
     { id: "payments", label: "Payments", resource: "payments" },
     { id: "offers", label: "Offers", resource: "offers" },
     { id: "equipment", label: "Equipment", resource: "equipment" },
@@ -138,7 +137,7 @@ const sectionTitles: Record<Section, string> = {
   overview: "Your overview",
   members: "Gym members",
   "trainer-management": "Trainers",
-  "shift-management": "Shift management",
+  "shift-management": "Assign Trainer",
   "member-shift-management": "Member shifts",
   training: "Training plans",
   diets: "Diet guidance",
@@ -607,12 +606,6 @@ function Metrics({
     ];
   } else {
     items = [
-      {
-        label: "Monthly fee",
-        value: metrics.fee ? money(metrics.fee.amountCents) : "Not assigned",
-        hint: metrics.fee?.name,
-        section: "fees",
-      },
       {
         label: "Payment status",
         value: metrics.paymentStatus ?? "Unrecorded",

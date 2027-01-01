@@ -20,6 +20,17 @@ export function addDays(date: Date, days: number): Date {
   return result;
 }
 
+export function calculateGymMembershipCharge(
+  membershipPriceMinor: number,
+  joiningFeeMinor: number,
+  taxPercentMinor: number,
+  discountMinor = 0,
+): { subtotalMinor: number; taxMinor: number; amountMinor: number } {
+  const subtotalMinor = Math.max(0, membershipPriceMinor - discountMinor) + joiningFeeMinor;
+  const taxMinor = Math.round(subtotalMinor * taxPercentMinor / 100000);
+  return { subtotalMinor, taxMinor, amountMinor: subtotalMinor + taxMinor };
+}
+
 export function clientSubscriptionStatusForAssignment(
   hasOfflinePayment: boolean,
   trialDays: number,

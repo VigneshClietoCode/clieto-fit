@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { canManageMemberShift } from "@/lib/shift-permissions";
+import { assertMemberCanJoinActiveShift } from "@/lib/shift-assignment-guard";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ shiftId: string }> };
@@ -39,16 +40,16 @@ async function assignMember(request: Request, context: RouteContext) {
     const shift = await findManageableMemberShift(shiftId, gymId, principal);
     if (!shift.active) throw new ApiError("Members can only be added to active shifts.", 409);
 
-    const member = await db.user.findFirst({
-      where: { id: memberId, gymId, role: "USER", status: "ACTIVE" },
-      select: { id: true },
-    });
-    if (!member) throw new ApiError("Active member not found in this gym.", 404);
-
     try {
-      const assignment = await db.memberShiftAssignment.create({
-        data: { shiftId: shift.id, memberId: member.id, assignedById: principal.id },
-        include: { member: { select: { id: true, name: true, memberCode: true, status: true } } },
+      const assignment = await db.$transaction(async (transaction) => {
+        await assertMemberCanJoinActiveShift(transaction, gymId, memberId, {
+          kind: "member",
+          shiftId: shift.id,
+        });
+        return transaction.memberShiftAssignment.create({
+          data: { shiftId: shift.id, memberId, assignedById: principal.id },
+          include: { member: { select: { id: true, name: true, memberCode: true, status: true } } },
+        });
       });
       return NextResponse.json({ assignment }, { status: 201 });
     } catch (error) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,7 +9,14 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { requestMobileApi } from "./api";
+import {
+  checkInSelfManually,
+  checkInTrainerWithQr,
+  checkInWithQr,
+  requestMobileApi,
+} from "./api";
+import AttendanceQrScanner from "./AttendanceQrScanner";
+import { TrainerAssignmentModule } from "./GymAdminMobileModules";
 import type { MobileModuleProps, Role } from "./types";
 
 // Endpoint-specific API objects share nested fields but have no common mobile response type.
@@ -16,7 +24,6 @@ import type { MobileModuleProps, Role } from "./types";
 type Row = Record<string, any>;
 type ShiftDraft = {
   name: string;
-  trainerId: string;
   startTime: string;
   endTime: string;
   scheduledDate: string;
@@ -77,7 +84,6 @@ const TICKET_TRANSITIONS: Record<string, string[]> = {
 
 const EMPTY_SHIFT: ShiftDraft = {
   name: "",
-  trainerId: "",
   startTime: "09:00",
   endTime: "10:00",
   scheduledDate: "",
@@ -334,11 +340,16 @@ function ModuleScreen({
   const [busy, setBusy] = useState(false);
   const [shifts, setShifts] = useState<Row[]>(records(data, "shifts"));
   const [members, setMembers] = useState<Row[]>([]);
-  const [trainers, setTrainers] = useState<Row[]>([]);
   const [attendance, setAttendance] = useState<Row | null>(null);
   const [attendanceRows, setAttendanceRows] = useState<Row[]>([]);
   const [attendanceFrom, setAttendanceFrom] = useState("");
   const [attendanceTo, setAttendanceTo] = useState("");
+  const [attendanceModes, setAttendanceModes] = useState({
+    manualAttendanceEnabled: false,
+    staticQrEnabled: false,
+    gpsValidationEnabled: false,
+  });
+  const [showAttendanceScanner, setShowAttendanceScanner] = useState(false);
   const [plans, setPlans] = useState<Row[]>(records(data, "plans"));
   const [subscriptions, setSubscriptions] = useState<Row[]>(records(data, "subscriptions"));
   const [payments, setPayments] = useState<Row[]>(records(data, "payments"));
@@ -379,23 +390,10 @@ function ModuleScreen({
 
   const loadSection = useCallback(async () => {
     if (!role) return;
-    if (section === "shift-management") {
-      const shiftResult = await requestMobileApi<{ shifts: Row[] }>(token, "/api/shifts");
-      setShifts(shiftResult.shifts);
-      if (role === "ADMIN") {
-        const trainerResult = await requestMobileApi<{ records: Row[] }>(token, "/api/records/trainers");
-        setTrainers(trainerResult.records);
-      } else if (role === "TRAINER") {
-        const memberResult = await requestMobileApi<{ records: Row[] }>(token, "/api/records/members");
-        setMembers(memberResult.records);
-      }
-    } else if (section === "member-shift-management") {
+    if (section === "member-shift-management") {
       const memberShiftResult = await requestMobileApi<{ shifts: Row[] }>(token, "/api/member-shifts");
       setShifts(memberShiftResult.shifts);
-      if (role === "USER") {
-        const trainerShiftResult = await requestMobileApi<{ shifts: Row[] }>(token, "/api/shifts");
-        setShifts([...trainerShiftResult.shifts, ...memberShiftResult.shifts]);
-      } else {
+      if (role !== "USER") {
         const memberResult = await requestMobileApi<{ records: Row[] }>(token, "/api/records/members");
         setMembers(memberResult.records);
       }
@@ -406,6 +404,11 @@ function ModuleScreen({
       setAttendanceRows(Array.isArray(result.records) ? result.records : []);
       setAttendanceFrom(text(result.from, ""));
       setAttendanceTo(text(result.to, ""));
+      setAttendanceModes({
+        manualAttendanceEnabled: result.manualAttendanceEnabled === true,
+        staticQrEnabled: result.staticQrEnabled === true,
+        gpsValidationEnabled: result.gpsValidationEnabled === true,
+      });
     } else if (section === "available-memberships") {
       const result = await requestMobileApi<{ plans: Row[] }>(token, "/api/member/subscriptions?discovery=true");
       setPlans(result.plans);
@@ -478,7 +481,7 @@ function ModuleScreen({
     [selectedTicketId, tickets],
   );
 
-  async function saveShift() {
+  async function saveMemberShift() {
     const body = {
       ...shiftDraft,
       scheduledDate: shiftDraft.scheduledDate || null,
@@ -489,7 +492,7 @@ function ModuleScreen({
       async () => {
         await requestMobileApi(
           token,
-          editingId ? `/api/${section === "shift-management" ? "shifts" : "member-shifts"}/${editingId}` : `/api/${section === "shift-management" ? "shifts" : "member-shifts"}`,
+          editingId ? `/api/member-shifts/${editingId}` : "/api/member-shifts",
           { method: editingId ? "PATCH" : "POST", body },
         );
         setShiftDraft(EMPTY_SHIFT);
@@ -500,20 +503,18 @@ function ModuleScreen({
   }
 
   async function toggleActive(shift: Row) {
-    const resource = section === "shift-management" ? "shifts" : "member-shifts";
     await runAction(
-      async () => { await requestMobileApi(token, `/api/${resource}/${shift.id}`, { method: "PATCH", body: { active: !shift.active } }); },
+      async () => { await requestMobileApi(token, `/api/member-shifts/${shift.id}`, { method: "PATCH", body: { active: !shift.active } }); },
       shift.active ? "Shift deactivated." : "Shift activated.",
     );
   }
 
   async function assignMember(shift: Row, removeMemberId?: string) {
-    const resource = section === "shift-management" ? "shifts" : "member-shifts";
     const memberId = removeMemberId ?? assignmentDrafts[shift.id];
     if (!memberId) return;
     await runAction(
       async () => {
-        await requestMobileApi(token, `/api/${resource}/${shift.id}/members`, {
+        await requestMobileApi(token, `/api/member-shifts/${shift.id}/members`, {
           method: removeMemberId ? "DELETE" : "POST",
           body: { memberId },
         });
@@ -529,6 +530,11 @@ function ModuleScreen({
     const result = await requestMobileApi<Row>(token, `${attendancePath}${query}`);
     setAttendance(result.openAttendance ?? null);
     setAttendanceRows(Array.isArray(result.records) ? result.records : []);
+    setAttendanceModes({
+      manualAttendanceEnabled: result.manualAttendanceEnabled === true,
+      staticQrEnabled: result.staticQrEnabled === true,
+      gpsValidationEnabled: result.gpsValidationEnabled === true,
+    });
   }
 
   async function saveAdminProfile() {
@@ -603,77 +609,20 @@ function ModuleScreen({
   const trainer = role === "TRAINER";
   const platformAdmin = role === "PLATFORM_ADMIN";
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
-  const activeTrainers = trainers.filter((item) => item.status === "ACTIVE");
+
+  if (section === "shift-management" && (admin || trainer)) {
+    return <TrainerAssignmentModule
+      section={section}
+      token={token}
+      data={data}
+      onReload={onReload}
+      onNotice={onNotice}
+      onError={onError}
+    />;
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      {section === "shift-management" && (admin || trainer) ? (
-        <>
-          {admin ? (
-            <Card>
-              <SectionTitle kicker={editingShift ? "EDIT SHIFT" : "TRAINER SHIFTS"} title={editingShift ? "Update shift" : "Create a Trainer shift"} detail="Shift dates and times follow your gym schedule." />
-              <Field label="Shift name" value={shiftDraft.name} onChange={(name) => setShiftDraft({ ...shiftDraft, name })} placeholder="e.g. Morning strength" maxLength={100} />
-              <Field label="Start time (HH:MM)" value={shiftDraft.startTime} onChange={(startTime) => setShiftDraft({ ...shiftDraft, startTime })} placeholder="09:00" maxLength={5} />
-              <Field label="End time (HH:MM)" value={shiftDraft.endTime} onChange={(endTime) => setShiftDraft({ ...shiftDraft, endTime })} placeholder="10:00" maxLength={5} />
-              <Field label="Specific date (YYYY-MM-DD, optional)" value={shiftDraft.scheduledDate} onChange={(scheduledDate) => setShiftDraft({ ...shiftDraft, scheduledDate })} placeholder="2026-12-30" maxLength={10} />
-              <ChoiceRow label="Trainer" options={activeTrainers.map((item) => [String(item.id), text(item.name, text(item.email, "Trainer"))] as const)} value={shiftDraft.trainerId} onChange={(trainerId) => setShiftDraft({ ...shiftDraft, trainerId })} />
-              <WeekdayPicker selected={shiftDraft.weekdays} onChange={(weekdays) => setShiftDraft({ ...shiftDraft, weekdays })} />
-              <Field label="Notes (optional)" value={shiftDraft.notes} onChange={(notes) => setShiftDraft({ ...shiftDraft, notes })} multiline maxLength={2000} />
-              <Action label={busy ? "Saving…" : editingShift ? "Save shift" : "Create shift"} disabled={busy || !shiftDraft.name.trim() || !shiftDraft.trainerId} onPress={() => void saveShift()} />
-              {editingShift ? <Action label="Cancel edit" secondary onPress={() => { setEditingShift(null); setShiftDraft(EMPTY_SHIFT); }} /> : null}
-            </Card>
-          ) : null}
-          <SectionTitle kicker="SCHEDULE" title={admin ? "Trainer shifts" : "Shifts assigned to you"} />
-          {shifts.length ? shifts.map((shift) => {
-            const assignedIds = new Set((shift.assignments ?? []).map((assignment: Row) => assignment.memberId));
-            const available = activeMembers.filter((member) => !assignedIds.has(member.id));
-            return (
-              <Card key={shift.id}>
-                <ShiftDetails shift={shift} trainerMode />
-                {admin ? (
-                  <View style={styles.actionRow}>
-                    <Action label="Edit" secondary onPress={() => {
-                      setEditingShift(shift);
-                      setShiftDraft({
-                        name: shift.name,
-                        trainerId: shift.trainerId,
-                        startTime: shift.startTime,
-                        endTime: shift.endTime,
-                        scheduledDate: shift.scheduledDate ?? "",
-                        weekdays: shift.weekdays ?? [],
-                        notes: shift.notes ?? "",
-                      });
-                    }} />
-                    <Action label={shift.active ? "Deactivate" : "Activate"} disabled={busy} onPress={() => void toggleActive(shift)} />
-                  </View>
-                ) : (
-                  <>
-                    <Text style={styles.fieldLabel}>Assigned members ({shift.assignments?.length ?? 0})</Text>
-                    {shift.active ? (
-                      <>
-                        <ChoiceRow
-                          label="Member to assign"
-                          options={available.map((member) => [String(member.id), text(member.name, "Member")] as const)}
-                          value={assignmentDrafts[shift.id] ?? ""}
-                          onChange={(memberId) => setAssignmentDrafts({ ...assignmentDrafts, [shift.id]: memberId })}
-                        />
-                        <Action label="Assign member" disabled={busy || !assignmentDrafts[shift.id]} onPress={() => void assignMember(shift)} />
-                      </>
-                    ) : null}
-                    {(shift.assignments ?? []).map((assignment: Row) => (
-                      <View key={assignment.id} style={styles.listRow}>
-                        <Text style={styles.bodyText}>{text(assignment.member?.name, "Member")}</Text>
-                        <Action label="Remove" secondary disabled={busy} onPress={() => void assignMember(shift, assignment.memberId)} />
-                      </View>
-                    ))}
-                  </>
-                )}
-              </Card>
-            );
-          }) : <Text style={styles.empty}>No shifts to show.</Text>}
-        </>
-      ) : null}
-
       {section === "member-shift-management" && (admin || trainer || role === "USER") ? (
         <>
           {role !== "USER" ? (
@@ -685,11 +634,12 @@ function ModuleScreen({
               <Field label="Specific date (YYYY-MM-DD, optional)" value={shiftDraft.scheduledDate} onChange={(scheduledDate) => setShiftDraft({ ...shiftDraft, scheduledDate })} placeholder="2026-12-30" maxLength={10} />
               <WeekdayPicker selected={shiftDraft.weekdays} onChange={(weekdays) => setShiftDraft({ ...shiftDraft, weekdays })} />
               <Field label="Notes (optional)" value={shiftDraft.notes} onChange={(notes) => setShiftDraft({ ...shiftDraft, notes })} multiline maxLength={2000} />
-              <Action label={busy ? "Saving…" : editingShift ? "Save shift" : "Create member shift"} disabled={busy || !shiftDraft.name.trim()} onPress={() => void saveShift()} />
+              <Action label={busy ? "Saving…" : editingShift ? "Save shift" : "Create member shift"} disabled={busy || !shiftDraft.name.trim()} onPress={() => void saveMemberShift()} />
               {editingShift ? <Action label="Cancel edit" secondary onPress={() => { setEditingShift(null); setShiftDraft(EMPTY_SHIFT); }} /> : null}
             </Card>
           ) : null}
           <SectionTitle kicker="SCHEDULE" title={role === "USER" ? "Your assigned shifts" : "Member shifts"} />
+          {role !== "USER" ? <Text style={styles.detail}>Each member can have only one active member shift. Remove their current assignment before assigning another.</Text> : null}
           {shifts.length ? shifts.map((shift) => {
             const assignedIds = new Set((shift.assignments ?? []).map((assignment: Row) => assignment.memberId));
             const available = activeMembers.filter((member) => !assignedIds.has(member.id));
@@ -735,7 +685,7 @@ function ModuleScreen({
             <SectionTitle
               kicker="MY ATTENDANCE"
               title={attendance ? "Check-in in progress" : section === "trainer-attendance" ? "Trainer attendance" : "Member attendance"}
-              detail={attendance ? `Checked in at ${displayDate(attendance.checkedInAt)}` : section === "attendance" ? "To check in, scan the static QR code displayed at your gym." : "Record your arrival at the gym."}
+              detail={attendance ? `Checked in at ${displayDate(attendance.checkedInAt)}` : "Choose an attendance option enabled by your gym."}
             />
             {attendance ? (
               <Action label={busy ? "Checking out…" : "Check out"} disabled={busy} onPress={() => void runAction(async () => {
@@ -743,11 +693,19 @@ function ModuleScreen({
                 await requestMobileApi(token, `${path}/${attendance.id}`, { method: "PATCH" });
               }, "Checked out successfully.")} />
             ) : (
-              section === "trainer-attendance" ? (
-                <Action label={busy ? "Checking in…" : "Check in"} disabled={busy} onPress={() => void runAction(async () => {
-                  await requestMobileApi(token, "/api/trainer/attendance", { method: "POST", body: {} });
-                }, "Checked in successfully.")} />
-              ) : null
+              <>
+                {attendanceModes.manualAttendanceEnabled ? (
+                  <Action label={busy ? "Checking in…" : "Manual check-in"} disabled={busy} onPress={() => void runAction(async () => {
+                    await checkInSelfManually(token, section === "trainer-attendance");
+                  }, "Checked in successfully.")} />
+                ) : null}
+                {attendanceModes.staticQrEnabled ? (
+                  <Action label="Scan QR to check in" secondary disabled={busy} onPress={() => setShowAttendanceScanner(true)} />
+                ) : null}
+                {!attendanceModes.manualAttendanceEnabled && !attendanceModes.staticQrEnabled ? (
+                  <Text style={styles.empty}>Attendance check-in is currently unavailable. Contact your gym.</Text>
+                ) : null}
+              </>
             )}
           </Card>
           <Card>
@@ -771,6 +729,41 @@ function ModuleScreen({
           </Card>
         </>
       ) : null}
+
+      {showAttendanceScanner && (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowAttendanceScanner(false)}
+        >
+          <AttendanceQrScanner
+            roleLabel={section === "trainer-attendance" ? "Trainer" : "Member"}
+            gpsRequired={attendanceModes.gpsValidationEnabled}
+            onClose={() => setShowAttendanceScanner(false)}
+            onScan={async (qrToken, location) => {
+              setBusy(true);
+              onError("");
+              try {
+                if (section === "trainer-attendance") {
+                  await checkInTrainerWithQr(token, qrToken, location);
+                } else {
+                  await checkInWithQr(token, qrToken, location);
+                }
+                onNotice("Checked in successfully.");
+                setShowAttendanceScanner(false);
+                await loadSection();
+                await onReload();
+              } catch (error) {
+                onError(error instanceof Error ? error.message : "Unable to check in with this QR code.");
+                throw error;
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </Modal>
+      )}
 
       {section === "available-memberships" && role === "USER" ? (
         <>

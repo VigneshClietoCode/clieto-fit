@@ -92,10 +92,10 @@ async function uploadBranding(request: Request) {
     const fileName = `${randomUUID()}.${image.extension}`;
     const gym = await db.gym.findUnique({
       where: { id: principal.gymId },
-      select: { slug: true, logoUrl: true },
+      select: { logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
-    const storageKey = createGymLogoStorageKey(gym.slug, fileName);
+    const storageKey = createGymLogoStorageKey(principal.name, fileName);
     await storeMedia("logos", storageKey, bytes, image.contentType);
     try {
       await db.gym.update({

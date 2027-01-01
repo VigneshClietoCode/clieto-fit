@@ -96,15 +96,16 @@ async function getPortal() {
     }
 
     if (principal.role === "TRAINER") {
-      const [members, trainingPlans] = await Promise.all([
+      const [members, trainingPlans, assignedMembers] = await Promise.all([
         db.user.count({ where: { gymId, role: "USER", status: "ACTIVE" } }),
         db.trainingPlan.count({ where: { gymId } }),
+        db.user.count({ where: { gymId, role: "USER", assignedTrainerId: principal.id } }),
       ]);
       return NextResponse.json({
         user: principal,
         gym,
         disabledMenus,
-        metrics: { members, trainingPlans },
+        metrics: { members, trainingPlans, assignedMembers },
       });
     }
 
@@ -112,12 +113,6 @@ async function getPortal() {
       where: { gymId_memberId_billingMonth: { gymId, memberId: principal.id, billingMonth } },
       select: { status: true, amountCents: true, expectedCents: true, dueAt: true },
     });
-    const fee = principal.feeId
-      ? await db.feeStructure.findFirst({
-          where: { id: principal.feeId, gymId, active: true },
-          select: { name: true, amountCents: true },
-        })
-      : null;
     const [trainingPlans, dietPlans, attendanceCount] = await Promise.all([
       db.trainingPlan.count({ where: { gymId, memberId: principal.id } }),
       db.dietPlan.count({ where: { gymId, memberId: principal.id } }),
@@ -132,7 +127,6 @@ async function getPortal() {
       disabledMenus,
       metrics: {
         billingMonth,
-        fee,
         paymentStatus: paid ? "PAID" : payment?.status ?? "UNRECORDED",
         amountPaidCents: payment?.amountCents ?? 0,
         dueAt: payment?.dueAt ?? null,

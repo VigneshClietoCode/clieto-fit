@@ -3,7 +3,7 @@ export const ROLE_MENUS = {
     { id: "overview", label: "Overview", icon: "⌂" },
     { id: "members", label: "Member Management", icon: "◎" },
     { id: "trainer-management", label: "Trainer Management", icon: "♟" },
-    { id: "shift-management", label: "Trainer shift management", icon: "◷" },
+    { id: "shift-management", label: "Assign Trainer", icon: "◷" },
     { id: "member-shift-management", label: "Member Shift Management", icon: "◷" },
     { id: "gym-platform-plan", label: "Platform subscription", icon: "▣" },
     { id: "membership-plans", label: "Membership plans", icon: "▦" },
@@ -25,7 +25,7 @@ export const ROLE_MENUS = {
   TRAINER: [
     { id: "overview", label: "Overview", icon: "⌂" },
     { id: "members", label: "Member Management", icon: "◎" },
-    { id: "shift-management", label: "Trainer shift management", icon: "◷" },
+    { id: "shift-management", label: "Assign Trainer", icon: "◷" },
     { id: "member-shift-management", label: "Member Shift Management", icon: "◷" },
     { id: "training", label: "Training plans", icon: "↗" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
@@ -40,7 +40,6 @@ export const ROLE_MENUS = {
     { id: "smart-explorer", label: "Smart Muscle Explorer", icon: "◎" },
     { id: "diets", label: "Diet guidance", icon: "◌" },
     { id: "attendance", label: "My attendance", icon: "◷" },
-    { id: "fees", label: "Membership fee", icon: "＄" },
     { id: "payments", label: "Payment history", icon: "▤" },
     { id: "offers", label: "Gym offers", icon: "✳" },
     { id: "equipment", label: "Equipment", icon: "◈" },
@@ -52,11 +51,12 @@ export const ROLE_MENUS = {
 export type ManagedRole = keyof typeof ROLE_MENUS;
 export const DISABLED_ROLE_MENUS_SETTING = "role_menu_disabled";
 
-const validDisabledMenuKeys = new Set(
-  Object.entries(ROLE_MENUS).flatMap(([role, items]) =>
+const validDisabledMenuKeys = new Set([
+  ...Object.entries(ROLE_MENUS).flatMap(([role, items]) =>
     items.map((item) => `${role}:${item.id}`),
   ),
-);
+  "USER:fees",
+]);
 
 export function roleMenuKey(role: ManagedRole, menuId: string): string {
   return `${role}:${menuId}`;

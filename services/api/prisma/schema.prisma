@@ -64,6 +64,7 @@ model User {
   role         String     @default("USER")
   status       String     @default("ACTIVE")
   gymId        String?
+  assignedTrainerId String?
   memberCode   String?    @unique
   trainerCode  String?    @unique
   feeId        String?
@@ -72,6 +73,8 @@ model User {
   updatedAt    DateTime   @updatedAt
   memberProfile MemberProfile?
   gym          Gym?       @relation(fields: [gymId], references: [id], onDelete: SetNull)
+  assignedTrainer User?   @relation("MemberTrainerAssignment", fields: [assignedTrainerId], references: [id], onDelete: SetNull)
+  assignedMembers User[]  @relation("MemberTrainerAssignment")
   fee          FeeStructure? @relation(fields: [feeId], references: [id], onDelete: SetNull)
   sessions     Session[]
   training     TrainingPlan[] @relation("TrainingMember")
@@ -279,24 +282,33 @@ model GymAttendanceQrCode {
   createdBy       User     @relation("AttendanceQrCreator", fields: [createdById], references: [id], onDelete: Restrict)
   revokedBy       User?    @relation("AttendanceQrRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
   attendance      Attendance[]
+  trainerAttendance TrainerAttendance[]
 
   @@index([gymId, createdAt])
   @@index([gymId, isActive])
 }
 
 model TrainerAttendance {
-  id            String   @id @default(cuid())
-  gymId         String
-  trainerId     String
-  localDate     String
-  checkedInAt   DateTime @default(now())
-  checkedOutAt  DateTime?
-  gym           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  trainer       User     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  id                     String   @id @default(cuid())
+  gymId                  String
+  trainerId              String
+  localDate              String
+  checkedInAt            DateTime @default(now())
+  checkedOutAt           DateTime?
+  attendanceMethod       String   @default("MANUAL")
+  qrCodeId               String?
+  locationVerified       Boolean?
+  distanceFromGymMeters  Float?
+  locationAccuracyMeters Float?
+  checkInIdempotencyKey  String?  @unique
+  gym                    Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  trainer                User     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  qrCode                 GymAttendanceQrCode? @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
 
   @@unique([gymId, trainerId, localDate])
   @@index([gymId, localDate])
   @@index([trainerId, localDate])
+  @@index([qrCodeId])
 }
 
 model TrainerShift {
@@ -541,11 +553,19 @@ model GymMembershipPlan {
   billingCycle       String
   durationDays       Int
   amountMinor        Int
+  joiningFeeMinor    Int      @default(0)
   currency           String   @default("INR")
   taxPercentMinor    Int      @default(0)
   trialDays          Int      @default(0)
   gracePeriodDays    Int      @default(0)
   includedServices   String[] @default([])
+  accessType         String   @default("FULL_ACCESS")
+  gymAccessTiming    String   @default("ALL_DAY")
+  weeklyAccess       String   @default("ALL_DAYS")
+  accessDays         String[] @default([])
+  personalTrainingIncluded Boolean @default(false)
+  groupClassesIncluded Boolean @default(false)
+  lockerAccessIncluded Boolean @default(false)
   renewalPolicy      String   @default("MANUAL")
   cancellationPolicy String   @default("AT_PERIOD_END")
   active             Boolean  @default(true)

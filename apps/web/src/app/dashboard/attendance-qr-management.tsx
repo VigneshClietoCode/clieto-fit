@@ -272,7 +272,7 @@ export default function AttendanceQrManagement({
             <i />{currentQr?.isActive && settings.staticQrEnabled ? "Active" : "Inactive"}
           </span>
         </div>
-        <p className="muted">Print one permanent QR code for your gym entrance. Members must sign in before attendance can be recorded.</p>
+        <p className="muted">Print one permanent QR code for your gym entrance. Members and trainers sign in before attendance can be recorded.</p>
         {!currentQr ? (
           <button className="button button-primary" type="button" disabled={busy || !settings.staticQrEnabled} onClick={() => generateQr(false)}>
             {busy ? "Creating…" : "Generate QR code"}
@@ -307,11 +307,12 @@ export default function AttendanceQrManagement({
 
       <section className="section-card settings-card">
         <div className="panel-title-row"><div><span className="card-kicker">ATTENDANCE POLICY</span><h2>Attendance settings</h2></div></div>
+        <p className="muted">QR and manual check-in can both be enabled. These options apply to members and trainers; reception staff can record manual check-ins when enabled.</p>
         <form className="attendance-settings-form" onSubmit={(event) => void saveSettings(event)}>
-          <label className="check-field"><input type="checkbox" checked={settings.staticQrEnabled} onChange={(event) => setSettings({ ...settings, staticQrEnabled: event.target.checked })} /><span>Enable static QR attendance</span></label>
+          <label className="check-field"><input type="checkbox" checked={settings.staticQrEnabled} onChange={(event) => setSettings({ ...settings, staticQrEnabled: event.target.checked })} /><span>Enable QR check-in for members and trainers</span></label>
           <label className="check-field"><input type="checkbox" checked={settings.checkoutEnabled} onChange={(event) => setSettings({ ...settings, checkoutEnabled: event.target.checked })} /><span>Allow member check-out</span></label>
           <label className="check-field"><input type="checkbox" checked={settings.allowMultipleVisits} onChange={(event) => setSettings({ ...settings, allowMultipleVisits: event.target.checked })} /><span>Allow multiple visits per gym-local day</span></label>
-          <label className="check-field"><input type="checkbox" checked={settings.manualAttendanceEnabled} onChange={(event) => setSettings({ ...settings, manualAttendanceEnabled: event.target.checked })} /><span>Allow staff manual attendance</span></label>
+          <label className="check-field"><input type="checkbox" checked={settings.manualAttendanceEnabled} onChange={(event) => setSettings({ ...settings, manualAttendanceEnabled: event.target.checked })} /><span>Enable manual check-in for members, trainers, and reception staff</span></label>
           <label className="check-field"><input type="checkbox" checked={settings.restrictExpiredMemberships} onChange={(event) => setSettings({ ...settings, restrictExpiredMemberships: event.target.checked })} /><span>Restrict expired memberships</span></label>
           <label className="check-field"><input type="checkbox" checked={settings.restrictSuspendedMemberships} onChange={(event) => setSettings({ ...settings, restrictSuspendedMemberships: event.target.checked })} /><span>Restrict suspended memberships</span></label>
           <label className="check-field"><input type="checkbox" checked={settings.restrictFrozenMemberships} onChange={(event) => setSettings({ ...settings, restrictFrozenMemberships: event.target.checked })} /><span>Restrict frozen memberships</span></label>
@@ -327,21 +328,23 @@ export default function AttendanceQrManagement({
         </form>
       </section>
 
-      {settings.manualAttendanceEnabled && (
-        <section className="section-card settings-card">
+      <section className="section-card settings-card">
           <div className="panel-title-row"><div><span className="card-kicker">RECEPTION FALLBACK</span><h2>Record manual attendance</h2></div></div>
-          <p className="muted">Use this when a member cannot scan the entrance QR code. Each staff action is recorded with your account and a required reason.</p>
+          <p className="muted">
+            {settings.manualAttendanceEnabled
+              ? "Use this when a member cannot check in directly. Each staff action is recorded with your account and a required reason."
+              : "Manual check-in is disabled. You can still record a check-out for a member who is currently checked in."}
+          </p>
           <div className="attendance-manual-form">
             <label className="field"><span>Find member by name or membership ID</span><input value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Search active members" /></label>
             <label className="field"><span>Member</span><select value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)}><option value="">Choose a member</option>{filteredMembers.map((member) => <option key={member.id} value={member.id}>{member.name}{member.memberCode ? ` · ${member.memberCode}` : ""}</option>)}</select></label>
             {selectedMember && <span className={`status-pill ${selectedMemberIsOpen ? "status-good" : "status-muted"}`}><i />{selectedMemberIsOpen ? "Checked in" : "Not checked in"}</span>}
             <label className="field field-span"><span>Reason (required)</span><textarea value={manualReason} onChange={(event) => setManualReason(event.target.value)} minLength={3} maxLength={500} required placeholder="For example, member phone unavailable at reception" /></label>
-            <button className="button button-primary" type="button" disabled={busy || !selectedMemberId || manualReason.trim().length < 3} onClick={recordManualAttendance}>
+            <button className="button button-primary" type="button" disabled={busy || !selectedMemberId || (!selectedMemberIsOpen && !settings.manualAttendanceEnabled) || manualReason.trim().length < 3} onClick={recordManualAttendance}>
               {busy ? "Recording…" : selectedMemberIsOpen ? "Record check-out" : "Record check-in"}
             </button>
           </div>
-        </section>
-      )}
+      </section>
 
       {data && data.qrCodes.length > 0 && (
         <section className="section-card records-card attendance-qr-history">

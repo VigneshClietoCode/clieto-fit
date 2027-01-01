@@ -38,9 +38,26 @@ export async function handleApiError(error: unknown): Promise<NextResponse> {
       { status: 409 },
     );
   }
-  console.error(JSON.stringify({ event: "api_request_failed" }));
+  const message = error instanceof Error ? error.message : String(error);
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : undefined;
+  console.error(JSON.stringify({
+    event: "api_request_failed",
+    errorName: error instanceof Error ? error.name : typeof error,
+    ...(code ? { errorCode: code } : {}),
+    ...(process.env.NODE_ENV === "development" ? { message } : {}),
+  }));
   return NextResponse.json(
-    { error: "The request could not be completed." },
+    {
+      error: process.env.NODE_ENV === "development"
+        ? message
+        : "The request could not be completed.",
+    },
     { status: 500 },
   );
 }

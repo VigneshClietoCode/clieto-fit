@@ -62,3 +62,66 @@ export function attendanceGpsDistanceMeters(
       Math.sin(longitudeDelta / 2) ** 2;
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
+
+export type AttendanceLocationInput = {
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  locationTimestamp?: Date;
+};
+
+export type AttendanceLocationSettings = {
+  gpsValidationEnabled: boolean;
+  gymLatitude: number | null;
+  gymLongitude: number | null;
+  allowedRadiusMeters: number;
+};
+
+export function validateAttendanceLocation(
+  input: AttendanceLocationInput,
+  settings: AttendanceLocationSettings,
+  now: Date,
+) {
+  if (!settings.gpsValidationEnabled) {
+    return {
+      locationVerified: null,
+      distanceFromGymMeters: null,
+      locationAccuracyMeters: null,
+    };
+  }
+  if (
+    input.latitude === undefined ||
+    input.longitude === undefined ||
+    input.accuracyMeters === undefined ||
+    input.locationTimestamp === undefined
+  ) {
+    throw new ApiError("Location is required to verify attendance. Enable location or contact reception.", 400);
+  }
+  if (
+    Math.abs(now.getTime() - input.locationTimestamp.getTime()) > 120_000 ||
+    input.locationTimestamp.getTime() > now.getTime() + 15_000
+  ) {
+    throw new ApiError("Unable to verify your location accurately. Please try again.", 400);
+  }
+  if (input.accuracyMeters > 100) {
+    throw new ApiError("Unable to verify your location accurately. Please try again.", 400);
+  }
+  if (settings.gymLatitude === null || settings.gymLongitude === null) {
+    throw new ApiError("Gym location is not configured. Please contact reception.", 503);
+  }
+
+  const exactDistance = attendanceGpsDistanceMeters(
+    { latitude: input.latitude, longitude: input.longitude },
+    { latitude: settings.gymLatitude, longitude: settings.gymLongitude },
+  );
+  const distanceFromGymMeters = Math.round(exactDistance);
+  const locationVerified = exactDistance <= settings.allowedRadiusMeters;
+  if (!locationVerified) {
+    throw new ApiError("You must be within the permitted gym location to mark attendance.", 403);
+  }
+  return {
+    locationVerified,
+    distanceFromGymMeters,
+    locationAccuracyMeters: input.accuracyMeters,
+  };
+}
