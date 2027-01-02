@@ -3746,7 +3746,7 @@ function ResourcePanel({
             )
           : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
       );
-  async function exportRecords(format: "csv" | "xlsx") {
+  async function exportRecords() {
     const headers = tableHeaders(module, role);
     const rows = filteredRecords.map((row) => {
       if (module === "members") {
@@ -3770,11 +3770,6 @@ function ResourcePanel({
     const fileName = `${module === "members" ? "members" : "trainers"}-${new Date().toISOString().slice(0, 10)}`;
     setExporting(true);
     try {
-      if (format === "csv") {
-        downloadCsv(headers, rows, `${fileName}.csv`);
-        return;
-      }
-
       const ExcelJS = await import("exceljs");
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet(module === "members" ? "Members" : "Trainers");
@@ -3928,20 +3923,10 @@ function ResourcePanel({
                 className="button button-outline"
                 type="button"
                 disabled={exporting || filteredRecords.length === 0}
-                onClick={() => void exportRecords("xlsx")}
+                onClick={() => void exportRecords()}
               >
                 {exporting ? "Preparing..." : "Download Excel"}
               </button>
-              {module !== "members" && (
-                <button
-                  className="button button-outline"
-                  type="button"
-                  disabled={exporting || filteredRecords.length === 0}
-                  onClick={() => void exportRecords("csv")}
-                >
-                  {exporting ? "Preparing..." : "Download CSV"}
-                </button>
-              )}
             </div>
           </div>
         )}
