@@ -330,7 +330,7 @@ type PlatformData = {
     gymId: string | null;
     memberCode: string | null;
     trainerCode: string | null;
-    gym: { name: string; code: string } | null;
+    gym: { name: string; code: string; timezone: string } | null;
     createdAt: string;
   }>;
   settings: Array<{ key: string; value: string }>;
@@ -813,6 +813,8 @@ function SubscriptionPanel({
   const [membershipPlanDialogOpen, setMembershipPlanDialogOpen] = useState(false);
   const [editingMembershipPlanId, setEditingMembershipPlanId] = useState<string | null>(null);
   const membershipPlanDialogRef = useRef<HTMLDialogElement>(null);
+  const platformPlanFormRef = useRef<HTMLFormElement>(null);
+  const [editingPlatformPlanId, setEditingPlatformPlanId] = useState<string | null>(null);
   const [planDraft, setPlanDraft] = useState({
     name: "",
     description: "",
@@ -822,6 +824,7 @@ function SubscriptionPanel({
     trialDays: "0",
     gracePeriodDays: "7",
     clientLimit: "",
+    active: true,
   });
   const [selectedFeatures, setSelectedFeatures] = useState<string[]>(["gym.membership_plans"]);
   const [assignment, setAssignment] = useState({ gymId: "", planId: "" });
@@ -937,12 +940,56 @@ function SubscriptionPanel({
     }
   }
 
-  async function createPlatformPlan(event: FormEvent<HTMLFormElement>) {
+  function resetPlatformPlanForm() {
+    setEditingPlatformPlanId(null);
+    setPlanDraft({
+      name: "",
+      description: "",
+      billingCycle: "MONTHLY",
+      durationDays: "30",
+      amount: "",
+      trialDays: "0",
+      gracePeriodDays: "7",
+      clientLimit: "",
+      active: true,
+    });
+    setSelectedFeatures(["gym.membership_plans"]);
+  }
+
+  function openEditPlatformPlan(plan: Record<string, unknown>) {
+    const planId = typeof plan.id === "string" ? plan.id : "";
+    if (!planId) {
+      onError("Unable to identify this platform plan.");
+      return;
+    }
+    const entitlements = Array.isArray(plan.entitlements)
+      ? plan.entitlements as Array<Record<string, unknown>>
+      : [];
+    setEditingPlatformPlanId(planId);
+    setPlanDraft({
+      name: String(plan.name ?? ""),
+      description: String(plan.description ?? ""),
+      billingCycle: String(plan.billingCycle ?? "MONTHLY"),
+      durationDays: String(plan.durationDays ?? 30),
+      amount: (Number(plan.amountMinor ?? 0) / 100).toFixed(2),
+      trialDays: String(plan.trialDays ?? 0),
+      gracePeriodDays: String(plan.gracePeriodDays ?? 0),
+      clientLimit: plan.clientLimit === null || plan.clientLimit === undefined ? "" : String(plan.clientLimit),
+      active: plan.active !== false,
+    });
+    setSelectedFeatures(entitlements
+      .filter((entitlement) => entitlement.enabled !== false && typeof entitlement.featureCode === "string")
+      .map((entitlement) => String(entitlement.featureCode)));
+    onError("");
+    platformPlanFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  async function savePlatformPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     onError("");
     try {
-      await apiRequest("/api/platform/subscriptions", "POST", {
+      const payload = {
         name: planDraft.name,
         description: planDraft.description,
         billingCycle: planDraft.billingCycle,
@@ -952,7 +999,7 @@ function SubscriptionPanel({
         trialDays: Number(planDraft.trialDays),
         gracePeriodDays: Number(planDraft.gracePeriodDays),
         clientLimit: planDraft.clientLimit ? Number(planDraft.clientLimit) : null,
-        active: true,
+        active: editingPlatformPlanId ? planDraft.active : true,
         entitlements: selectedFeatures.map((featureCode) => ({
           featureCode,
           enabled: true,
@@ -960,21 +1007,41 @@ function SubscriptionPanel({
             ? { limitValue: Number(planDraft.clientLimit) }
             : {}),
         })),
-      });
-      setPlanDraft({
-        name: "",
-        description: "",
-        billingCycle: "MONTHLY",
-        durationDays: "30",
-        amount: "",
-        trialDays: "0",
-        gracePeriodDays: "7",
-        clientLimit: "",
-      });
-      onNotice("Active platform subscription plan created.");
+      };
+      if (editingPlatformPlanId) {
+        await apiRequest(`/api/platform/subscriptions/${encodeURIComponent(editingPlatformPlanId)}`, "PATCH", payload);
+      } else {
+        await apiRequest("/api/platform/subscriptions", "POST", payload);
+      }
+      const wasEditing = editingPlatformPlanId !== null;
+      resetPlatformPlanForm();
+      onNotice(wasEditing ? "Platform subscription plan updated." : "Active platform subscription plan created.");
       await reload();
     } catch (error) {
-      onError(error instanceof Error ? error.message : "Unable to create subscription plan.");
+      onError(error instanceof Error ? error.message : "Unable to save subscription plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deletePlatformPlan(plan: Record<string, unknown>) {
+    const planId = typeof plan.id === "string" ? plan.id : "";
+    if (!planId) {
+      onError("Unable to identify this platform plan.");
+      return;
+    }
+    if (!window.confirm(`Permanently delete "${String(plan.name ?? "this plan")}"? Plans assigned to gyms cannot be deleted.`)) return;
+
+    setBusy(true);
+    onError("");
+    try {
+      await apiRequest(`/api/platform/subscriptions/${encodeURIComponent(planId)}`, "DELETE");
+      if (editingPlatformPlanId === planId) resetPlatformPlanForm();
+      setAssignment((current) => current.planId === planId ? { ...current, planId: "" } : current);
+      onNotice("Platform subscription plan deleted.");
+      await reload();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Unable to delete subscription plan.");
     } finally {
       setBusy(false);
     }
@@ -1315,8 +1382,8 @@ function SubscriptionPanel({
       {module === "platform-subscriptions" && role === "PLATFORM_ADMIN" && (
         <>
           <section className="section-card editor-card">
-            <div className="panel-title-row"><div><span className="card-kicker">PLAN MANAGEMENT</span><h2>Create a platform plan</h2></div></div>
-            <form className="editor-form" onSubmit={(event) => void createPlatformPlan(event)}>
+            <div className="panel-title-row"><div><span className="card-kicker">PLAN MANAGEMENT</span><h2>{editingPlatformPlanId ? "Edit platform plan" : "Create a platform plan"}</h2></div></div>
+            <form ref={platformPlanFormRef} className="editor-form" onSubmit={(event) => void savePlatformPlan(event)}>
               <label className="field"><span>Plan name</span><input value={planDraft.name} onChange={(event) => setPlanDraft({ ...planDraft, name: event.target.value })} minLength={2} maxLength={100} required /></label>
               <label className="field"><span>Billing cycle</span><select value={planDraft.billingCycle} onChange={(event) => setPlanDraft({ ...planDraft, billingCycle: event.target.value })}><option value="MONTHLY">Monthly</option><option value="QUARTERLY">Quarterly</option><option value="HALF_YEARLY">Half-yearly</option><option value="YEARLY">Yearly</option><option value="CUSTOM">Custom</option></select></label>
               <label className="field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={planDraft.durationDays} onChange={(event) => setPlanDraft({ ...planDraft, durationDays: event.target.value })} required /></label>
@@ -1348,7 +1415,16 @@ function SubscriptionPanel({
                   )}
                 </div>
               </fieldset>
-              <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create active plan"}</button>
+              {editingPlatformPlanId && (
+                <label className="check-field field-span">
+                  <input type="checkbox" checked={planDraft.active} onChange={(event) => setPlanDraft({ ...planDraft, active: event.target.checked })} />
+                  <span>Make this plan available for new gym subscriptions</span>
+                </label>
+              )}
+              <div className="resource-create-actions field-span">
+                {editingPlatformPlanId && <button className="button button-outline" type="button" disabled={busy} onClick={resetPlatformPlanForm}>Cancel edit</button>}
+                <button className="button button-primary" disabled={busy}>{busy ? (editingPlatformPlanId ? "Saving…" : "Creating…") : (editingPlatformPlanId ? "Save changes" : "Create active plan")}</button>
+              </div>
             </form>
           </section>
           <section className="section-card editor-card">
@@ -1629,7 +1705,7 @@ function SubscriptionPanel({
         ) : (
           <div className="table-scroll">
             <table className={`data-table${module === "membership-plans" ? " membership-plans-table" : ""}`}>
-              <thead><tr><th>{module === "client-subscriptions" ? "Member / plan" : "Name"}</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{module === "membership-plans" && <th>Actions</th>}</tr></thead>
+              <thead><tr><th>{module === "client-subscriptions" ? "Member / plan" : "Name"}</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{(module === "membership-plans" || module === "platform-subscriptions") && <th>Actions</th>}</tr></thead>
               <tbody>
                 {records.map((row, index) => {
                   const plan = row.plan as Record<string, unknown> | undefined;
@@ -1642,8 +1718,9 @@ function SubscriptionPanel({
                   const planAccess = module === "membership-plans"
                     ? membershipPlanAccessSummary(row)
                     : null;
+                  const planCountKey = module === "platform-subscriptions" ? "gymSubscriptions" : "clientSubscriptions";
                   const planSubscriptionCount = row._count && typeof row._count === "object"
-                    ? Number((row._count as Record<string, unknown>).clientSubscriptions ?? 0)
+                    ? Number((row._count as Record<string, unknown>)[planCountKey] ?? 0)
                     : 0;
                   return (
                     <tr key={String(row.id ?? index)}>
@@ -1689,6 +1766,22 @@ function SubscriptionPanel({
                             </button>
                           </div>
                           {planSubscriptionCount > 0 && <small className="cell-subtitle">In use by {planSubscriptionCount} {planSubscriptionCount === 1 ? "membership" : "memberships"}</small>}
+                        </td>
+                      )}
+                      {module === "platform-subscriptions" && (
+                        <td className="row-actions">
+                          <div>
+                            <button className="action-button" disabled={busy} onClick={() => openEditPlatformPlan(row)}>Edit</button>
+                            <button
+                              className="action-button action-danger"
+                              disabled={busy || planSubscriptionCount > 0}
+                              title={planSubscriptionCount > 0 ? "Plans assigned to gyms cannot be deleted." : "Delete platform subscription plan"}
+                              onClick={() => void deletePlatformPlan(row)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                          {planSubscriptionCount > 0 && <small className="cell-subtitle">Assigned to {planSubscriptionCount} {planSubscriptionCount === 1 ? "gym" : "gyms"}</small>}
                         </td>
                       )}
                     </tr>
@@ -6390,6 +6483,17 @@ function matchesSearch(query: string, ...values: Array<string | null | undefined
   return !normalizedQuery || values.some((value) => value?.toLowerCase().includes(normalizedQuery));
 }
 
+function workspaceSlugFromName(name: string): string {
+  return name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+}
+
 function PlatformPanel({
   data,
   onReload,
@@ -6411,9 +6515,16 @@ function PlatformPanel({
   const workspaceDetailsRef = useRef<HTMLDialogElement>(null);
   const [workspaceSearch, setWorkspaceSearch] = useState("");
   const [accountSearch, setAccountSearch] = useState("");
+  const [workspaceDateSort, setWorkspaceDateSort] = useState<"asc" | "desc" | null>(null);
+  const [accountDateSort, setAccountDateSort] = useState<"asc" | "desc" | null>(null);
   const filteredGyms = data.gyms.filter((gym) =>
     matchesSearch(workspaceSearch, gym.name, gym.code, gym.slug, gym.timezone, gym.status),
   );
+  const sortedGyms = workspaceDateSort
+    ? [...filteredGyms].sort((left, right) =>
+        compareDateValues(left.createdAt, right.createdAt, workspaceDateSort),
+      )
+    : filteredGyms;
   const filteredAccounts = data.accounts.filter((account) =>
     matchesSearch(
       accountSearch,
@@ -6427,6 +6538,11 @@ function PlatformPanel({
       account.gym?.code,
     ),
   );
+  const sortedAccounts = accountDateSort
+    ? [...filteredAccounts].sort((left, right) =>
+        compareDateValues(left.createdAt, right.createdAt, accountDateSort),
+      )
+    : filteredAccounts;
 
   useEffect(() => {
     const dialog = modalRef.current;
@@ -6522,9 +6638,12 @@ function PlatformPanel({
             {formError && <div className="alert alert-error" role="alert">{formError}</div>}
             {activeModal === "workspace" ? (
               <form className="form-stack" onSubmit={(event) => void submit(event, "create-gym")}>
-                <label className="field"><span>Gym name</span><input autoFocus required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => setGymDraft({ ...gymDraft, name: event.target.value })} placeholder="Northside Strength" /></label>
-                <label className="field"><span>Workspace slug</span><input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} onChange={(event) => setGymDraft({ ...gymDraft, slug: event.target.value.toLowerCase() })} placeholder="northside-strength" /></label>
-                <label className="field"><span>Timezone</span><input required value={gymDraft.timezone} onChange={(event) => setGymDraft({ ...gymDraft, timezone: event.target.value })} placeholder="Asia/Kolkata" /></label>
+                <label className="field"><span>Gym name</span><input autoFocus required minLength={2} maxLength={100} value={gymDraft.name} onChange={(event) => {
+                  const name = event.target.value;
+                  setGymDraft((current) => ({ ...current, name, slug: workspaceSlugFromName(name) }));
+                }} placeholder="Northside Strength" /></label>
+                <label className="field"><span>Workspace slug</span><input required readOnly pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={60} value={gymDraft.slug} placeholder="northside-strength" /></label>
+                <label className="field"><span>Timezone</span><input required readOnly value={gymDraft.timezone} placeholder="Asia/Kolkata" /></label>
                 <button className="button button-primary" disabled={busy}>{busy ? "Creating..." : "Create workspace"}</button>
               </form>
             ) : (
@@ -6602,9 +6721,37 @@ function PlatformPanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Gym</th><th>Gym ID</th><th>Timezone</th><th>Accounts</th><th>Status</th><th>Action</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Gym</th>
+                  <th>Gym ID</th>
+                  <th>Timezone</th>
+                  <th>Accounts</th>
+                  <th
+                    aria-sort={
+                      workspaceDateSort === "asc"
+                        ? "ascending"
+                        : workspaceDateSort === "desc"
+                          ? "descending"
+                          : "none"
+                    }
+                  >
+                    <button
+                      className="date-sort-button"
+                      type="button"
+                      aria-label="Sort workspaces by Created Date"
+                      onClick={() => setWorkspaceDateSort((current) => current === "asc" ? "desc" : "asc")}
+                    >
+                      Created Date
+                      <span aria-hidden="true">{workspaceDateSort === "asc" ? " ↑" : workspaceDateSort === "desc" ? " ↓" : " ↕"}</span>
+                    </button>
+                  </th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
               <tbody>
-                {filteredGyms.map((gym) => (
+                {sortedGyms.map((gym) => (
                   <tr key={gym.id} className="platform-workspace-row" onClick={() => setSelectedWorkspace(gym)}>
                     <td>
                       <button className="workspace-detail-trigger" type="button" onClick={() => setSelectedWorkspace(gym)} aria-haspopup="dialog" aria-label={`View details for ${gym.name}`}>
@@ -6614,6 +6761,7 @@ function PlatformPanel({
                     <td>{gym.code}</td>
                     <td>{gym.timezone}</td>
                     <td>{gym._count.users}</td>
+                    <td>{formatDate(gym.createdAt, gym.timezone)}</td>
                     <td><span className={`status-pill ${gym.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(gym.status)}</span></td>
                     <td>
                       <button className="action-button" onClick={(event) => { event.stopPropagation(); void patchPlatform({ target: "gym", id: gym.id, status: gym.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError); }}>{gym.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>
@@ -6647,14 +6795,43 @@ function PlatformPanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Account</th><th>Account ID</th><th>Role</th><th>Workspace</th><th>Status</th><th>Action</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Account ID</th>
+                  <th>Role</th>
+                  <th>Workspace</th>
+                  <th
+                    aria-sort={
+                      accountDateSort === "asc"
+                        ? "ascending"
+                        : accountDateSort === "desc"
+                          ? "descending"
+                          : "none"
+                    }
+                  >
+                    <button
+                      className="date-sort-button"
+                      type="button"
+                      aria-label="Sort accounts by Created Date"
+                      onClick={() => setAccountDateSort((current) => current === "asc" ? "desc" : "asc")}
+                    >
+                      Created Date
+                      <span aria-hidden="true">{accountDateSort === "asc" ? " ↑" : accountDateSort === "desc" ? " ↓" : " ↕"}</span>
+                    </button>
+                  </th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
               <tbody>
-                {filteredAccounts.map((account) => (
+                {sortedAccounts.map((account) => (
                   <tr key={account.id}>
                     <td><strong className="cell-title">{account.name}</strong><small className="cell-subtitle">{account.email}</small></td>
-                    <td>{account.memberCode ?? account.trainerCode ?? "—"}</td>
+                    <td>{account.gym?.code ?? "—"}</td>
                     <td>{humanize(account.role)}</td>
                     <td>{account.gym ? `${account.gym.name} (${account.gym.code})` : "—"}</td>
+                    <td>{formatDate(account.createdAt, account.gym?.timezone ?? DEFAULT_TIME_ZONE)}</td>
                     <td><span className={`status-pill ${account.status === "ACTIVE" ? "status-good" : "status-muted"}`}><i />{humanize(account.status)}</span></td>
                     <td>
                       <button className="action-button" onClick={() => void patchPlatform({ target: "account", id: account.id, status: account.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }, onReload, onNotice, onError)}>{account.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>
