@@ -91,7 +91,7 @@ async function getPlatform() {
           gymId: true,
           memberCode: true,
           trainerCode: true,
-          gym: { select: { name: true, code: true } },
+          gym: { select: { name: true, code: true, timezone: true } },
           createdAt: true,
         },
         orderBy: [{ role: "asc" }, { name: "asc" }],

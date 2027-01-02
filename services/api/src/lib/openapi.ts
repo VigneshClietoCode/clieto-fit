@@ -243,6 +243,89 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/gym/subscription-requests": {
+      get: {
+        tags: ["Gym"],
+        summary: "Get the current gym's pending platform subscription request",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Pending request, or null when the gym has no pending request.", {
+            type: "object",
+            required: ["request"],
+            properties: {
+              request: { oneOf: [{ type: "object" }, { type: "null" }] },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      post: {
+        tags: ["Gym"],
+        summary: "Request a platform subscription",
+        description: "Available to Gym Administrators. A gym can have only one pending request at a time.",
+        security: sessionSecurity,
+        responses: {
+          "201": jsonResponse("Subscription request created.", { type: "object" }),
+          "401": responseRef,
+          "403": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
+    "/api/platform/subscription-requests": {
+      get: {
+        tags: ["Platform"],
+        summary: "List pending gym subscription requests",
+        security: sessionSecurity,
+        responses: {
+          "200": jsonResponse("Pending requests and the count that remains active until handled.", {
+            type: "object",
+            required: ["requests", "pendingCount"],
+            properties: {
+              requests: { type: "array", items: { type: "object" } },
+              pendingCount: { type: "integer", minimum: 0 },
+            },
+          }),
+          "401": responseRef,
+          "403": responseRef,
+          "500": responseRef,
+        },
+      },
+      patch: {
+        tags: ["Platform"],
+        summary: "Mark subscription requests viewed or handled",
+        security: sessionSecurity,
+        requestBody: jsonRequest({
+          oneOf: [
+            {
+              type: "object",
+              required: ["action"],
+              properties: { action: { type: "string", enum: ["mark-viewed"] } },
+            },
+            {
+              type: "object",
+              required: ["action", "requestId"],
+              properties: {
+                action: { type: "string", enum: ["handle"] },
+                requestId: { type: "string" },
+              },
+            },
+          ],
+        }),
+        responses: {
+          "200": jsonResponse("Subscription request status updated.", { type: "object" }),
+          "400": responseRef,
+          "401": responseRef,
+          "403": responseRef,
+          "404": responseRef,
+          "409": responseRef,
+          "500": responseRef,
+        },
+      },
+    },
     "/api/branding": {
       put: {
         tags: ["Branding"],

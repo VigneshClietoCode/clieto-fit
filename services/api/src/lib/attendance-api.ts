@@ -23,12 +23,36 @@ export const defaultAttendanceSettings = {
   attendanceNotificationsEnabled: false,
 };
 
+export async function recoverUniqueConstraintRace<T>(
+  error: unknown,
+  readExisting: () => Promise<T | null>,
+): Promise<T> {
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : undefined;
+  if (code !== "P2002" && code !== "23505") throw error;
+
+  const existing = await readExisting();
+  if (existing) return existing;
+  throw error;
+}
+
 export async function getAttendanceSettings(gymId: string) {
-  return db.attendanceSettings.upsert({
-    where: { gymId },
-    create: { gymId, ...defaultAttendanceSettings },
-    update: {},
-  });
+  try {
+    return await db.attendanceSettings.upsert({
+      where: { gymId },
+      create: { gymId, ...defaultAttendanceSettings },
+      update: {},
+    });
+  } catch (error) {
+    return recoverUniqueConstraintRace(error, () =>
+      db.attendanceSettings.findUnique({ where: { gymId } }),
+    );
+  }
 }
 
 export async function createGymAttendanceQrCode(gymId: string, actorId: string) {

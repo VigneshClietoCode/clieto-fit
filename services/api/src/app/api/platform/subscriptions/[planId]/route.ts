@@ -80,3 +80,44 @@ async function patchPlan(request: Request, context: RouteContext) {
 }
 
 export const PATCH = withDatabaseRoute(patchPlan);
+
+async function deletePlan(_request: Request, context: RouteContext) {
+  try {
+    const principal = await requirePrincipal();
+    requireRoles(principal, ["PLATFORM_ADMIN"]);
+    const { planId } = await context.params;
+
+    await db.$transaction(async (transaction) => {
+      const existing = await transaction.platformSubscriptionPlan.findUnique({
+        where: { id: planId },
+        select: {
+          id: true,
+          _count: { select: { gymSubscriptions: true } },
+        },
+      });
+      if (!existing) throw new ApiError("Subscription plan not found.", 404);
+      if (existing._count.gymSubscriptions > 0) {
+        throw new ApiError(
+          "This plan is assigned to existing gym subscriptions and cannot be deleted. Deactivate it to prevent new assignments.",
+          409,
+        );
+      }
+
+      await transaction.platformSubscriptionPlan.delete({ where: { id: planId } });
+      await transaction.auditLog.create({
+        data: {
+          actorId: principal.id,
+          action: "platform_subscription_plan.deleted",
+          entityType: "PlatformSubscriptionPlan",
+          entityId: planId,
+        },
+      });
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export const DELETE = withDatabaseRoute(deletePlan);

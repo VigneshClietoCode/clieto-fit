@@ -109,7 +109,7 @@ async function getSubscriptions() {
         orderBy: { createdAt: "desc" },
       }),
       db.gymSubscription.findMany({
-        include: { gym: { select: { id: true, name: true, slug: true } }, plan: true },
+        include: { gym: { select: { id: true, name: true, slug: true, timezone: true } }, plan: true },
         orderBy: { updatedAt: "desc" },
       }),
       db.paymentTransaction.findMany({

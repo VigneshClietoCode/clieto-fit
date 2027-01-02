@@ -9,6 +9,7 @@ import {
   validateAttendanceLocation,
 } from "./attendance";
 import { ApiError } from "./api";
+import { recoverUniqueConstraintRace } from "./attendance-api";
 
 test("attendance QR tokens are random, hashed, and encrypted for recovery", () => {
   const previousSecret = process.env.SESSION_SECRET;
@@ -38,6 +39,30 @@ test("attendance requests require a valid UUID idempotency key", () => {
   assert.throws(
     () => assertAttendanceIdempotencyKey("retry"),
     (error: unknown) => error instanceof ApiError && error.status === 400,
+  );
+});
+
+test("attendance settings recover from a concurrent create when the winner is readable", async () => {
+  const uniqueError = { code: "P2002" };
+  const settings = { id: "settings" };
+
+  assert.equal(
+    await recoverUniqueConstraintRace(uniqueError, async () => settings),
+    settings,
+  );
+});
+
+test("attendance settings do not hide unrelated or unresolved unique errors", async () => {
+  const unrelatedError = new Error("database unavailable");
+  await assert.rejects(
+    recoverUniqueConstraintRace(unrelatedError, async () => null),
+    (error: unknown) => error === unrelatedError,
+  );
+
+  const uniqueError = { code: "23505" };
+  await assert.rejects(
+    recoverUniqueConstraintRace(uniqueError, async () => null),
+    (error: unknown) => error === uniqueError,
   );
 });
 
