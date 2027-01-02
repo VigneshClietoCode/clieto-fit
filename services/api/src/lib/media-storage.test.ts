@@ -13,7 +13,11 @@ test("local development keeps filesystem storage unless running in a Cloudflare 
   assert.equal(shouldUseR2MediaStorage("development", "Cloudflare-Workers"), true);
 });
 
-test("Gym Admin R2 keys put the admin folder before logo or Profile Picture and retain legacy reads", () => {
+test("Gym Admin R2 keys use Gym ID and fixed filenames while retaining legacy reads", () => {
+  assert.deepEqual(getR2MediaStorageKeys("logos", "gym123/logo.png"), ["gym123/logo.png"]);
+  assert.deepEqual(getR2MediaStorageKeys("profile-picture", "gym123/profile_pic.webp"), [
+    "gym123/profile_pic.webp",
+  ]);
   assert.deepEqual(getR2MediaStorageKeys("logos", `hari-kumar/${imageFileName}`), [
     `hari-kumar/logo/${imageFileName}`,
     `logos/hari-kumar/${imageFileName}`,

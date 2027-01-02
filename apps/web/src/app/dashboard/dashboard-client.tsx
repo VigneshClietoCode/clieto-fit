@@ -408,6 +408,7 @@ const roleNavigationGroups: Partial<
     },
     { id: "coaching", label: "Coaching", moduleIds: ["training", "diets"] },
     { id: "attendance", label: "Attendance", moduleIds: ["trainer-attendance"] },
+    { id: "account", label: "Account", moduleIds: ["admin-profile"] },
     { id: "support", label: "Support", moduleIds: ["tickets"] },
   ],
   USER: [
@@ -1802,7 +1803,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
-          router.replace("/login");
+          window.location.replace("/login");
           return;
         }
         setError(
@@ -2779,7 +2780,7 @@ function DashboardWorkspace({
               onUpdated={loadPortal}
             />
           )}
-          {principal.role === "ADMIN" && active === "admin-profile" && adminProfile && (
+          {["ADMIN", "TRAINER"].includes(principal.role) && active === "admin-profile" && adminProfile && (
             <GymAdminProfilePage
               profile={adminProfile}
               gymCode={portal?.gym?.code ?? ""}
@@ -3875,6 +3876,22 @@ function ResourcePanel({
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
   const canDownloadReceipt = module === "payments" && (admin || role === "USER");
   const canCreate = canManage || (role === "TRAINER" && module === "members");
+  const usesCreateDialog = admin || (role === "TRAINER" && module === "training");
+  const attendanceTotals = module === "attendance" && admin
+    ? {
+        visits: records.length,
+        members: new Set(records.map((row) => row.user?.id).filter(Boolean)).size,
+        present: records.filter((row) => !row.checkedOutAt).length,
+        averageMinutes: Math.round(
+          records
+            .filter((row) => typeof row.durationMinutes === "number")
+            .reduce((total, row) => total + (row.durationMinutes ?? 0), 0) /
+            Math.max(1, records.filter((row) => typeof row.durationMinutes === "number").length),
+        ),
+        qrVisits: records.filter((row) => row.attendanceMethod === "STATIC_QR").length,
+        manualVisits: records.filter((row) => row.attendanceMethod === "MANUAL").length,
+      }
+    : null;
   const emptyText: Record<string, string> = {
     members: "Your member list is ready for its first name.",
     "trainer-management": "Add a trainer to manage training at your gym.",
@@ -3888,7 +3905,7 @@ function ResourcePanel({
   };
   return (
     <div className="resource-layout">
-      {canCreate && module !== "attendance" && !(admin && !editing) && (
+      {canCreate && module !== "attendance" && !(usesCreateDialog && !editing) && (
         <section className="section-card editor-card">
           <div className="panel-title-row"><div><span className="card-kicker">{editing ? "EDIT RECORD" : "ADD TO YOUR GYM"}</span><h2>{editorTitle(module, Boolean(editing))}</h2></div>{editing && <button className="text-button" type="button" onClick={onCancelEdit}>Cancel edit</button>}</div>
           <form onSubmit={onSubmit} className="editor-form">
@@ -3944,7 +3961,7 @@ function ResourcePanel({
       <section className="section-card records-card">
         <div className="panel-title-row">
           <div><span className="card-kicker">{admin ? "GYM RECORDS" : role === "TRAINER" ? "TRAINER WORKSPACE" : "YOUR RECORDS"}</span><h2>{recordHeading(module, records.length)}</h2></div>
-          {admin && canCreate && module !== "attendance" && !editing ? (
+          {usesCreateDialog && canCreate && module !== "attendance" && !editing ? (
             <button
               className="button button-primary"
               type="button"
@@ -3985,7 +4002,7 @@ function ResourcePanel({
             </div>
           </div>
         )}
-        {admin && canCreate && module !== "attendance" && (
+        {usesCreateDialog && canCreate && module !== "attendance" && (
           <dialog
             ref={createDialogRef}
             className="platform-modal-card resource-create-dialog"
@@ -5996,7 +6013,8 @@ function GymSettings({
     finally { setWorking(false); }
   }
   async function upload(event: FormEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     setWorking(true);
     setMessage("");
@@ -6008,7 +6026,7 @@ function GymSettings({
       onLogoPreviewChange(null);
       URL.revokeObjectURL(previewUrl);
       setWorking(false);
-      event.currentTarget.value = "";
+      input.value = "";
     }
   }
   return (
@@ -7222,7 +7240,7 @@ function pageDescription(module: Module, role: Role, gymName?: string): string {
   if (module === "tickets") return role === "PLATFORM_ADMIN" ? "Review, prioritize, and resolve support requests from across the platform." : "Report an issue and track updates from the Platform Administrator.";
   if (module === "profile") return "Manage the details and password for your own account.";
   if (module === "smart-explorer") return "Explore muscle groups, exercise ideas, and your trainer-assigned workouts.";
-  if (module === "admin-profile") return "View the personal and address details saved to your administrator profile.";
+  if (module === "admin-profile") return "View and update your personal and address details.";
   return "Everything you need, with access scoped to the right people.";
 }
 

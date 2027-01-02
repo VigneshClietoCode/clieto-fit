@@ -106,6 +106,7 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "trainer-attendance", label: "Attendance" },
     { id: "training", label: "Training", resource: "training" },
     { id: "diets", label: "Diet guidance", resource: "diets" },
+    { id: "admin-profile", label: "My profile" },
     { id: "tickets", label: "Tickets" },
   ],
   USER: [
