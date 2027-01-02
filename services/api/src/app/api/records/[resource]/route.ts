@@ -17,8 +17,8 @@ import {
   sendTrainerWelcomeEmail,
 } from "@/lib/email";
 import { isValidLocalDate, localDateForTimeZone } from "@/lib/policies";
-import { contactPhoneSchema } from "@/lib/validation";
 import { assertUniqueMemberPlanTitle } from "@/lib/plan-duplicates";
+import { memberSchema, trainerSchema } from "@/lib/record-validation";
 import {
   buildPaymentHistory,
   hasDuplicatePaymentReference,
@@ -120,6 +120,7 @@ async function listResource(
         name: true,
         memberCode: true,
         email: true,
+        phone: true,
         status: true,
         feeId: true,
         createdAt: true,
@@ -139,6 +140,8 @@ async function listResource(
                 amountMinor: true,
                 promotionalAmountMinor: true,
                 joiningFeeMinor: true,
+                personalTrainingIncluded: true,
+                personalTrainingFeeMinor: true,
                 taxPercentMinor: true,
                 currency: true,
               },
@@ -290,19 +293,6 @@ async function listResource(
   return db.equipment.findMany({ where: { gymId }, orderBy: { name: "asc" } });
 }
 
-const memberSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(12).max(128),
-  phone: contactPhoneSchema.nullable().optional(),
-  feeId: z.string().cuid().nullable().optional(),
-});
-const trainerSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(12).max(128),
-  phone: contactPhoneSchema.nullable().optional(),
-});
 const assignedPlanSchema = z.object({
   title: z.string().trim().min(2).max(120),
   details: z.string().trim().min(1).max(10000),
@@ -535,6 +525,8 @@ async function createRecord(request: Request, context: RouteContext) {
                   amountMinor: true,
                   promotionalAmountMinor: true,
                   joiningFeeMinor: true,
+                  personalTrainingIncluded: true,
+                  personalTrainingFeeMinor: true,
                   taxPercentMinor: true,
                   currency: true,
                   durationDays: true,
@@ -558,6 +550,8 @@ async function createRecord(request: Request, context: RouteContext) {
                 subscription.plan.promotionalAmountMinor ?? subscription.plan.amountMinor,
                 subscription.plan.joiningFeeMinor,
                 subscription.plan.taxPercentMinor,
+                0,
+                subscription.plan.personalTrainingIncluded ? subscription.plan.personalTrainingFeeMinor : 0,
               )
             : null;
           const expectedAmount = subscription

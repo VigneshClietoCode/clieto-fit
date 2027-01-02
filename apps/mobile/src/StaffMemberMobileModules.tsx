@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isAdultDateOfBirth } from "@clieto-fit/shared/member-profile";
 import {
   ActivityIndicator,
   Modal,
@@ -115,11 +116,8 @@ const EMPTY_ADMIN_PROFILE: AdminProfileDraft = {
   country: "",
 };
 const GENDERS = [
-  ["FEMALE", "Female"],
   ["MALE", "Male"],
-  ["NON_BINARY", "Non-binary"],
-  ["OTHER", "Other"],
-  ["PREFER_NOT_TO_SAY", "Prefer not to say"],
+  ["FEMALE", "Female"],
 ] as const;
 
 function records(data: Record<string, unknown> | null, key: string): Row[] {
@@ -538,6 +536,10 @@ function ModuleScreen({
   }
 
   async function saveAdminProfile() {
+    if (!isAdultDateOfBirth(adminProfileDraft.dateOfBirth, new Date())) {
+      onError("Date of birth must be valid and indicate an age of at least 18 years.");
+      return;
+    }
     await runAction(async () => {
       const saved = await requestMobileApi<Row>(token, "/api/admin-profile", {
         method: "PATCH",
@@ -844,7 +846,7 @@ function ModuleScreen({
             {adminProfile?.email ? <Text style={styles.detail}>Email: {adminProfile.email}</Text> : null}
             <Field label="First name" value={adminProfileDraft.firstName} onChange={(firstName) => setAdminProfileDraft({ ...adminProfileDraft, firstName })} maxLength={100} />
             <Field label="Last name (optional)" value={adminProfileDraft.lastName} onChange={(lastName) => setAdminProfileDraft({ ...adminProfileDraft, lastName })} maxLength={100} />
-            <Field label="Date of birth (YYYY-MM-DD)" value={adminProfileDraft.dateOfBirth} onChange={(dateOfBirth) => setAdminProfileDraft({ ...adminProfileDraft, dateOfBirth })} maxLength={10} />
+            <Field label="Date of birth (18 or older, YYYY-MM-DD)" value={adminProfileDraft.dateOfBirth} onChange={(dateOfBirth) => setAdminProfileDraft({ ...adminProfileDraft, dateOfBirth })} maxLength={10} />
             <ChoiceRow label="Gender" options={GENDERS} value={adminProfileDraft.gender} onChange={(gender) => setAdminProfileDraft({ ...adminProfileDraft, gender })} />
             <Field label="Mobile number" value={adminProfileDraft.mobileNumber} onChange={(mobileNumber) => setAdminProfileDraft({ ...adminProfileDraft, mobileNumber })} keyboardType="phone-pad" maxLength={25} />
             <Field label="Blood group" value={adminProfileDraft.bloodGroup} onChange={(bloodGroup) => setAdminProfileDraft({ ...adminProfileDraft, bloodGroup })} maxLength={8} />

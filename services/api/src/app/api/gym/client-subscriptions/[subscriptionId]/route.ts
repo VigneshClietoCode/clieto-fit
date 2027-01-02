@@ -35,6 +35,8 @@ async function subscriptionAction(request: Request, context: RouteContext) {
         existing.plan.promotionalAmountMinor ?? existing.plan.amountMinor,
         existing.plan.joiningFeeMinor,
         existing.plan.taxPercentMinor,
+        0,
+        existing.plan.personalTrainingIncluded ? existing.plan.personalTrainingFeeMinor : 0,
       );
       const updated = await db.clientSubscription.update({
         where: { id: existing.id },
@@ -102,6 +104,8 @@ async function subscriptionAction(request: Request, context: RouteContext) {
       plan.promotionalAmountMinor ?? plan.amountMinor,
       plan.joiningFeeMinor,
       plan.taxPercentMinor,
+      0,
+      plan.personalTrainingIncluded ? plan.personalTrainingFeeMinor : 0,
     );
     const updated = await db.clientSubscription.update({
       where: { id: existing.id },

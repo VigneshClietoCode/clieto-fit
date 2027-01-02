@@ -11,6 +11,7 @@ import { contactPhoneSchema } from "@/lib/validation";
 import {
   MEMBER_PROFILE_DECLARATION_STEP_INDEX,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
+  isAdultDateOfBirth,
 } from "@clieto-fit/shared/member-profile";
 import { NextResponse } from "next/server";
 
@@ -130,6 +131,13 @@ async function submitOnboardingStep(request: Request) {
         ? new Date(`${dateOfBirth}T00:00:00.000Z`)
         : null;
 
+    if (
+      stepIndex === 0 &&
+      nextDateOfBirth &&
+      !isAdultDateOfBirth(nextDateOfBirth.toISOString().slice(0, 10), new Date())
+    ) {
+      throw new ApiError("Date of birth must indicate an age of at least 18 years.", 400);
+    }
     if (
       stepIndex === 0 &&
       (!nextFirstName.trim() ||

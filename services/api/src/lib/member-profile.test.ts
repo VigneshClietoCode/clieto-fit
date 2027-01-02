@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import { isAdultDateOfBirth, latestAdultDateOfBirth } from "@clieto-fit/shared/member-profile";
 import {
   assertMemberDeclarationAccepted,
   gymAdminProfileOnboardingSchema,
@@ -52,6 +53,22 @@ test("profile updates reject future birth dates, invalid goals, and non-positive
   assert.equal(memberProfileUpdateSchema.safeParse({ heightCm: 0 }).success, false);
 });
 
+test("profile birth dates require an age of at least 18", () => {
+  const now = new Date();
+  const latestAdultDate = latestAdultDateOfBirth(now);
+  const nextDate = new Date(`${latestAdultDate}T00:00:00.000Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const underageDate = nextDate.toISOString().slice(0, 10);
+
+  assert.equal(isAdultDateOfBirth(latestAdultDate, now), true);
+  assert.equal(isAdultDateOfBirth(underageDate, now), false);
+  assert.equal(memberProfileUpdateSchema.safeParse({ dateOfBirth: "2015-01-31" }).success, false);
+  assert.equal(
+    latestAdultDateOfBirth(new Date("2026-02-28T12:00:00.000Z")),
+    "2008-02-28",
+  );
+});
+
 test("gym administrator onboarding requires every personal and address field", () => {
   const profile = {
     firstName: "Vijay",
@@ -71,6 +88,10 @@ test("gym administrator onboarding requires every personal and address field", (
   };
 
   assert.equal(gymAdminProfileOnboardingSchema.safeParse(profile).success, true);
+  assert.equal(
+    gymAdminProfileOnboardingSchema.safeParse({ ...profile, dateOfBirth: "2015-01-31" }).success,
+    false,
+  );
   const optionalFields = new Set(["lastName", "occupation", "preferredLanguage", "addressLine2"]);
   for (const field of Object.keys(profile)) {
     const incompleteProfile = Object.fromEntries(

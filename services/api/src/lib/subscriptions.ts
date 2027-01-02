@@ -71,8 +71,11 @@ export function calculateGymMembershipCharge(
   joiningFeeMinor: number,
   taxPercentMinor: number,
   discountMinor = 0,
+  personalTrainingFeeMinor = 0,
 ): { subtotalMinor: number; taxMinor: number; amountMinor: number } {
-  const subtotalMinor = Math.max(0, membershipPriceMinor - discountMinor) + joiningFeeMinor;
+  const subtotalMinor = Math.max(0, membershipPriceMinor - discountMinor)
+    + joiningFeeMinor
+    + personalTrainingFeeMinor;
   const taxMinor = Math.round(subtotalMinor * taxPercentMinor / 100000);
   return { subtotalMinor, taxMinor, amountMinor: subtotalMinor + taxMinor };
 }

@@ -81,6 +81,8 @@ export type RecordSummary = {
       amountMinor: number;
       promotionalAmountMinor: number | null;
       joiningFeeMinor: number;
+      personalTrainingIncluded: boolean;
+      personalTrainingFeeMinor: number;
       taxPercentMinor: number;
       currency: string;
     };

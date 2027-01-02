@@ -566,6 +566,7 @@ model GymMembershipPlan {
   weeklyAccess       String   @default("ALL_DAYS")
   accessDays         String[] @default([])
   personalTrainingIncluded Boolean @default(false)
+  personalTrainingFeeMinor Int @default(0)
   groupClassesIncluded Boolean @default(false)
   lockerAccessIncluded Boolean @default(false)
   renewalPolicy      String   @default("MANUAL")

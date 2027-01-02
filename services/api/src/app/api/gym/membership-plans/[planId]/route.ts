@@ -36,6 +36,7 @@ const updateSchema = z.object({
     "Access days must not contain duplicates.",
   ),
   personalTrainingIncluded: z.boolean().optional(),
+  personalTrainingFeeMinor: z.number().int().nonnegative().max(100_000_000).optional(),
   groupClassesIncluded: z.boolean().optional(),
   lockerAccessIncluded: z.boolean().optional(),
   renewalPolicy: z.enum(["MANUAL", "AUTO"]).optional(),
@@ -44,6 +45,14 @@ const updateSchema = z.object({
   promotionalAmountMinor: z.number().int().nonnegative().nullable().optional(),
   promotionStartsAt: z.coerce.date().nullable().optional(),
   promotionEndsAt: z.coerce.date().nullable().optional(),
+}).superRefine((value, context) => {
+  if (value.personalTrainingIncluded && value.personalTrainingFeeMinor === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["personalTrainingFeeMinor"],
+      message: "Enter the Personal Training (PT) charges.",
+    });
+  }
 }).refine((value) => Object.keys(value).length > 0);
 
 async function patchPlan(request: Request, context: RouteContext) {

@@ -271,6 +271,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .membership-plan-days-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .membership-plan-benefits-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .membership-plan-days-grid .check-field, .membership-plan-benefits-grid .check-field { grid-column: auto; }
+.membership-plan-pt-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; }
+.membership-plan-pt-checkbox > span { color: #3f3f46; font-size: 12px; font-weight: 600; }
+.membership-plan-total-preview { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; }
+.membership-plan-total-preview strong { color: var(--ink); font-size: 14px; }
 .editor-form > .button { justify-self: start; min-width: 125px; }
 .feature-entitlements { grid-column: span 2; min-width: 0; padding: 0; border: 0; }
 .feature-entitlements legend { margin-bottom: 3px; color: #3f3f46; font-size: 12px; font-weight: 700; }
@@ -828,6 +832,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-main-field,
   .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-compact-field { grid-column: auto; }
+  .membership-plan-pt-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .resource-create-actions { flex-direction: column; }
   .resource-create-actions .button { width: 100%; }
   .role-menu-groups { grid-template-columns: 1fr; }
@@ -1077,6 +1082,7 @@ html[data-theme="dark"] .role-menu-group-heading h2,
 html[data-theme="dark"] .profile-section-card h2 { color: #f4f4f5; }
 html[data-theme="dark"] .field > span,
 html[data-theme="dark"] .field-label { color: #d4d4d8; }
+html[data-theme="dark"] .membership-plan-pt-checkbox > span { color: #d4d4d8; }
 html[data-theme="dark"] .field input,
 html[data-theme="dark"] .field select,
 html[data-theme="dark"] .field textarea,

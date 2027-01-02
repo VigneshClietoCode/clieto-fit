@@ -15,6 +15,7 @@ import {
   FITNESS_GOALS,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
   PROFILE_SCREENING_STATUSES,
+  isAdultDateOfBirth,
   type FitnessGoal,
   type MemberProfile,
   type MemberProfileOnboardingFields,
@@ -138,11 +139,8 @@ const numberFields: { key: NumberFieldKey; label: string; max: number }[] = [
 ];
 
 const genderOptions = [
-  { value: "FEMALE", label: "Female" },
   { value: "MALE", label: "Male" },
-  { value: "NON_BINARY", label: "Non-binary" },
-  { value: "OTHER", label: "Other" },
-  { value: "PREFER_NOT_TO_SAY", label: "Prefer not to say" },
+  { value: "FEMALE", label: "Female" },
 ] as const;
 
 const goalLabels: Record<FitnessGoal, string> = {
@@ -273,6 +271,10 @@ export default function MemberProfileScreen({
       setError("First name, date of birth, and mobile number are required.");
       return;
     }
+    if (!isAdultDateOfBirth(profile.dateOfBirth, new Date())) {
+      setError("Date of birth must be valid and indicate an age of at least 18 years.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -299,6 +301,10 @@ export default function MemberProfileScreen({
     ) {
       const message = "First name, date of birth, and mobile number are required.";
       setWizardError(message);
+      return;
+    }
+    if (onboardingStep === 0 && !isAdultDateOfBirth(profile.dateOfBirth ?? "", new Date())) {
+      setWizardError("Date of birth must be valid and indicate an age of at least 18 years.");
       return;
     }
     setBusy(true);
@@ -451,7 +457,7 @@ export default function MemberProfileScreen({
       </View>
       {renderTextField(profileSections[0].fields[0])}
       <View style={styles.field}>
-        <Text style={styles.fieldLabel}>Date of birth · Required (YYYY-MM-DD)</Text>
+        <Text style={styles.fieldLabel}>Date of birth · Required, age 18 or older (YYYY-MM-DD)</Text>
         <TextInput
           accessibilityLabel="Date of birth"
           keyboardType="numbers-and-punctuation"
@@ -473,11 +479,6 @@ export default function MemberProfileScreen({
             onPress={() => setProfile((current) => ({ ...current, gender: current.gender === option.value ? null : option.value }))}
           />
         ))}
-        <Choice
-          label="Not provided"
-          selected={!profile.gender}
-          onPress={() => setProfile((current) => ({ ...current, gender: null }))}
-        />
       </View>
       <View style={styles.field}>
         <Text style={styles.fieldLabel}>Mobile number · Required</Text>

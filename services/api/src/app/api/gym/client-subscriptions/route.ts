@@ -70,10 +70,12 @@ async function createSubscription(request: Request) {
       membershipPriceMinor,
       plan.joiningFeeMinor,
       plan.taxPercentMinor,
+      0,
+      plan.personalTrainingIncluded ? plan.personalTrainingFeeMinor : 0,
     );
     if (input.offlinePayment && input.offlinePayment.amountMinor !== charge.subtotalMinor) {
       throw new ApiError(
-        "Offline payment must match the membership price plus joining fee, before tax.",
+        "Offline payment must match the membership price, joining fee, and Personal Training charges, before tax.",
         400,
       );
     }
