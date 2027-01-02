@@ -379,6 +379,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .member-membership-choose { width: 100%; min-height: 38px; }
 .data-table th { padding: 11px 16px; color: #8a968e; background: #fafbf9; border-top: 1px solid #f0f2ef; border-bottom: 1px solid #edf0ed; font-size: 9px; font-weight: 700; letter-spacing: .55px; text-transform: uppercase; white-space: nowrap; }
 .data-table td { min-width: 90px; padding: 13px 16px; color: #627067; border-bottom: 1px solid #f0f2ef; font-size: 11px; vertical-align: middle; }
+.date-sort-button { display: inline-flex; align-items: center; gap: 4px; padding: 0; color: inherit; background: transparent; border: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.date-sort-button:hover { color: var(--orange-dark); }
+.date-sort-button span { color: var(--muted); font-size: 10px; }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table tbody tr:hover { background: #fcfdfb; }
 .data-table td:first-child, .data-table th:first-child { padding-left: 20px; }

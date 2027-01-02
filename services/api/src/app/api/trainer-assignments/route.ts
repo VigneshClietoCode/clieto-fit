@@ -34,6 +34,7 @@ async function listAssignments() {
         memberCode: true,
         status: true,
         assignedTrainerId: true,
+        createdAt: true,
         assignedTrainer: {
           select: { id: true, name: true, trainerCode: true, status: true },
         },
