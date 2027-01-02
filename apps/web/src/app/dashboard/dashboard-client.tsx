@@ -815,6 +815,10 @@ function SubscriptionPanel({
   const membershipPlanDialogRef = useRef<HTMLDialogElement>(null);
   const platformPlanFormRef = useRef<HTMLFormElement>(null);
   const [editingPlatformPlanId, setEditingPlatformPlanId] = useState<string | null>(null);
+  const [platformSubscriptionDateSort, setPlatformSubscriptionDateSort] = useState<"asc" | "desc" | null>(null);
+  const [platformPlanDateSort, setPlatformPlanDateSort] = useState<"asc" | "desc" | null>(null);
+  const [membershipPlanDateSort, setMembershipPlanDateSort] = useState<"asc" | "desc" | null>(null);
+  const [membershipSubscriptionDateSort, setMembershipSubscriptionDateSort] = useState<"asc" | "desc" | null>(null);
   const [planDraft, setPlanDraft] = useState({
     name: "",
     description: "",
@@ -1306,6 +1310,22 @@ function SubscriptionPanel({
     : module === "my-subscription" && data?.currentSubscription && typeof data.currentSubscription === "object"
       ? [data.currentSubscription as Record<string, unknown>]
       : [];
+  const createdDateSort = module === "platform-subscriptions"
+    ? platformPlanDateSort
+    : module === "membership-plans"
+      ? membershipPlanDateSort
+      : module === "client-subscriptions"
+        ? membershipSubscriptionDateSort
+        : null;
+  const displayedRecords = createdDateSort
+    ? [...records].sort((left, right) =>
+        compareDateValues(
+          typeof left.createdAt === "string" ? left.createdAt : null,
+          typeof right.createdAt === "string" ? right.createdAt : null,
+          createdDateSort,
+        ),
+      )
+    : records;
   const amountToMinor = (value: string) => {
     const amount = Number(value);
     return Number.isFinite(amount) ? Math.max(0, Math.round(amount * 100)) : 0;
@@ -1327,6 +1347,18 @@ function SubscriptionPanel({
   const gymHistory = Array.isArray(gymSubscription?.histories)
     ? gymSubscription.histories as Array<Record<string, unknown>>
     : [];
+  const platformSubscriptions = Array.isArray(data?.subscriptions)
+    ? data.subscriptions as Array<Record<string, unknown>>
+    : [];
+  const sortedPlatformSubscriptions = platformSubscriptionDateSort
+    ? [...platformSubscriptions].sort((left, right) =>
+        compareDateValues(
+          typeof left.createdAt === "string" ? left.createdAt : null,
+          typeof right.createdAt === "string" ? right.createdAt : null,
+          platformSubscriptionDateSort,
+        ),
+      )
+    : platformSubscriptions;
 
   return (
     <div className="resource-layout">
@@ -1441,24 +1473,53 @@ function SubscriptionPanel({
             <div className="panel-title-row"><div><span className="card-kicker">GYM SUBSCRIPTIONS</span><h2>Assigned subscriptions</h2></div></div>
             <div className="table-scroll">
               <table className="data-table">
-                <thead><tr><th>Gym</th><th>Plan</th><th>Status</th><th>Price</th><th>Actions</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>Gym</th>
+                    <th>Plan</th>
+                    <th>Status</th>
+                    <th>Price</th>
+                    <th
+                      aria-sort={
+                        platformSubscriptionDateSort === "asc"
+                          ? "ascending"
+                          : platformSubscriptionDateSort === "desc"
+                            ? "descending"
+                            : "none"
+                      }
+                    >
+                      <button
+                        className="date-sort-button"
+                        type="button"
+                        aria-label="Sort assigned subscriptions by Created Date"
+                        onClick={() => setPlatformSubscriptionDateSort((current) => current === "asc" ? "desc" : "asc")}
+                      >
+                        Created Date
+                        <span aria-hidden="true">{platformSubscriptionDateSort === "asc" ? " ↑" : platformSubscriptionDateSort === "desc" ? " ↓" : " ↕"}</span>
+                      </button>
+                    </th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {(Array.isArray(data?.subscriptions) ? data.subscriptions as Array<Record<string, unknown>> : []).map((subscription) => {
+                  {sortedPlatformSubscriptions.map((subscription) => {
                     const gym = subscription.gym as Record<string, unknown> | undefined;
                     const plan = subscription.plan as Record<string, unknown> | undefined;
                     const status = String(subscription.status ?? "UNKNOWN");
+                    const subscriptionTimeZone = typeof gym?.timezone === "string" ? gym.timezone : timeZone;
                     return <tr key={String(subscription.id)}>
                       <td><strong className="cell-title">{String(gym?.name ?? "Gym")}</strong></td>
                       <td>{String(plan?.name ?? "Plan")}</td>
                       <td><span className={`status-pill ${["ACTIVE", "TRIAL"].includes(status) ? "status-good" : "status-muted"}`}><i />{humanize(status)}</span></td>
                       <td className="amount-cell">{moneyInr(Number(subscription.amountMinor ?? 0))}</td>
+                      <td>{formatDate(typeof subscription.createdAt === "string" ? subscription.createdAt : null, subscriptionTimeZone)}</td>
                       <td className="row-actions">
                         {status !== "ACTIVE" && status !== "TRIAL" && <button className="action-button" disabled={busy} onClick={() => void updatePlatformSubscription("reactivate", String(subscription.id))}>{status === "PENDING" ? "Activate" : "Reactivate"}</button>}
                         {status === "ACTIVE" && <button className="action-button action-warn" disabled={busy} onClick={() => void updatePlatformSubscription("suspend", String(subscription.id))}>Suspend</button>}
                       </td>
                     </tr>;
                   })}
-                  {(!Array.isArray(data?.subscriptions) || data.subscriptions.length === 0) && <tr><td colSpan={5}>No gym subscriptions assigned yet.</td></tr>}
+                  {platformSubscriptions.length === 0 && <tr><td colSpan={6}>No gym subscriptions assigned yet.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1705,9 +1766,45 @@ function SubscriptionPanel({
         ) : (
           <div className="table-scroll">
             <table className={`data-table${module === "membership-plans" ? " membership-plans-table" : ""}`}>
-              <thead><tr><th>{module === "client-subscriptions" ? "Member / plan" : "Name"}</th><th>Status</th><th>{module === "membership-plans" ? "Pricing" : "Amount"}</th><th>Period</th>{module === "membership-plans" && <th>Access and benefits</th>}{(module === "membership-plans" || module === "platform-subscriptions") && <th>Actions</th>}</tr></thead>
+              <thead>
+                <tr>
+                  <th>{module === "client-subscriptions" ? "Member / plan" : "Name"}</th>
+                  <th>Status</th>
+                  <th>{module === "membership-plans" ? "Pricing" : "Amount"}</th>
+                  <th>Period</th>
+                  {(module === "platform-subscriptions"
+                    || (role === "ADMIN" && (module === "membership-plans" || module === "client-subscriptions"))) && (
+                    <th
+                      aria-sort={
+                        createdDateSort === "asc"
+                          ? "ascending"
+                          : createdDateSort === "desc"
+                            ? "descending"
+                            : "none"
+                      }
+                    >
+                      <button
+                        className="date-sort-button"
+                        type="button"
+                        aria-label={`Sort ${module === "membership-plans" ? "membership plans" : module === "client-subscriptions" ? "membership subscriptions" : "subscription plans"} by Created Date`}
+                        onClick={() => {
+                          const updateSort = (current: "asc" | "desc" | null) => current === "asc" ? "desc" : "asc";
+                          if (module === "platform-subscriptions") setPlatformPlanDateSort(updateSort);
+                          else if (module === "membership-plans") setMembershipPlanDateSort(updateSort);
+                          else setMembershipSubscriptionDateSort(updateSort);
+                        }}
+                      >
+                        Created Date
+                        <span aria-hidden="true">{createdDateSort === "asc" ? " ↑" : createdDateSort === "desc" ? " ↓" : " ↕"}</span>
+                      </button>
+                    </th>
+                  )}
+                  {module === "membership-plans" && <th>Access and benefits</th>}
+                  {(module === "membership-plans" || module === "platform-subscriptions") && <th>Actions</th>}
+                </tr>
+              </thead>
               <tbody>
-                {records.map((row, index) => {
+                {displayedRecords.map((row, index) => {
                   const plan = row.plan as Record<string, unknown> | undefined;
                   const member = row.member as Record<string, unknown> | undefined;
                   const name = String(row.name ?? plan?.name ?? row.title ?? member?.name ?? "Subscription");
@@ -1745,6 +1842,10 @@ function SubscriptionPanel({
                         <td className="amount-cell">{amountMinor > 0 ? moneyInr(amountMinor) : "—"}</td>
                       )}
                       <td>{period}</td>
+                      {(module === "platform-subscriptions"
+                        || (role === "ADMIN" && (module === "membership-plans" || module === "client-subscriptions"))) && (
+                        <td>{formatDate(typeof row.createdAt === "string" ? row.createdAt : null, timeZone)}</td>
+                      )}
                       {planAccess && (
                         <td className="membership-plan-summary-cell">
                           <strong className="cell-title">{planAccess.access}</strong>
@@ -3340,7 +3441,7 @@ type ExpenditureData = {
     categoryTotals: Array<{ name: string; amountMinor: number }>;
   };
 };
-type DateSortableModule = Extract<Module, "members" | "trainer-management" | "training" | "diets">;
+type DateSortableModule = Extract<Module, "members" | "trainer-management" | "training" | "diets" | "offers">;
 type ManagementDateSortField = "createdAt" | "updatedAt";
 type ManagementDateSort = { field: ManagementDateSortField; direction: "asc" | "desc" };
 
@@ -3929,7 +4030,7 @@ function ResourcePanel({
   const searchable = admin && (module === "members" || module === "trainer-management");
   const search = module === "members" ? memberSearch : trainerSearch;
   const dateSortableModule: DateSortableModule | null =
-    module === "members" || module === "trainer-management" || module === "training" || module === "diets"
+    module === "members" || module === "trainer-management" || module === "training" || module === "diets" || (module === "offers" && admin)
       ? module
       : null;
   const dateSort = dateSortableModule ? dateSortByModule[dateSortableModule] ?? null : null;
@@ -6117,7 +6218,9 @@ function tableHeaders(module: Module, role: Role): string[] {
       : ["Check-in date", "Checked in"],
     fees: ["Membership", "Monthly fee", "Details", "Status"],
     payments: [...(admin ? ["Member"] : []), "Membership / month", "Amount paid", "Pending balance", "Type", "Status", "Payment date"],
-    offers: ["Offer", "Details", "Validity", "Status"],
+    offers: admin
+      ? ["Offer", "Details", "Validity", "Status", "Created Date"]
+      : ["Offer", "Details", "Validity", "Status"],
     equipment: ["Equipment", "Details"],
   };
   return values[module] ?? [];
@@ -6213,7 +6316,13 @@ function tableCells(
     </>;
   }
   if (module === "offers") {
-    return <>{nameCell(row.title ?? "Offer")}<td className="details-cell">{row.description || "—"}</td><td>{row.startsAt ? formatDate(row.startsAt, timeZone) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt, timeZone)}` : ""}</td><td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td></>;
+    return <>
+      {nameCell(row.title ?? "Offer")}
+      <td className="details-cell">{row.description || "—"}</td>
+      <td>{row.startsAt ? formatDate(row.startsAt, timeZone) : "Anytime"}{row.endsAt ? ` – ${formatDate(row.endsAt, timeZone)}` : ""}</td>
+      <td>{status(row.enabled ? "ENABLED" : "DISABLED", row.enabled)}</td>
+      {admin && <td>{formatDate(row.createdAt, timeZone)}</td>}
+    </>;
   }
   return <>{nameCell(row.name ?? "Equipment")}<td className="details-cell">{row.description || "—"}</td></>;
 }
