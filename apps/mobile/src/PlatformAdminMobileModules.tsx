@@ -36,7 +36,8 @@ const ROLE_MENUS: Record<"ADMIN" | "TRAINER" | "USER", Array<{ id: string; label
     { id: "overview", label: "Overview" }, { id: "members", label: "Member management" },
     { id: "shift-management", label: "Assign Trainer" }, { id: "member-shift-management", label: "Member shift management" },
     { id: "training", label: "Training plans" }, { id: "diets", label: "Diet guidance" },
-    { id: "trainer-attendance", label: "My attendance" }, { id: "tickets", label: "Support tickets" },
+    { id: "trainer-attendance", label: "My attendance" }, { id: "admin-profile", label: "My profile" },
+    { id: "tickets", label: "Support tickets" },
   ],
   USER: [
     { id: "overview", label: "Overview" }, { id: "available-memberships", label: "Available memberships" },

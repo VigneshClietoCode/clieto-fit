@@ -1010,7 +1010,7 @@ function AdminProfile(props: MobileModuleProps) {
     })();
   };
   return <Page>
-    <Heading title="My profile" detail="Edit administrator profile and account password." />
+    <Heading title="My profile" detail="Edit your staff profile and account password." />
     <Card title="Personal and address information">
       <RecordCard title="Email" detail={text(profile.email)} />
       <RecordCard title="Gym ID" detail={text(person.memberId)} />
