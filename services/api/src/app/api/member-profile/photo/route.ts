@@ -1,40 +1,36 @@
-import { randomUUID } from "node:crypto";
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
-import { createGymAdminMediaStorageKey, isSafeGymAdminMediaStorageKey } from "@/lib/branding-storage";
+import {
+  createGymProfileImageStorageKey,
+  imageContentTypeForFileName,
+  isSafeGymAdminMediaStorageKey,
+  isSafeGymProfileImageStorageKey,
+} from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { readImageUpload } from "@/lib/image-upload";
 import { ensureMemberProfile } from "@/lib/member-profile";
-import { deleteStoredMedia, readStoredMedia, storeMedia } from "@/lib/media-storage";
+import {
+  deleteStoredMedia,
+  MediaStorageConflictError,
+  readStoredMedia,
+  storeMedia,
+  type MediaArea,
+} from "@/lib/media-storage";
 import { NextResponse } from "next/server";
-
-const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
-const MAX_MULTIPART_BYTES = MAX_PHOTO_BYTES + 64 * 1024;
-
-function detectImage(bytes: Buffer): { extension: string; contentType: string } | null {
-  if (
-    bytes.length >= 8 &&
-    bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-  ) return { extension: "png", contentType: "image/png" };
-  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
-    return { extension: "jpg", contentType: "image/jpeg" };
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes.toString("ascii", 0, 4) === "RIFF" &&
-    bytes.toString("ascii", 8, 12) === "WEBP"
-  ) return { extension: "webp", contentType: "image/webp" };
-  return null;
-}
 
 function contentTypeFor(key: string | null): string | null {
   if (!key) return null;
-  const fileName = isSafeGymAdminMediaStorageKey(key) ? key.slice(key.lastIndexOf("/") + 1) : key;
-  if (!/^(?:[0-9a-f-]{36}|profile_pic)\.(png|jpg|webp)$/.test(fileName)) return null;
-  if (fileName.endsWith(".png")) return "image/png";
-  if (fileName.endsWith(".jpg")) return "image/jpeg";
-  return "image/webp";
+  if (
+    !isSafeGymProfileImageStorageKey(key) &&
+    !isSafeGymAdminMediaStorageKey(key) &&
+    !/^[0-9a-f-]{36}\.(png|jpe?g|webp)$/i.test(key)
+  ) {
+    return null;
+  }
+  return imageContentTypeForFileName(key.slice(key.lastIndexOf("/") + 1));
 }
 
-function areaForPhotoKey(key: string): "member-photos" | "profile-picture" {
+function areaForPhotoKey(key: string): MediaArea {
+  if (isSafeGymProfileImageStorageKey(key)) return "gym-profile-images";
   return isSafeGymAdminMediaStorageKey(key) ? "profile-picture" : "member-photos";
 }
 
@@ -42,38 +38,18 @@ async function removePhoto(key: string): Promise<void> {
   await deleteStoredMedia(areaForPhotoKey(key), key);
 }
 
-async function readPhotoForm(request: Request): Promise<FormData> {
-  const contentLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BYTES) {
-    throw new ApiError("Profile photo must not exceed 2 MB.", 413);
-  }
-  const reader = request.body?.getReader();
-  if (!reader) throw new ApiError("Choose a PNG, JPEG, or WebP profile photo.", 400);
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_MULTIPART_BYTES) {
-        await reader.cancel();
-        throw new ApiError("Profile photo must not exceed 2 MB.", 413);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    return await new Request(request.url, {
-      method: "POST",
-      headers: request.headers,
-      body: Buffer.concat(chunks),
-    }).formData();
-  } catch {
-    throw new ApiError("Choose a PNG, JPEG, or WebP profile photo.", 400);
-  }
+async function hasOtherImageReference(key: string, userId: string): Promise<boolean> {
+  const [profile, gym] = await Promise.all([
+    db.memberProfile.findFirst({
+      where: { profilePhotoKey: key, userId: { not: userId } },
+      select: { id: true },
+    }),
+    db.gym.findFirst({
+      where: { logoUrl: key },
+      select: { id: true },
+    }),
+  ]);
+  return Boolean(profile || gym);
 }
 
 async function photoOwner(userId: string | null) {
@@ -131,47 +107,67 @@ async function uploadProfilePhoto(request: Request) {
   try {
     const principal = await requirePrincipal();
     requireRoles(principal, ["USER", "ADMIN", "TRAINER"]);
-    const form = await readPhotoForm(request);
-    const uploaded = form.get("photo");
-    if (!uploaded || typeof uploaded === "string") {
-      throw new ApiError("Choose a PNG, JPEG, or WebP profile photo.", 400);
+    if (
+      principal.role !== "USER" &&
+      principal.role !== "ADMIN" &&
+      principal.role !== "TRAINER"
+    ) {
+      throw new ApiError("You do not have permission to upload a profile photo.", 403);
     }
-    if (uploaded.size === 0 || uploaded.size > MAX_PHOTO_BYTES) {
-      throw new ApiError("Profile photo must be between 1 byte and 2 MB.", 400);
-    }
-    const bytes = Buffer.from(await uploaded.arrayBuffer());
-    const image = detectImage(bytes);
-    if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
-
-    const fileName = `${randomUUID()}.${image.extension}`;
-    const isGymAdmin = principal.role === "ADMIN";
-    let key = fileName;
-    if (isGymAdmin) {
-      if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
-      key = createGymAdminMediaStorageKey(principal.gymId, fileName);
-    }
-    const area = isGymAdmin ? "profile-picture" : "member-photos";
-    await storeMedia(area, key, bytes, image.contentType);
+    if (!principal.gymCode) throw new ApiError("Gym access is required.", 403);
+    const image = await readImageUpload(request, "photo", "Profile photo");
     const { profile } = await ensureMemberProfile(principal.id);
+    const key = createGymProfileImageStorageKey(principal.gymCode, principal.role, image.fileName);
+    if (await hasOtherImageReference(key, principal.id)) {
+      throw new ApiError("That filename is already in use. Choose a different filename.", 409);
+    }
+    const area: MediaArea = "gym-profile-images";
+    const previousKey = profile.profilePhotoKey;
+    const replaceExisting = previousKey === key;
+    const previousImage = replaceExisting ? await readStoredMedia(area, key) : null;
+    await storeMedia(area, key, image.bytes, image.contentType, { replaceExisting });
     try {
-      await db.memberProfile.update({
-        where: { userId: principal.id },
+      const update = await db.memberProfile.updateMany({
+        where: { userId: principal.id, profilePhotoKey: previousKey },
         data: { profilePhotoKey: key },
       });
+      if (update.count !== 1) {
+        throw new ApiError("The profile photo changed during upload. Please retry.", 409);
+      }
     } catch (error) {
-      if (profile.profilePhotoKey !== key) {
+      if (previousKey !== key) {
         try {
-          await removePhoto(key);
+          const current = await db.memberProfile.findUnique({
+            where: { userId: principal.id },
+            select: { profilePhotoKey: true },
+          });
+          if (current?.profilePhotoKey !== key && !(await hasOtherImageReference(key, principal.id))) {
+            await removePhoto(key);
+          }
         } catch {
           console.error(JSON.stringify({ event: "member_photo_upload_cleanup_failed" }));
+        }
+      } else if (previousImage) {
+        try {
+          await storeMedia(
+            area,
+            key,
+            new Uint8Array(previousImage),
+            contentTypeFor(key) ?? "application/octet-stream",
+            { replaceExisting: true },
+          );
+        } catch {
+          console.error(JSON.stringify({ event: "member_photo_upload_restore_failed" }));
         }
       }
       throw error;
     }
     let warning: string | undefined;
-    if (profile.profilePhotoKey && contentTypeFor(profile.profilePhotoKey)) {
+    if (previousKey && previousKey !== key && contentTypeFor(previousKey)) {
       try {
-        await removePhoto(profile.profilePhotoKey);
+        if (!(await hasOtherImageReference(previousKey, principal.id))) {
+          await removePhoto(previousKey);
+        }
       } catch {
         console.error(JSON.stringify({ event: "member_photo_old_file_cleanup_failed" }));
         warning = "Profile updated, but the previous photo could not be removed from storage.";
@@ -182,6 +178,9 @@ async function uploadProfilePhoto(request: Request) {
       ...(warning ? { warning } : {}),
     });
   } catch (error) {
+    if (error instanceof MediaStorageConflictError) {
+      return handleApiError(new ApiError(error.message, 409));
+    }
     return handleApiError(error);
   }
 }
@@ -192,21 +191,64 @@ async function removeProfilePhoto() {
     requireRoles(principal, ["USER", "ADMIN", "TRAINER"]);
     const { profile } = await ensureMemberProfile(principal.id);
     const previousKey = profile.profilePhotoKey;
-    await db.memberProfile.update({
-      where: { userId: principal.id },
+    if (!previousKey) return NextResponse.json({ ok: true });
+    const validPreviousKey = contentTypeFor(previousKey) !== null;
+    const shared = validPreviousKey
+      ? await hasOtherImageReference(previousKey, principal.id)
+      : false;
+    const area = areaForPhotoKey(previousKey);
+    const previousImage =
+      validPreviousKey && !shared
+        ? await readStoredMedia(area, previousKey)
+        : null;
+    const update = await db.memberProfile.updateMany({
+      where: { userId: principal.id, profilePhotoKey: previousKey },
       data: { profilePhotoKey: null },
     });
-    let warning: string | undefined;
-    if (previousKey && contentTypeFor(previousKey)) {
+    if (update.count !== 1) {
+      throw new ApiError("The profile photo changed during removal. Refresh and try again.", 409);
+    }
+    if (validPreviousKey && !shared) {
       try {
         await removePhoto(previousKey);
       } catch {
         console.error(JSON.stringify({ event: "member_photo_remove_cleanup_failed" }));
-        warning = "Photo was removed from your profile, but its file could not be removed from storage.";
+        let previousImageRestored = false;
+        if (previousImage) {
+          try {
+            await storeMedia(
+              area,
+              previousKey,
+              new Uint8Array(previousImage),
+              contentTypeFor(previousKey) ?? "application/octet-stream",
+            );
+          } catch (restoreError) {
+            if (!(restoreError instanceof MediaStorageConflictError)) {
+              console.error(JSON.stringify({ event: "member_photo_remove_restore_failed" }));
+            }
+          }
+          const currentImage = await readStoredMedia(area, previousKey);
+          previousImageRestored =
+            currentImage !== null &&
+            Buffer.from(currentImage).equals(Buffer.from(previousImage));
+        }
+        if (previousImageRestored && !(await hasOtherImageReference(previousKey, principal.id))) {
+          const restoreReference = await db.memberProfile.updateMany({
+            where: { userId: principal.id, profilePhotoKey: null },
+            data: { profilePhotoKey: previousKey },
+          });
+          if (restoreReference.count !== 1) {
+            console.error(JSON.stringify({ event: "member_photo_remove_restore_reference_failed" }));
+          }
+        }
+        throw new ApiError("The profile photo could not be removed from storage. Please retry.", 503);
       }
     }
-    return NextResponse.json({ ok: true, ...(warning ? { warning } : {}) });
+    return NextResponse.json({ ok: true });
   } catch (error) {
+    if (error instanceof MediaStorageConflictError) {
+      return handleApiError(new ApiError(error.message, 409));
+    }
     return handleApiError(error);
   }
 }

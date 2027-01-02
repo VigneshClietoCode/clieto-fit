@@ -5,6 +5,7 @@ import { attendanceQrTokenHash } from "@/lib/attendance";
 import { getAttendanceSettings, STATIC_QR_FEATURE } from "@/lib/attendance-api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { requirePlatformFeature } from "@/lib/subscriptions";
+import { gymLogoDeliveryUrl } from "@/lib/branding-storage";
 
 const validationSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -35,7 +36,10 @@ async function validateQrCode(request: Request) {
       throw new ApiError("QR attendance is currently unavailable for this gym.", 403);
     }
     return NextResponse.json({
-      gym: qrCode.gym,
+      gym: {
+        ...qrCode.gym,
+        logoUrl: gymLogoDeliveryUrl(qrCode.gym.id, qrCode.gym.logoUrl),
+      },
       gpsValidationEnabled: settings.gpsValidationEnabled,
     });
   } catch (error) {

@@ -1,5 +1,5 @@
 import { ApiError, handleApiError, requirePrincipal, requireRoles } from "@/lib/api";
-import { isSafeLogoStorageKey } from "@/lib/branding-storage";
+import { imageContentTypeForFileName, isSafeLogoStorageKey } from "@/lib/branding-storage";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { readStoredMedia } from "@/lib/media-storage";
 import { NextResponse } from "next/server";
@@ -8,15 +8,13 @@ type RouteContext = { params: Promise<{ gymId: string }> };
 
 function contentTypeFor(name: string | null): string | null {
   if (!isSafeLogoStorageKey(name)) return null;
-  if (name.endsWith(".png")) return "image/png";
-  if (name.endsWith(".jpg")) return "image/jpeg";
-  return "image/webp";
+  return imageContentTypeForFileName(name.slice(name.lastIndexOf("/") + 1));
 }
 
 async function getGymBranding(_request: Request, context: RouteContext) {
   try {
     const principal = await requirePrincipal();
-    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "USER"]);
+    requireRoles(principal, ["PLATFORM_ADMIN", "ADMIN", "TRAINER", "USER"]);
     const { gymId } = await context.params;
     if (principal.role !== "PLATFORM_ADMIN" && principal.gymId !== gymId) {
       throw new ApiError("You cannot access another gym's branding.", 403);
@@ -35,7 +33,7 @@ async function getGymBranding(_request: Request, context: RouteContext) {
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (error) {

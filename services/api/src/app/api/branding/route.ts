@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   ApiError,
   handleApiError,
@@ -6,70 +5,41 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { createGymLogoStorageKey, isSafeLogoStorageKey } from "@/lib/branding-storage";
-import { deleteStoredMedia, storeMedia } from "@/lib/media-storage";
+import {
+  createGymLogoStorageKey,
+  imageContentTypeForFileName,
+  isSafeLogoStorageKey,
+} from "@/lib/branding-storage";
+import {
+  deleteStoredMedia,
+  MediaStorageConflictError,
+  readStoredMedia,
+  storeMedia,
+} from "@/lib/media-storage";
+import { readImageUpload } from "@/lib/image-upload";
 import { NextResponse } from "next/server";
-
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
-const MAX_MULTIPART_BYTES = MAX_LOGO_BYTES + 64 * 1024;
-
-function detectImage(bytes: Buffer): { extension: string; contentType: string } | null {
-  if (
-    bytes.length >= 8 &&
-    bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-  ) {
-    return { extension: "png", contentType: "image/png" };
-  }
-  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
-    return { extension: "jpg", contentType: "image/jpeg" };
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes.toString("ascii", 0, 4) === "RIFF" &&
-    bytes.toString("ascii", 8, 12) === "WEBP"
-  ) {
-    return { extension: "webp", contentType: "image/webp" };
-  }
-  return null;
-}
 
 async function removeFile(fileName: string): Promise<void> {
   await deleteStoredMedia("logos", fileName);
 }
 
-async function readLogoForm(request: Request): Promise<FormData> {
-  const contentLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BYTES) {
-    throw new ApiError("Logo upload must not exceed 2 MB.", 413);
-  }
-  const reader = request.body?.getReader();
-  if (!reader) throw new ApiError("Choose a PNG, JPEG, or WebP logo.", 400);
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_MULTIPART_BYTES) {
-        await reader.cancel();
-        throw new ApiError("Logo upload must not exceed 2 MB.", 413);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const formRequest = new Request(request.url, {
-    method: "POST",
-    headers: request.headers,
-    body: Buffer.concat(chunks),
-  });
-  try {
-    return await formRequest.formData();
-  } catch {
-    throw new ApiError("Choose a PNG, JPEG, or WebP logo.", 400);
-  }
+async function hasOtherImageReference(key: string, gymId: string): Promise<boolean> {
+  const [otherGym, profile] = await Promise.all([
+    db.gym.findFirst({
+      where: { logoUrl: key, id: { not: gymId } },
+      select: { id: true },
+    }),
+    db.memberProfile.findFirst({
+      where: { profilePhotoKey: key },
+      select: { id: true },
+    }),
+  ]);
+  return Boolean(otherGym || profile);
+}
+
+function contentTypeForKey(key: string): string {
+  const fileName = key.slice(key.lastIndexOf("/") + 1);
+  return imageContentTypeForFileName(fileName) ?? "application/octet-stream";
 }
 
 async function uploadBranding(request: Request) {
@@ -77,37 +47,56 @@ async function uploadBranding(request: Request) {
     const principal = await requirePrincipal();
     requireRoles(principal, ["ADMIN"]);
     if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
-    const form = await readLogoForm(request);
-    const uploaded = form.get("logo");
-    if (!uploaded || typeof uploaded === "string") {
-      throw new ApiError("Choose a PNG, JPEG, or WebP logo.", 400);
-    }
-    if (uploaded.size === 0 || uploaded.size > MAX_LOGO_BYTES) {
-      throw new ApiError("Logo must be between 1 byte and 2 MB.", 400);
-    }
-    const bytes = Buffer.from(await uploaded.arrayBuffer());
-    const image = detectImage(bytes);
-    if (!image) throw new ApiError("Only valid PNG, JPEG, and WebP files are accepted.", 400);
-
-    const fileName = `${randomUUID()}.${image.extension}`;
+    const image = await readImageUpload(request, "logo", "Logo");
     const gym = await db.gym.findUnique({
       where: { id: principal.gymId },
-      select: { logoUrl: true },
+      select: { code: true, logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
-    const storageKey = createGymLogoStorageKey(principal.gymId, fileName);
-    await storeMedia("logos", storageKey, bytes, image.contentType);
+    const storageKey = createGymLogoStorageKey(gym.code, image.fileName);
+    if (await hasOtherImageReference(storageKey, principal.gymId)) {
+      throw new ApiError("That filename is already in use. Choose a different filename.", 409);
+    }
+    const previousImage =
+      gym.logoUrl === storageKey ? await readStoredMedia("logos", storageKey) : null;
+    await storeMedia("logos", storageKey, image.bytes, image.contentType, {
+      replaceExisting: gym.logoUrl === storageKey,
+    });
     try {
-      await db.gym.update({
-        where: { id: principal.gymId },
+      const update = await db.gym.updateMany({
+        where: { id: principal.gymId, logoUrl: gym.logoUrl },
         data: { logoUrl: storageKey },
       });
+      if (update.count !== 1) {
+        throw new ApiError("The gym logo changed during upload. Please retry.", 409);
+      }
     } catch (error) {
       if (gym.logoUrl !== storageKey) {
         try {
-          await removeFile(storageKey);
+          const current = await db.gym.findUnique({
+            where: { id: principal.gymId },
+            select: { logoUrl: true },
+          });
+          if (
+            current?.logoUrl !== storageKey &&
+            !(await hasOtherImageReference(storageKey, principal.gymId))
+          ) {
+            await removeFile(storageKey);
+          }
         } catch {
           console.error(JSON.stringify({ event: "branding_upload_cleanup_failed" }));
+        }
+      } else if (previousImage) {
+        try {
+          await storeMedia(
+            "logos",
+            storageKey,
+            new Uint8Array(previousImage),
+            contentTypeForKey(storageKey),
+            { replaceExisting: true },
+          );
+        } catch {
+          console.error(JSON.stringify({ event: "branding_upload_restore_failed" }));
         }
       }
       throw error;
@@ -115,7 +104,9 @@ async function uploadBranding(request: Request) {
     let warning: string | undefined;
     if (isSafeLogoStorageKey(gym.logoUrl) && gym.logoUrl !== storageKey) {
       try {
-        await removeFile(gym.logoUrl);
+        if (!(await hasOtherImageReference(gym.logoUrl, principal.gymId))) {
+          await removeFile(gym.logoUrl);
+        }
       } catch {
         console.error(JSON.stringify({ event: "branding_old_file_cleanup_failed" }));
         warning = "The new logo was saved, but an older image could not be removed.";
@@ -126,11 +117,14 @@ async function uploadBranding(request: Request) {
       ...(warning ? { warning } : {}),
     });
   } catch (error) {
+    if (error instanceof MediaStorageConflictError) {
+      return handleApiError(new ApiError(error.message, 409));
+    }
     return handleApiError(error);
   }
 }
 
-async function removeBranding(request: Request) {
+async function removeBranding() {
   try {
     const principal = await requirePrincipal();
     requireRoles(principal, ["ADMIN"]);
@@ -140,20 +134,59 @@ async function removeBranding(request: Request) {
       select: { logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
-    await db.gym.update({
-      where: { id: principal.gymId },
+    const previousKey = gym.logoUrl;
+    const shared = previousKey
+      ? await hasOtherImageReference(previousKey, principal.gymId)
+      : false;
+    const previousImage =
+      previousKey && !shared && isSafeLogoStorageKey(previousKey)
+        ? await readStoredMedia("logos", previousKey)
+        : null;
+    const update = await db.gym.updateMany({
+      where: { id: principal.gymId, logoUrl: previousKey },
       data: { logoUrl: null },
     });
-    let warning: string | undefined;
-    if (isSafeLogoStorageKey(gym.logoUrl)) {
+    if (update.count !== 1) {
+      throw new ApiError("The logo changed during removal. Refresh and try again.", 409);
+    }
+    if (previousKey && !shared && isSafeLogoStorageKey(previousKey)) {
       try {
-        await removeFile(gym.logoUrl);
+        await removeFile(previousKey);
       } catch {
         console.error(JSON.stringify({ event: "branding_remove_cleanup_failed" }));
-        warning = "The logo was removed, but its stored image could not be deleted.";
+        let previousImageRestored = false;
+        if (previousImage) {
+          try {
+            await storeMedia(
+              "logos",
+              previousKey,
+              new Uint8Array(previousImage),
+              contentTypeForKey(previousKey),
+            );
+            previousImageRestored = true;
+          } catch (restoreError) {
+            if (!(restoreError instanceof MediaStorageConflictError)) {
+              console.error(JSON.stringify({ event: "branding_remove_restore_failed" }));
+            }
+            const currentImage = await readStoredMedia("logos", previousKey);
+            previousImageRestored =
+              currentImage !== null &&
+              Buffer.from(currentImage).equals(Buffer.from(previousImage));
+          }
+        }
+        if (previousImageRestored) {
+          const restoreReference = await db.gym.updateMany({
+            where: { id: principal.gymId, logoUrl: null },
+            data: { logoUrl: previousKey },
+          });
+          if (restoreReference.count !== 1) {
+            console.error(JSON.stringify({ event: "branding_remove_restore_reference_failed" }));
+          }
+        }
+        throw new ApiError("The logo could not be removed from storage. Please retry.", 503);
       }
     }
-    return NextResponse.json({ ok: true, ...(warning ? { warning } : {}) });
+    return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(error);
   }

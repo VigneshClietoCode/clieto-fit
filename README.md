@@ -70,7 +70,29 @@ The standalone API service lives in `services/api`; run it with `npm run dev:api
 
 For the Cloudflare web Worker, set the root directory to `apps/web`, the build command to `npx opennextjs-cloudflare build`, and the deploy command to `npx wrangler deploy`. Set `API_INTERNAL_URL` to the deployed API origin in the web app's Cloudflare environment.
 
-The API also has a Cloudflare build configuration. Set its project root directory to `services/api`, build command to `npm run build:cloudflare`, and deploy command to `npm run deploy:cloudflare`. Create the private R2 bucket with `npx wrangler r2 bucket create clietofit-media` and keep the `R2_MEDIA_BUCKET` binding configured in `services/api/wrangler.jsonc`. The API stores gym logos under `logos/{gym-slug}/` (the prefix is created on the first upload) and member profile photos under `member-photos/`; it serves both through authenticated API routes rather than public bucket URLs. No R2 credentials or settings belong in the mobile app's public environment. For production database access, create a Cloudflare Hyperdrive configuration for Supabase and bind it as `HYPERDRIVE` in `services/api/wrangler.jsonc`; keep the connection credentials inside Hyperdrive and never put them in Wrangler configuration or source control. The API uses that binding in Cloudflare Workers and uses local `SUPABASE_URL` for development and Prisma migrations. Set `SESSION_SECRET` as a Worker secret with `npx wrangler secret put SESSION_SECRET`. The API uses Prisma's JavaScript engine and PostgreSQL driver adapter for Cloudflare Workers.
+The API also has a Cloudflare build configuration. Set its project root directory to `services/api`, build command to `npm run build:cloudflare`, and deploy command to `npm run deploy:cloudflare`. Create the private R2 bucket with `npx wrangler r2 bucket create clietofit-media` and keep the `R2_MEDIA_BUCKET` binding configured in `services/api/wrangler.jsonc`. Gym logos use `{gym-code}/{original-filename}`; admin, trainer, and member profile images use `{gym-code}/admin_profile/{original-filename}`, `{gym-code}/trainer_profile/{original-filename}`, and `{gym-code}/member_profile/{original-filename}`. R2 creates these prefixes implicitly when the first image is uploaded. Images are served through authenticated API routes, not public bucket URLs. No R2 credentials or settings belong in the mobile app's public environment. For production database access, create a Cloudflare Hyperdrive configuration for Supabase and bind it as `HYPERDRIVE` in `services/api/wrangler.jsonc`; keep the connection credentials inside Hyperdrive and never put them in Wrangler configuration or source control. The API uses that binding in Cloudflare Workers and uses local `SUPABASE_URL` for development and Prisma migrations. Set `SESSION_SECRET` as a Worker secret with `npx wrangler secret put SESSION_SECRET`. The API uses Prisma's JavaScript engine and PostgreSQL driver adapter for Cloudflare Workers.
+
+Image uploads accept PNG, JPG/JPEG, and WebP, require the filename extension and MIME type to match the image data, and default to a 2 MiB limit. Set `GYM_IMAGE_MAX_BYTES` to a positive byte count to change the limit. Profile images and logos remain private and are delivered by the authenticated API.
+
+Legacy R2 keys can be migrated with the API CLI. Configure `SUPABASE_URL`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` in the local process environment; use a least-privilege R2 key and never commit these values. Generate and review a dry-run manifest first:
+
+```powershell
+npm run media:migrate --workspace=@clieto-fit/api -- --dry-run --manifest .\gym-media-migration.json
+```
+
+After reviewing the manifest and taking a database backup, apply its verified copies:
+
+```powershell
+npm run media:migrate --workspace=@clieto-fit/api -- --apply --manifest .\gym-media-migration.json
+```
+
+Roll back database references with `--rollback`; copied targets are intentionally retained. Legacy objects are never deleted by apply or rollback. Only after verifying application reads and accepting that cleanup cannot be rolled back, run `--cleanup --delete-old` explicitly:
+
+```powershell
+npm run media:migrate --workspace=@clieto-fit/api -- --cleanup --delete-old --manifest .\gym-media-migration.json
+```
+
+Existing UUID-based objects retain their stored basename because their former client filename is not recorded in the database. The migration CLI is never run automatically.
 
 The API route wrapper emits privacy-safe `api_request_slow` logs for requests taking at least 300 ms and `api_request_error` logs for 5xx responses. These logs include only the handler name, HTTP method, status, and duration; they omit request bodies, query strings, and account identifiers. Cloudflare Worker observability is enabled in both Wrangler configurations.
 
@@ -118,7 +140,7 @@ The billing module has two independent domains:
 
 Configure separate platform and gym gateway credentials using `PLATFORM_PAYMENT_*` and `GYM_PAYMENT_*` variables in `services/api/.env`. Never activate a subscription in response to a browser success callback. The backend verifies with `*_PAYMENT_VERIFY_URL`, validates webhook signatures, stores gateway events, and processes them idempotently.
 
-Every mutating route validates its input, checks the configured web origin for cookie-authenticated requests, and uses the authenticated principal's role and gym rather than trusting client-supplied ownership. Logo uploads accept PNG/JPEG/WebP content up to 2 MB, derive the extension from file bytes, and are served through an authenticated, tenant-checked endpoint. Local development uses `LOGO_STORAGE_DIR` and `MEMBER_PHOTO_STORAGE_DIR`; Cloudflare API deployments use the private `R2_MEDIA_BUCKET` R2 binding.
+Every mutating route validates its input, checks the configured web origin for cookie-authenticated requests, and uses the authenticated principal's role and gym rather than trusting client-supplied ownership. Image uploads are served through authenticated, tenant-checked endpoints. Local development uses `LOGO_STORAGE_DIR` and `MEMBER_PHOTO_STORAGE_DIR`; Cloudflare API deployments use the private `R2_MEDIA_BUCKET` R2 binding.
 
 For Cloudflare requests, every database-backed API route uses a request-scoped Prisma client and closes it before returning. Do not move the Worker database client to a module-level singleton; the web app remains database-free and communicates with the API over HTTP.
 

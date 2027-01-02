@@ -2357,7 +2357,6 @@ function DashboardWorkspace({
   const title = titles[active];
   const displayName = portal?.user.name ?? principal.name;
   const gymLogoUrl = portal?.gym?.logoUrl;
-  const gymId = portal?.gym?.id;
   const profilePhotoUrl =
     memberProfile?.profile.profilePhotoUrl ?? adminProfile?.profile.profilePhotoUrl ?? null;
   const displayedProfilePhotoUrl = profilePhotoPreviewUrl ?? profilePhotoUrl;
@@ -2382,7 +2381,7 @@ function DashboardWorkspace({
           {principal.role === "ADMIN" && (logoPreviewUrl || portal?.gym?.logoUrl) ? (
             <Image
               className="workspace-avatar"
-              src={logoPreviewUrl ?? apiUrl(`/api/branding/${gymId ?? ""}?v=${encodeURIComponent(gymLogoUrl ?? "")}`)}
+              src={logoPreviewUrl ?? apiUrl(gymLogoUrl ?? "")}
               alt=""
               width={34}
               height={34}
@@ -6173,7 +6172,7 @@ function GymSettings({
       <section className="section-card settings-card">
         <span className="card-kicker">GYM PROFILE</span><h2>Make it yours</h2><p className="muted">Your gym name is managed by the Platform Administrator. Your timezone shapes how your team sees check-ins and daily activity.</p>
         <form className="form-stack settings-form" onSubmit={(event) => void save(event)}>
-          <label className="field"><span>Gym ID</span><input value={gym?.code ?? ""} readOnly /></label>
+          <label className="field"><span>Gym Code</span><input value={gym?.code ?? ""} readOnly /></label>
           <label className="field"><span>Gym name</span><input value={name} readOnly /></label>
           <label className="field"><span>Timezone</span><input value={timezone} onChange={(event) => setTimezone(event.target.value)} required placeholder="America/Los_Angeles" /></label>
           <small className="field-hint">Use an IANA timezone, like America/Los_Angeles or Asia/Kolkata.</small>
@@ -6187,7 +6186,7 @@ function GymSettings({
           {previewLogoUrl
             ? <Image src={previewLogoUrl} alt={`${name} logo`} width={96} height={96} unoptimized />
             : gym?.logoUrl
-              ? <Image src={apiUrl(`/api/branding/${gym.id}?v=${encodeURIComponent(gym.logoUrl)}`)} alt={`${gym.name} logo`} width={96} height={96} unoptimized />
+              ? <Image src={apiUrl(gym.logoUrl)} alt={`${gym.name} logo`} width={96} height={96} unoptimized />
               : <span>{gym?.name?.slice(0, 1).toUpperCase() ?? "C"}</span>}
         </div>
         <div className="logo-actions"><label className="button button-outline upload-label">Choose logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void upload(event)} disabled={working} /></label>{gym?.logoUrl && <button className="button button-quiet" onClick={() => void onRemoveLogo()} disabled={working}>Remove</button>}</div>

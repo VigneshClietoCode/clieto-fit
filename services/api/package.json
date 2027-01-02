@@ -9,7 +9,8 @@
     "deploy:cloudflare": "wrangler deploy --config wrangler.jsonc",
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/account-ids.test.ts src/lib/branding-storage.test.ts src/lib/media-storage.test.ts src/lib/policies.test.ts src/lib/attendance.test.ts src/lib/email.test.ts src/lib/member-profile.test.ts src/lib/record-validation.test.ts src/lib/payment-history.test.ts src/lib/role-menus.test.ts src/lib/shift-permissions.test.ts src/lib/shifts.test.ts src/lib/subscriptions.test.ts src/proxy.test.ts",
+    "test": "tsx --test src/lib/account-ids.test.ts src/lib/branding-storage.test.ts src/lib/image-upload.test.ts src/lib/media-storage.test.ts src/lib/policies.test.ts src/lib/attendance.test.ts src/lib/email.test.ts src/lib/member-profile.test.ts src/lib/record-validation.test.ts src/lib/payment-history.test.ts src/lib/role-menus.test.ts src/lib/shift-permissions.test.ts src/lib/shifts.test.ts src/lib/subscriptions.test.ts src/proxy.test.ts",
+    "media:migrate": "tsx scripts/migrate-gym-media.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -30,6 +31,7 @@
     "zod": "^4.1.12"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "^3.984.0",
     "@opennextjs/cloudflare": "^1.20.17",
     "@types/node": "^24.10.0",
     "@types/pg": "^8.23.1",
