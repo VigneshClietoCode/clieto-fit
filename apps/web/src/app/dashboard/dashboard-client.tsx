@@ -308,6 +308,7 @@ type Row = {
   startsAt?: string | null;
   endsAt?: string | null;
   createdAt?: string;
+  updatedAt?: string;
 };
 type PlatformData = {
   gyms: Array<{
@@ -542,6 +543,21 @@ function formatDate(value?: string | null, timeZone = DEFAULT_TIME_ZONE): string
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone }).format(date);
+}
+
+function compareDateValues(
+  left?: string | null,
+  right?: string | null,
+  direction: "asc" | "desc" = "asc",
+): number {
+  const leftTime = Date.parse(left ?? "");
+  const rightTime = Date.parse(right ?? "");
+  const leftValid = Number.isFinite(leftTime);
+  const rightValid = Number.isFinite(rightTime);
+  if (!leftValid) return rightValid ? 1 : 0;
+  if (!rightValid) return -1;
+  const difference = leftTime - rightTime;
+  return direction === "asc" ? difference : -difference;
 }
 
 function subscriptionRemainingLabel(expiresAt: string | null | undefined, now: Date): string {
@@ -2662,6 +2678,7 @@ function DashboardWorkspace({
             (principal.role === "ADMIN" || principal.role === "TRAINER") && (
               <TrainerAssignmentPanel
                 role={principal.role}
+                timeZone={timeZone}
                 refreshKey={trainerAssignmentRefreshKey}
                 onNotice={setNotice}
                 onError={setError}
@@ -3230,6 +3247,9 @@ type ExpenditureData = {
     categoryTotals: Array<{ name: string; amountMinor: number }>;
   };
 };
+type DateSortableModule = Extract<Module, "members" | "trainer-management" | "training" | "diets">;
+type ManagementDateSortField = "createdAt" | "updatedAt";
+type ManagementDateSort = { field: ManagementDateSortField; direction: "asc" | "desc" };
 
 function ExpenditurePanel({ onNotice, onError }: { onNotice: (message: string) => void; onError: (message: string) => void }) {
   const [data, setData] = useState<ExpenditureData | null>(null);
@@ -3785,6 +3805,9 @@ function ResourcePanel({
 }) {
   const [memberSearch, setMemberSearch] = useState("");
   const [trainerSearch, setTrainerSearch] = useState("");
+  const [dateSortByModule, setDateSortByModule] = useState<
+    Partial<Record<DateSortableModule, ManagementDateSort>>
+  >({});
   const [exporting, setExporting] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const createDialogRef = useRef<HTMLDialogElement>(null);
@@ -3809,30 +3832,51 @@ function ResourcePanel({
   }
 
   const admin = role === "ADMIN";
+  const memberManagement = admin && module === "members";
   const searchable = admin && (module === "members" || module === "trainer-management");
   const search = module === "members" ? memberSearch : trainerSearch;
+  const dateSortableModule: DateSortableModule | null =
+    module === "members" || module === "trainer-management" || module === "training" || module === "diets"
+      ? module
+      : null;
+  const dateSort = dateSortableModule ? dateSortByModule[dateSortableModule] ?? null : null;
   const filteredRecords = !searchable
     ? records
     : records.filter((row) =>
         module === "members"
-          ? matchesSearch(
-              search,
-              row.name,
-              row.memberCode,
-              row.email,
-              row.status,
-            )
+          ? matchesSearch(search, row.name, row.memberCode, row.email, row.status)
           : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
       );
+  const sortedRecords = dateSortableModule && dateSort
+    ? [...filteredRecords].sort((left, right) => {
+        return compareDateValues(left[dateSort.field], right[dateSort.field], dateSort.direction);
+      })
+    : filteredRecords;
+  function toggleDateSort(field: ManagementDateSortField) {
+    if (!dateSortableModule) return;
+    const sortModule = dateSortableModule;
+    setDateSortByModule((current) => {
+      const currentSort = current[sortModule];
+      return {
+        ...current,
+        [sortModule]: currentSort?.field === field
+          ? { ...currentSort, direction: currentSort.direction === "asc" ? "desc" : "asc" }
+          : { field, direction: "asc" },
+      };
+    });
+  }
   async function exportRecords() {
     const headers = tableHeaders(module, role);
-    const rows = filteredRecords.map((row) => {
+    const rows = sortedRecords.map((row) => {
       if (module === "members") {
         const memberValues = [
           row.name ?? "Member",
           row.memberCode ?? "—",
           row.email ?? "",
         ];
+        if (role === "ADMIN") {
+          memberValues.push(formatDate(row.createdAt, timeZone), formatDate(row.updatedAt, timeZone));
+        }
         if (role !== "ADMIN") {
           const fee = fees.find((option) => option.id === row.feeId);
           memberValues.push(fee ? `${fee.name} · ${money(fee.amountCents)}` : "No fee");
@@ -3845,6 +3889,9 @@ function ResourcePanel({
         row.trainerCode ?? "—",
         row.email ?? "",
         row.phone || "—",
+        ...(role === "ADMIN"
+          ? [formatDate(row.createdAt, timeZone), formatDate(row.updatedAt, timeZone)]
+          : []),
         humanize(row.status ?? "—"),
       ];
     });
@@ -3972,32 +4019,38 @@ function ResourcePanel({
             >
               ＋ {submitLabel(module)}
             </button>
-          ) : !searchable ? <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span> : null}
+          ) : !(searchable || memberManagement) ? <span className="record-count">{records.length} {records.length === 1 ? "record" : "records"}</span> : null}
         </div>
-        {searchable && (
+        {(searchable || memberManagement) && (
           <div className="platform-table-tools record-export-tools">
-            <input
-              className="platform-search-input"
-              type="search"
-              aria-label={module === "members" ? "Search members" : "Search trainers"}
-              placeholder={module === "members"
-                ? "Search by name, ID, email, fee, or status"
-                : "Search by name, trainer ID, email, contact, or status"}
-              value={search}
-              onChange={(event) => {
-                if (module === "members") setMemberSearch(event.target.value);
-                else setTrainerSearch(event.target.value);
-              }}
-            />
+            {searchable && (
+              <input
+                className="platform-search-input"
+                type="search"
+                aria-label={module === "members" ? "Search members" : "Search trainers"}
+                placeholder={module === "members"
+                  ? "Search by name, ID, email, or status"
+                  : "Search by name, trainer ID, email, contact, or status"}
+                value={search}
+                onChange={(event) => {
+                  if (module === "members") setMemberSearch(event.target.value);
+                  else setTrainerSearch(event.target.value);
+                }}
+              />
+            )}
             <div className="record-export-actions">
-              <span className="record-count">{filteredRecords.length} shown</span>
+              <span className="record-count">{sortedRecords.length} shown</span>
               <button
-                className="button button-outline"
+                className="button record-export-excel-button"
                 type="button"
-                disabled={exporting || filteredRecords.length === 0}
+                disabled={exporting || sortedRecords.length === 0}
+                aria-label={exporting ? "Preparing Excel export" : "Export to Excel"}
+                aria-busy={exporting}
+                title={exporting ? "Preparing Excel export" : "Export to Excel"}
                 onClick={() => void exportRecords()}
               >
-                {exporting ? "Preparing..." : "Download Excel"}
+                <Image src="/icons/excel.svg" alt="" width={36} height={36} unoptimized />
+                <span>Export</span>
               </button>
             </div>
           </div>
@@ -4041,9 +4094,48 @@ function ResourcePanel({
         ) : (
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr>{tableHeaders(module, role).map((header) => <th key={header}>{header}</th>)}{(canManage || canDownloadReceipt) && <th className="actions-heading">Actions</th>}</tr></thead>
+              <thead>
+                <tr>
+                  {tableHeaders(module, role).map((header) => {
+                    const dateSortField = dateSortableModule
+                      ? header === "Created Date"
+                        ? "createdAt"
+                        : header === "Updated Date"
+                          ? "updatedAt"
+                          : null
+                      : null;
+                    const isSorted = dateSortField !== null && dateSort?.field === dateSortField;
+                    const activeDirection = isSorted ? dateSort?.direction ?? null : null;
+                    return (
+                      <th
+                        key={header}
+                        aria-sort={
+                          dateSortField
+                            ? isSorted
+                              ? activeDirection === "asc" ? "ascending" : "descending"
+                              : "none"
+                            : undefined
+                        }
+                      >
+                        {dateSortField ? (
+                          <button
+                            className="date-sort-button"
+                            type="button"
+                            aria-label={`Sort by ${header}`}
+                            onClick={() => toggleDateSort(dateSortField)}
+                          >
+                            {header}
+                            <span aria-hidden="true">{activeDirection === "asc" ? " ↑" : activeDirection === "desc" ? " ↓" : " ↕"}</span>
+                          </button>
+                        ) : header}
+                      </th>
+                    );
+                  })}
+                  {(canManage || canDownloadReceipt) && <th className="actions-heading">Actions</th>}
+                </tr>
+              </thead>
               <tbody>
-                {filteredRecords.map((row) => (
+                {sortedRecords.map((row) => (
                   <tr key={row.id}>
                     {tableCells(module, row, role, onUpdate, timeZone)}
                     {(canManage || canDownloadReceipt) && <td className="row-actions">
@@ -4069,11 +4161,13 @@ function ResourcePanel({
 
 function TrainerAssignmentPanel({
   role,
+  timeZone,
   refreshKey,
   onNotice,
   onError,
 }: {
   role: "ADMIN" | "TRAINER";
+  timeZone: string;
   refreshKey: number;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
@@ -4085,12 +4179,18 @@ function TrainerAssignmentPanel({
   const [trainerIdForUser, setTrainerIdForUser] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [createdDateSort, setCreatedDateSort] = useState<"asc" | "desc" | null>(null);
   const admin = role === "ADMIN";
   const activeTrainers = trainers.filter((trainer) => trainer.status === "ACTIVE");
   const availableMembers = members.filter((member) => member.status === "ACTIVE" && !member.assignedTrainerId);
   const assignedMembers = members.filter((member) =>
     member.assignedTrainerId && (admin || member.assignedTrainerId === trainerIdForUser),
   );
+  const sortedAssignedMembers = createdDateSort
+    ? [...assignedMembers].sort((left, right) =>
+        compareDateValues(left.createdAt, right.createdAt, createdDateSort),
+      )
+    : assignedMembers;
 
   const loadData = useCallback(async () => {
     const [assignmentResult, trainerResult] = await Promise.all([
@@ -4262,18 +4362,38 @@ function TrainerAssignmentPanel({
               <thead>
                 <tr>
                   <th>Member</th>
+                  <th
+                    aria-sort={
+                      createdDateSort === "asc"
+                        ? "ascending"
+                        : createdDateSort === "desc"
+                          ? "descending"
+                          : "none"
+                    }
+                  >
+                    <button
+                      className="date-sort-button"
+                      type="button"
+                      aria-label="Sort by Created Date"
+                      onClick={() => setCreatedDateSort((current) => current === "asc" ? "desc" : "asc")}
+                    >
+                      Created Date
+                      <span aria-hidden="true">{createdDateSort === "asc" ? " ↑" : createdDateSort === "desc" ? " ↓" : " ↕"}</span>
+                    </button>
+                  </th>
                   {admin && <th>Trainer</th>}
                   <th>Status</th>
                   <th className="actions-heading">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {assignedMembers.map((member) => (
+                {sortedAssignedMembers.map((member) => (
                   <tr key={member.id}>
                     <td>
                       <strong className="cell-title">{member.name ?? "Member"}</strong>
                       {member.memberCode && <small className="cell-subtitle">{member.memberCode}</small>}
                     </td>
+                    <td>{formatDate(member.createdAt, timeZone)}</td>
                     {admin && <td>{member.assignedTrainer?.name ?? "—"}</td>}
                     <td>
                       <span className={`status-pill ${member.status === "ACTIVE" ? "status-good" : "status-muted"}`}>
@@ -5880,21 +6000,24 @@ function tableHeaders(module: Module, role: Role): string[] {
   const admin = role === "ADMIN";
   const values: Record<string, string[]> = {
     members: role === "TRAINER"
-      ? ["Member", "Member ID"]
+      ? ["Member", "Member ID", "Created Date"]
       : role === "ADMIN"
-        ? ["Member", "Member ID", "Email", "Status"]
+        ? ["Member", "Member ID", "Email", "Created Date", "Updated Date", "Status"]
         : ["Member", "Member ID", "Email", "Membership fee", "Status"],
-    "trainer-management": ["Trainer", "Trainer ID", "Email", "Contact", "Status"],
+    "trainer-management": admin
+      ? ["Trainer", "Trainer ID", "Email", "Contact", "Created Date", "Updated Date", "Status"]
+      : ["Trainer", "Trainer ID", "Email", "Contact", "Status"],
     training: role === "USER"
-      ? ["Training plan", "Trainer", "Schedule", "Workout details"]
+      ? ["Training plan", "Trainer", "Schedule", "Workout details", "Created Date"]
       : role === "TRAINER"
-        ? ["Plan", "Member", "Trainer", "Workout details"]
-        : ["Plan", "Member", "Trainer", "Schedule", "Workout details"],
+        ? ["Plan", "Member", "Trainer", "Workout details", "Created Date"]
+        : ["Plan", "Member", "Trainer", "Schedule", "Workout details", "Created Date"],
     diets: [
       admin ? "Guidance" : "Diet guidance",
       ...(role !== "USER" ? ["Member"] : []),
       ...(admin ? ["Trainer"] : []),
       "Details",
+      "Created Date",
     ],
     attendance: admin
       ? ["Member", "Member ID", "Gym day", "Checked in", "Checked out", "Duration", "Method", "GPS"]
@@ -5919,18 +6042,32 @@ function tableCells(
   const status = (value: string | undefined, good = value === "ACTIVE" || value === "PAID" || value === "ENABLED") => <span className={`status-pill ${good ? "status-good" : "status-muted"}`}><i />{humanize(value ?? "—")}</span>;
   if (module === "members") {
     if (role === "TRAINER") {
-      return <>{nameCell(row.name ?? "Member")}<td>{row.memberCode ?? "—"}</td></>;
+      return <>
+        {nameCell(row.name ?? "Member")}
+        <td>{row.memberCode ?? "—"}</td>
+        <td>{formatDate(row.createdAt, timeZone)}</td>
+      </>;
     }
     return <>
       {nameCell(row.name ?? "Member")}
       <td>{row.memberCode ?? "—"}</td>
       <td>{row.email}</td>
+      {admin && <td>{formatDate(row.createdAt, timeZone)}</td>}
+      {admin && <td>{formatDate(row.updatedAt, timeZone)}</td>}
       {!admin && <td>{row.fee?.name ?? "Not assigned"}</td>}
       <td>{status(row.status)}</td>
     </>;
   }
   if (module === "trainer-management") {
-    return <>{nameCell(row.name ?? "Trainer")}<td>{row.trainerCode ?? "—"}</td><td>{row.email}</td><td>{row.phone || "—"}</td><td>{status(row.status)}</td></>;
+    return <>
+      {nameCell(row.name ?? "Trainer")}
+      <td>{row.trainerCode ?? "—"}</td>
+      <td>{row.email}</td>
+      <td>{row.phone || "—"}</td>
+      {admin && <td>{formatDate(row.createdAt, timeZone)}</td>}
+      {admin && <td>{formatDate(row.updatedAt, timeZone)}</td>}
+      <td>{status(row.status)}</td>
+    </>;
   }
   if (module === "training") {
     return <>
@@ -5939,6 +6076,7 @@ function tableCells(
       <td>{row.trainer?.name ?? "Unassigned"}</td>
       {role !== "TRAINER" && <td className="details-cell">{row.schedule || "Not set"}</td>}
       <td className="details-cell">{row.details}</td>
+      <td>{formatDate(row.createdAt, timeZone)}</td>
     </>;
   }
   if (module === "diets") {
@@ -5947,6 +6085,7 @@ function tableCells(
       {role !== "USER" && <td>{row.member?.name ?? "Member"}</td>}
       {admin && <td>{row.trainer?.name ?? "Unassigned"}</td>}
       <td className="details-cell">{row.details}</td>
+      <td>{formatDate(row.createdAt, timeZone)}</td>
     </>;
   }
   if (module === "attendance") {

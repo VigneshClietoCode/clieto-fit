@@ -124,6 +124,7 @@ async function listResource(
         status: true,
         feeId: true,
         createdAt: true,
+        updatedAt: true,
         fee: { select: { id: true, name: true, amountCents: true } },
         clientSubscriptions: {
           where: { status: { in: ["TRIAL", "PENDING", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "EXPIRED"] } },
@@ -155,7 +156,7 @@ async function listResource(
   if (resource === "members" && isTrainer) {
     return db.user.findMany({
       where: { gymId, role: "USER", status: "ACTIVE", assignedTrainerId: principal.id },
-      select: { id: true, name: true, memberCode: true },
+      select: { id: true, name: true, memberCode: true, createdAt: true },
       orderBy: { name: "asc" },
     });
   }
@@ -171,6 +172,7 @@ async function listResource(
         phone: true,
         status: true,
         createdAt: true,
+        updatedAt: true,
       },
       orderBy: { name: "asc" },
     });
