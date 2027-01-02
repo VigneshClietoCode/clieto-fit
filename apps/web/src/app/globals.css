@@ -287,6 +287,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .check-field input { width: 16px; height: 16px; accent-color: var(--orange); }
 .shift-management-layout, .shift-list { display: grid; gap: 15px; }
 .shift-card { padding: 20px; }
+.shift-management-layout .shift-card { overflow: hidden; padding: 0; }
+.shift-card-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 22px; border-bottom: 1px solid #edf0ed; }
+.shift-card-title { min-width: 0; display: flex; align-items: center; gap: 13px; }
+.shift-card-icon { flex: 0 0 40px; width: 40px; height: 40px; display: grid; place-items: center; color: #c2410c; background: #fff7ed; border: 1px solid #ffedd5; border-radius: 11px; font-size: 19px; }
+.shift-card-title-copy { min-width: 0; }
+.shift-card-title-copy .card-kicker { color: #9a3412; }
+.shift-card-title-copy h2 { margin: 4px 0 0; color: #27272a; font: 700 17px/1.3 Manrope, "Segoe UI", sans-serif; letter-spacing: -.35px; overflow-wrap: anywhere; }
+.shift-card-title-copy p { margin: 5px 0 0; color: #85858d; font-size: 10px; line-height: 1.5; }
+.shift-card-title-copy p strong { color: #52525b; font-weight: 700; }
 .member-shift-panel { margin-bottom: 15px; }
 .member-shift-panel .shift-card h3 { margin: 6px 0 0; font: 700 15px Manrope, "Segoe UI", sans-serif; }
 .member-shift-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 12px; }
@@ -295,16 +304,40 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .member-shift-details dd { margin: 0; color: var(--ink); font-size: 12px; }
 .shift-management-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .shift-weekday-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
-.shift-assignment-heading { margin: 18px 0 10px; }
-.shift-assignment-heading > div { display: grid; gap: 5px; }
-.shift-assignment-heading strong { color: var(--ink); font-size: 12px; }
-.shift-assignment-controls { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 12px; }
+.shift-schedule-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.5fr) minmax(0, .9fr); gap: 10px; padding: 17px 22px 0; margin: 0; }
+.shift-schedule-item { min-width: 0; display: grid; align-content: start; gap: 7px; padding: 13px 14px; background: #fafaf9; border: 1px solid #edeeeb; border-radius: 10px; }
+.shift-schedule-item dt { color: #85858d; font-size: 9px; font-weight: 700; letter-spacing: .9px; }
+.shift-schedule-item dd { min-width: 0; display: grid; gap: 7px; margin: 0; color: #27272a; font-size: 13px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.shift-schedule-item dd > small { color: #81818a; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.shift-schedule-item .shift-overnight-note { color: #c2410c; font-weight: 700; }
+.shift-day-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.shift-day-chip { padding: 5px 7px; color: #52525b; background: #fff; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 9px; font-weight: 600; line-height: 1; }
+.shift-day-empty { color: #71717a; font-size: 11px; font-weight: 600; }
+.shift-notes-panel { display: grid; gap: 6px; padding: 12px 14px; margin: 13px 22px 0; background: #fffaf5; border: 1px solid #ffedd5; border-left: 3px solid #f97316; border-radius: 8px; }
+.shift-notes-panel .card-kicker { color: #9a3412; font-size: 8px; }
+.shift-notes-panel p { margin: 0; color: #52525b; font-size: 11px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shift-members-section { padding: 17px 22px 20px; margin-top: 17px; border-top: 1px solid #edf0ed; }
+.shift-members-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.shift-members-heading > div { display: grid; gap: 4px; }
+.shift-members-heading .card-kicker { font-size: 9px; }
+.shift-members-heading h3 { margin: 0; color: #27272a; font: 700 14px/1.35 Manrope, "Segoe UI", sans-serif; }
+.shift-member-count { flex: 0 0 auto; padding: 6px 10px; color: #9a3412; background: #fff7ed; border: 1px solid #ffedd5; border-radius: 999px; font-size: 10px; font-weight: 700; }
+.shift-assignment-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; margin: 0; }
 .shift-assignment-controls .field { flex: 1; min-width: 0; }
+.shift-assignment-controls .field > span { font-size: 11px; }
+.shift-assignment-controls .button { min-width: 145px; min-height: 44px; }
+.shift-assignment-hint { margin: 8px 0 0; color: #85858d; font-size: 10px; line-height: 1.5; }
+.shift-empty-members { display: flex; align-items: center; gap: 11px; padding: 13px 14px; margin-top: 12px; color: #71717a; background: #fafaf9; border: 1px dashed #dfe2de; border-radius: 9px; }
+.shift-empty-members > span { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; color: #c2410c; background: #fff7ed; border-radius: 9px; font-size: 17px; }
+.shift-empty-members strong { color: #52525b; font-size: 11px; }
+.shift-empty-members p { margin: 3px 0 0; color: #85858d; font-size: 10px; line-height: 1.45; }
 .shift-assignment-list { display: grid; gap: 0; padding: 0; margin: 0; list-style: none; }
-.shift-assignment-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #f0f2ef; }
-.shift-assignment-list li > span { display: grid; gap: 3px; color: var(--ink); font-size: 11px; }
-.shift-assignment-list small { color: var(--muted); font-size: 10px; }
-.shift-assignment-list .status-muted-text { color: #b45309; }
+.shift-assignment-list li { min-width: 0; display: flex; align-items: center; gap: 11px; padding: 11px 0; border-top: 1px solid #f0f2ef; }
+.shift-member-avatar { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; color: #9a3412; background: #fff7ed; border: 1px solid #ffedd5; border-radius: 50%; font-size: 10px; font-weight: 700; }
+.shift-member-copy { min-width: 0; display: grid; flex: 1; gap: 3px; }
+.shift-member-copy strong { color: #3f3f46; font-size: 11px; overflow-wrap: anywhere; }
+.shift-member-copy small { color: #85858d; font-size: 9px; }
+.shift-member-copy .shift-member-inactive { color: #b45309; font-weight: 700; }
 .shift-notes { margin: 0; color: var(--muted); font-size: 11px; white-space: pre-wrap; }
 .records-card { overflow: hidden; }
 .records-card > .panel-title-row { padding: 19px 20px 0; }
@@ -503,6 +536,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .platform-modal-card::backdrop { background: rgba(25, 38, 29, .48); backdrop-filter: blur(3px); }
 .resource-create-dialog { width: min(100% - 32px, 680px); }
 .resource-create-dialog .editor-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shift-create-dialog { width: min(100% - 32px, 720px); max-height: calc(100dvh - 40px); padding: 0; }
 .membership-plan-dialog { width: min(100% - 32px, 760px); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
 .membership-plan-dialog .membership-plan-dialog-form { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px 12px; }
 .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-main-field { grid-column: span 6; }
@@ -510,6 +544,39 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .membership-plan-dialog .membership-plan-dialog-form > .field-span,
 .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-options { grid-column: 1 / -1; }
 .shift-create-dialog .editor-form > .field-span { grid-column: 1 / -1; }
+.shift-create-dialog .shift-dialog-heading { align-items: flex-start; gap: 18px; padding: 26px 30px 22px; margin: 0; border-bottom: 1px solid #eff1ef; }
+.shift-dialog-heading-copy { min-width: 0; display: flex; align-items: flex-start; gap: 14px; }
+.shift-dialog-icon { flex: 0 0 42px; width: 42px; height: 42px; display: grid; place-items: center; color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; font-size: 21px; }
+.shift-dialog-heading .card-kicker { color: #c2410c; }
+.shift-create-dialog .shift-dialog-heading h2 { margin-top: 5px; font-size: 22px; letter-spacing: -.55px; }
+.shift-dialog-heading p { max-width: 480px; margin: 7px 0 0; color: #71717a; font-size: 12px; line-height: 1.6; }
+.shift-timezone-banner { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 12px 14px; margin: 18px 30px 0; background: #fffaf5; border: 1px solid #ffedd5; border-radius: 10px; }
+.shift-timezone-icon { width: 32px; height: 32px; display: grid; place-items: center; color: #c2410c; background: #ffedd5; border-radius: 9px; font-size: 16px; }
+.shift-timezone-banner > div { min-width: 0; display: grid; gap: 3px; }
+.shift-timezone-banner strong { color: #3f3f46; font-size: 11px; }
+.shift-timezone-banner small { color: #7c7c84; font-size: 10px; line-height: 1.45; }
+.shift-timezone-value { max-width: 210px; padding: 6px 9px; color: #9a3412; background: #fff; border: 1px solid #fed7aa; border-radius: 7px; font-size: 10px; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.shift-dialog-form { align-items: start; gap: 18px 16px; padding: 22px 30px 26px; }
+.shift-dialog-form > .field-span { grid-column: 1 / -1; }
+.shift-dialog-form .field { align-content: start; gap: 8px; }
+.shift-dialog-form .field input { min-height: 46px; }
+.shift-dialog-form .field textarea { min-height: 92px; }
+.shift-field-meta { margin-left: 5px; color: #92939a; font-size: 10px; font-weight: 500; }
+.shift-form-intro { display: grid; gap: 5px; margin-bottom: -2px; }
+.shift-form-intro .card-kicker { color: #8a5b41; }
+.shift-form-intro p { margin: 0; color: #71717a; font-size: 11px; line-height: 1.5; }
+.shift-repeat-field { min-width: 0; padding: 0; margin: 0; border: 0; }
+.shift-repeat-field legend { padding: 0; color: #3f3f46; font-size: 12px; font-weight: 600; }
+.shift-repeat-field > p { margin: 6px 0 12px; color: #71717a; font-size: 10px; line-height: 1.5; }
+.shift-weekday-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.shift-weekday-option { min-width: 0; min-height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #52525b; background: #fff; border: 1px solid #e4e4e7; border-radius: 9px; font-size: 10px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.shift-weekday-all { grid-column: 1 / -1; font-weight: 700; }
+.shift-weekday-option:hover { border-color: #fdba74; }
+.shift-weekday-option:has(input:checked) { color: #9a3412; background: #fff7ed; border-color: #fdba74; }
+.shift-weekday-option input { flex: 0 0 15px; width: 15px; height: 15px; margin: 0; accent-color: var(--orange); }
+.shift-create-dialog .resource-create-actions { padding-top: 18px; margin-top: 2px; border-top: 1px solid #eff1ef; }
+.shift-create-dialog .resource-create-actions .button { min-width: 112px; }
+.shift-create-dialog .resource-create-actions .button-primary { min-width: 164px; }
 .resource-create-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 9px; }
 .platform-modal-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .platform-modal-heading h2 { margin: 6px 0 0; font: 700 19px Manrope, "Segoe UI", sans-serif; letter-spacing: -.4px; }
@@ -751,6 +818,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .attendance-range-fields > .button { width: 100%; }
   .editor-form { grid-template-columns: 1fr; gap: 12px; }
   .resource-create-dialog .editor-form { grid-template-columns: 1fr; }
+  .shift-create-dialog { max-height: calc(100dvh - 24px); }
+  .shift-create-dialog .shift-dialog-heading { padding: 21px 20px 18px; }
+  .shift-create-dialog .shift-dialog-heading h2 { font-size: 19px; }
+  .shift-dialog-icon { flex-basis: 38px; width: 38px; height: 38px; }
+  .shift-timezone-banner { grid-template-columns: 30px minmax(0, 1fr); margin: 15px 20px 0; }
+  .shift-timezone-value { grid-column: 2; justify-self: start; max-width: 100%; text-align: left; }
+  .shift-dialog-form { gap: 15px 12px; padding: 18px 20px 21px; }
+  .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-main-field,
   .membership-plan-dialog .membership-plan-dialog-form > .membership-plan-compact-field { grid-column: auto; }
   .resource-create-actions { flex-direction: column; }
@@ -764,10 +839,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .feature-entitlement-grid { grid-template-columns: 1fr; }
   .editor-form > .button { width: 100%; }
   .shift-card { padding: 15px; }
-  .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .shift-assignment-controls { align-items: stretch; flex-direction: column; }
-  .shift-assignment-controls .button { width: 100%; }
+  .shift-management-layout .shift-card { padding: 0; }
+  .shift-card-header { align-items: flex-start; flex-direction: column; gap: 14px; padding: 16px; }
   .shift-management-actions { justify-content: flex-start; }
+  .shift-schedule-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 14px 16px 0; }
+  .shift-days-item { grid-column: 1 / -1; }
+  .shift-notes-panel { margin: 12px 16px 0; }
+  .shift-members-section { padding: 15px 16px 17px; }
+  .shift-weekday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-assignment-controls { grid-template-columns: 1fr; align-items: stretch; }
+  .shift-assignment-controls .button { width: 100%; }
   .records-card > .panel-title-row { padding: 15px 14px 0; }
   .member-membership-grid { grid-template-columns: 1fr; padding: 14px; }
   .data-table { min-width: 620px; }
@@ -788,6 +869,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .platform-create-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .platform-create-actions .button { min-width: 0; padding: 0 10px; }
   .platform-modal-card { max-height: calc(100vh - 32px); padding: 17px; margin: 16px auto; }
+  .platform-modal-card.shift-create-dialog { max-height: calc(100dvh - 32px); padding: 0; }
   .workspace-detail-grid { grid-template-columns: 1fr; }
   .ticket-layout { grid-template-columns: 1fr; }
   .ticket-create-card { grid-column: auto; padding: 15px; }
@@ -806,6 +888,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .attendance-scan-card { padding: 22px 17px; border-radius: 12px; }
   .attendance-summary-grid { grid-template-columns: 1fr; }
   .platform-shortcut > .button { grid-column: 1 / -1; width: 100%; }
+  .shift-card-header { padding: 14px; }
+  .shift-card-icon { flex-basis: 36px; width: 36px; height: 36px; }
+  .shift-schedule-grid { grid-template-columns: 1fr; padding: 12px 14px 0; }
+  .shift-days-item { grid-column: auto; }
+  .shift-notes-panel { margin-right: 14px; margin-left: 14px; }
+  .shift-members-section { padding: 14px; }
 }
 
 @media print {
@@ -1198,6 +1286,58 @@ html[data-theme="dark"] .text-button,
 html[data-theme="dark"] .action-button,
 html[data-theme="dark"] .ticket-refresh,
 html[data-theme="dark"] .exercise-card-copy > span { color: #fb923c; }
+html[data-theme="dark"] .shift-dialog-heading { border-color: #303036; }
+html[data-theme="dark"] .shift-dialog-heading .card-kicker,
+html[data-theme="dark"] .shift-dialog-icon,
+html[data-theme="dark"] .shift-timezone-icon { color: #fdba74; }
+html[data-theme="dark"] .shift-dialog-heading h2,
+html[data-theme="dark"] .shift-timezone-banner strong,
+html[data-theme="dark"] .shift-repeat-field legend { color: #f4f4f5; }
+html[data-theme="dark"] .shift-dialog-heading p,
+html[data-theme="dark"] .shift-timezone-banner small,
+html[data-theme="dark"] .shift-field-meta,
+html[data-theme="dark"] .shift-form-intro p,
+html[data-theme="dark"] .shift-repeat-field > p { color: #a1a1aa; }
+html[data-theme="dark"] .shift-dialog-icon,
+html[data-theme="dark"] .shift-timezone-icon { background: #2a1c13; border-color: #4a2a16; }
+html[data-theme="dark"] .shift-timezone-banner { background: #1c1917; border-color: #4a2a16; }
+html[data-theme="dark"] .shift-timezone-value { color: #fdba74; background: #211811; border-color: #4a2a16; }
+html[data-theme="dark"] .shift-form-intro .card-kicker { color: #d4a373; }
+html[data-theme="dark"] .shift-weekday-option { color: #d4d4d8; background: #18181b; border-color: #3f3f46; }
+html[data-theme="dark"] .shift-weekday-option:hover { border-color: #c2410c; }
+html[data-theme="dark"] .shift-weekday-option:has(input:checked) { color: #fdba74; background: #2a1c13; border-color: #7c2d12; }
+html[data-theme="dark"] .shift-create-dialog .resource-create-actions { border-color: #303036; }
+html[data-theme="dark"] .shift-card-header,
+html[data-theme="dark"] .shift-members-section { border-color: #303036; }
+html[data-theme="dark"] .shift-card-title-copy .card-kicker { color: #fdba74; }
+html[data-theme="dark"] .shift-card-title-copy h2,
+html[data-theme="dark"] .shift-members-heading h3,
+html[data-theme="dark"] .shift-schedule-item dd { color: #f4f4f5; }
+html[data-theme="dark"] .shift-card-icon,
+html[data-theme="dark"] .shift-member-avatar,
+html[data-theme="dark"] .shift-empty-members > span { color: #fdba74; background: #2a1c13; border-color: #4a2a16; }
+html[data-theme="dark"] .shift-card-title-copy p,
+html[data-theme="dark"] .shift-card-title-copy p strong,
+html[data-theme="dark"] .shift-schedule-item dt,
+html[data-theme="dark"] .shift-schedule-item dd > small,
+html[data-theme="dark"] .shift-day-empty,
+html[data-theme="dark"] .shift-assignment-hint,
+html[data-theme="dark"] .shift-empty-members,
+html[data-theme="dark"] .shift-empty-members p,
+html[data-theme="dark"] .shift-member-copy small { color: #a1a1aa; }
+html[data-theme="dark"] .shift-schedule-item { background: #1c1c20; border-color: #303036; }
+html[data-theme="dark"] .shift-day-chip { color: #d4d4d8; background: #27272a; border-color: #3f3f46; }
+html[data-theme="dark"] .shift-schedule-item .shift-overnight-note,
+html[data-theme="dark"] .shift-member-copy .shift-member-inactive { color: #fdba74; }
+html[data-theme="dark"] .shift-notes-panel { background: #211811; border-color: #4a2a16; border-left-color: #f97316; }
+html[data-theme="dark"] .shift-notes-panel .card-kicker,
+html[data-theme="dark"] .shift-notes-panel p,
+html[data-theme="dark"] .shift-member-count { color: #fdba74; }
+html[data-theme="dark"] .shift-member-count { background: #2a1c13; border-color: #4a2a16; }
+html[data-theme="dark"] .shift-empty-members { background: #1c1c20; border-color: #3f3f46; }
+html[data-theme="dark"] .shift-empty-members strong,
+html[data-theme="dark"] .shift-member-copy strong { color: #e4e4e7; }
+html[data-theme="dark"] .shift-assignment-list li { border-color: #303036; }
 html[data-theme="dark"] .login-divider { color: #71717a; }
 html[data-theme="dark"] .login-divider::before,
 html[data-theme="dark"] .login-divider::after { background: #3f3f46; }

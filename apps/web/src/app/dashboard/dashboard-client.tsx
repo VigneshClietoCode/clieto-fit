@@ -2608,7 +2608,6 @@ function DashboardWorkspace({
           {active === "member-shift-management" &&
             (principal.role === "ADMIN" || principal.role === "TRAINER") && (
               <MemberShiftManagementPanel
-                role={principal.role}
                 timeZone={timeZone}
                 onNotice={setNotice}
                 onError={setError}
@@ -2739,6 +2738,7 @@ function DashboardWorkspace({
         {["ADMIN", "TRAINER"].includes(principal.role) && !adminOnboardingComplete && initialAdminProfile && (
           <StaffOnboardingDialog
             initialProfile={initialAdminProfile}
+            gymCode={portal?.gym?.code ?? ""}
             role={principal.role === "TRAINER" ? "TRAINER" : "ADMIN"}
             photoPreviewUrl={profilePhotoPreviewUrl}
             onPhotoPreviewChange={setProfilePhotoPreviewUrl}
@@ -2974,6 +2974,7 @@ function GymAdminProfilePage({
 
 function StaffOnboardingDialog({
   initialProfile,
+  gymCode,
   role,
   photoPreviewUrl,
   onPhotoPreviewChange,
@@ -2981,6 +2982,7 @@ function StaffOnboardingDialog({
   onComplete,
 }: {
   initialProfile: GymAdminProfileResponse;
+  gymCode: string;
   role: "ADMIN" | "TRAINER";
   photoPreviewUrl: string | null;
   onPhotoPreviewChange: (url: string | null) => void;
@@ -3082,7 +3084,7 @@ function StaffOnboardingDialog({
           <span className="card-kicker">PERSONAL INFORMATION</span>
           <h2>Your profile</h2>
           <div className="profile-fields-grid">
-            <label className="field"><span>{role === "TRAINER" ? "Trainer ID" : "Profile ID"} <b aria-label="Required">*</b></span><input value={profile.memberId} readOnly /></label>
+            <label className="field"><span>{role === "TRAINER" ? "Trainer ID" : "Gym ID"} <b aria-label="Required">*</b></span><input value={role === "TRAINER" ? profile.memberId : gymCode} readOnly /></label>
             <label className="field"><span>Email address <b aria-label="Required">*</b></span><input type="email" value={initialProfile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.lastName ?? ""} onChange={(event) => setProfile({ ...profile, lastName: event.target.value || null })} /></label>
@@ -3746,7 +3748,7 @@ function ResourcePanel({
             )
           : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
       );
-  async function exportRecords(format: "csv" | "xlsx") {
+  async function exportRecords() {
     const headers = tableHeaders(module, role);
     const rows = filteredRecords.map((row) => {
       if (module === "members") {
@@ -3770,11 +3772,6 @@ function ResourcePanel({
     const fileName = `${module === "members" ? "members" : "trainers"}-${new Date().toISOString().slice(0, 10)}`;
     setExporting(true);
     try {
-      if (format === "csv") {
-        downloadCsv(headers, rows, `${fileName}.csv`);
-        return;
-      }
-
       const ExcelJS = await import("exceljs");
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet(module === "members" ? "Members" : "Trainers");
@@ -3928,20 +3925,10 @@ function ResourcePanel({
                 className="button button-outline"
                 type="button"
                 disabled={exporting || filteredRecords.length === 0}
-                onClick={() => void exportRecords("xlsx")}
+                onClick={() => void exportRecords()}
               >
                 {exporting ? "Preparing..." : "Download Excel"}
               </button>
-              {module !== "members" && (
-                <button
-                  className="button button-outline"
-                  type="button"
-                  disabled={exporting || filteredRecords.length === 0}
-                  onClick={() => void exportRecords("csv")}
-                >
-                  {exporting ? "Preparing..." : "Download CSV"}
-                </button>
-              )}
             </div>
           </div>
         )}
@@ -4318,12 +4305,10 @@ function MemberShiftSchedulePanel({
 }
 
 function MemberShiftManagementPanel({
-  role,
   timeZone,
   onNotice,
   onError,
 }: {
-  role: "ADMIN" | "TRAINER";
   timeZone: string;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
@@ -4337,8 +4322,8 @@ function MemberShiftManagementPanel({
   const [busy, setBusy] = useState(false);
   const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
   const shiftDialogRef = useRef<HTMLDialogElement>(null);
-  const admin = role === "ADMIN";
   const activeMembers = members.filter((member) => !member.status || member.status === "ACTIVE");
+  const allWeekdaysSelected = shiftWeekdays.every((day) => draft.weekdays.includes(day.value));
 
   useEffect(() => {
     const dialog = shiftDialogRef.current;
@@ -4385,7 +4370,7 @@ function MemberShiftManagementPanel({
             .filter((day) => draft.weekdays.includes(day)),
         },
       );
-      if (admin) setShiftDialogOpen(false);
+      setShiftDialogOpen(false);
       onNotice(editing ? "Member shift updated." : "Member shift created.");
       setDraft(emptyMemberShiftDraft);
       setEditing(null);
@@ -4407,8 +4392,7 @@ function MemberShiftManagementPanel({
       weekdays: [...shift.weekdays],
       notes: shift.notes,
     });
-    if (admin) setShiftDialogOpen(true);
-    else window.scrollTo({ top: 0, behavior: "smooth" });
+    setShiftDialogOpen(true);
   }
 
   function closeShiftDialog() {
@@ -4465,8 +4449,8 @@ function MemberShiftManagementPanel({
 
   const memberShiftFormFields = (
     <>
-      <label className="field">
-        <span>Shift name</span>
+      <label className="field field-span">
+        <span>Shift name <small className="shift-field-meta">Required</small></span>
         <input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Morning strength" />
       </label>
       <label className="field">
@@ -4477,15 +4461,27 @@ function MemberShiftManagementPanel({
         <span>End time</span>
         <input type="time" required value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} />
       </label>
-      <label className="field">
-        <span>Specific date (optional)</span>
+      <label className="field field-span">
+        <span>Specific date <small className="shift-field-meta">Optional</small></span>
         <input type="date" value={draft.scheduledDate} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value })} />
       </label>
-      <div className="field field-span">
-        <span>Repeat on (optional)</span>
+      <fieldset className="shift-repeat-field field-span">
+        <legend>Repeat on <small className="shift-field-meta">Optional</small></legend>
+        <p>Select the days this shift should repeat. Leave them unselected if it does not repeat weekly.</p>
         <div className="shift-weekday-grid">
+          <label className="shift-weekday-option shift-weekday-all">
+            <input
+              type="checkbox"
+              checked={allWeekdaysSelected}
+              onChange={(event) => setDraft({
+                ...draft,
+                weekdays: event.target.checked ? shiftWeekdays.map((day) => day.value) : [],
+              })}
+            />
+            <span>All Days</span>
+          </label>
           {shiftWeekdays.map((day) => (
-            <label className="check-field" key={day.value}>
+            <label className="shift-weekday-option" key={day.value}>
               <input
                 type="checkbox"
                 checked={draft.weekdays.includes(day.value)}
@@ -4500,9 +4496,9 @@ function MemberShiftManagementPanel({
             </label>
           ))}
         </div>
-      </div>
+      </fieldset>
       <label className="field field-span">
-        <span>Notes (optional)</span>
+        <span>Notes <small className="shift-field-meta">Optional</small></span>
         <textarea maxLength={2000} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder="Add any details for this shift." />
       </label>
     </>
@@ -4510,79 +4506,69 @@ function MemberShiftManagementPanel({
 
   return (
     <div className="shift-management-layout">
-      {admin ? (
-        <>
-          {!editing && (
-            <section className="section-card editor-card">
-              <div className="panel-title-row">
-                <div>
-                  <span className="card-kicker">MEMBER SHIFTS</span>
-                  <h2>Manage member schedules</h2>
-                  <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-                </div>
-                <button className="button button-primary" type="button" onClick={() => {
-                  setEditing(null);
-                  setDraft(emptyMemberShiftDraft);
-                  setShiftDialogOpen(true);
-                }}>
-                  Create member shift
-                </button>
-              </div>
-            </section>
-          )}
-          <dialog
-            ref={shiftDialogRef}
-            className="platform-modal-card resource-create-dialog shift-create-dialog"
-            aria-labelledby="member-shift-dialog-title"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) closeShiftDialog();
-            }}
-            onCancel={(event) => {
-              event.preventDefault();
-              closeShiftDialog();
-            }}
-          >
-            <header className="platform-modal-heading">
-              <div>
-                <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
-                <h2 id="member-shift-dialog-title">{editing ? "Update shift details" : "Set up a member shift"}</h2>
-                <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
-              </div>
-              <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close member shift form">×</button>
-            </header>
-            <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
-              {memberShiftFormFields}
-              <div className="resource-create-actions">
-                <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
-                <button className="button button-primary" disabled={busy}>
-                  {busy ? "Saving..." : editing ? "Save changes" : "Create member shift"}
-                </button>
-              </div>
-            </form>
-          </dialog>
-        </>
-      ) : (
+      {!editing && (
         <section className="section-card editor-card">
           <div className="panel-title-row">
             <div>
-              <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "CREATE A MEMBER SHIFT"}</span>
-              <h2>{editing ? "Update shift details" : "Set up a member shift"}</h2>
+              <span className="card-kicker">MEMBER SHIFTS</span>
+              <h2>Manage member schedules</h2>
               <p className="field-hint">Shift times use the gym timezone ({timeZone}).</p>
             </div>
-            {editing && (
-              <button className="text-button" type="button" onClick={() => { setEditing(null); setDraft(emptyMemberShiftDraft); }}>
-                Cancel edit
-              </button>
-            )}
-          </div>
-          <form className="editor-form" onSubmit={(event) => void saveMemberShift(event)}>
-            {memberShiftFormFields}
-            <button className="button button-primary" disabled={busy}>
-              {busy ? "Saving..." : editing ? "Save changes" : "Create shift"}
+            <button className="button button-primary" type="button" onClick={() => {
+              setEditing(null);
+              setDraft(emptyMemberShiftDraft);
+              setShiftDialogOpen(true);
+            }}>
+              Create member shift
             </button>
-          </form>
+          </div>
         </section>
       )}
+      <dialog
+        ref={shiftDialogRef}
+        className="platform-modal-card resource-create-dialog shift-create-dialog"
+        aria-labelledby="member-shift-dialog-title"
+        aria-describedby="member-shift-dialog-description"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) closeShiftDialog();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          closeShiftDialog();
+        }}
+      >
+        <header className="platform-modal-heading shift-dialog-heading">
+          <div className="shift-dialog-heading-copy">
+            <span className="shift-dialog-icon" aria-hidden="true">◷</span>
+            <div>
+              <span className="card-kicker">{editing ? "EDIT MEMBER SHIFT" : "SCHEDULE SETUP"}</span>
+              <h2 id="member-shift-dialog-title">{editing ? "Update shift details" : "Create a member shift"}</h2>
+              <p id="member-shift-dialog-description">{editing
+                ? "Update the schedule details below. Current member assignments will stay in place."
+                : "Set the timing and repeat days. You can assign members after saving."}</p>
+            </div>
+          </div>
+          <button className="platform-modal-close" type="button" onClick={closeShiftDialog} disabled={busy} aria-label="Close member shift form">×</button>
+        </header>
+        <div className="shift-timezone-banner">
+          <span className="shift-timezone-icon" aria-hidden="true">◷</span>
+          <div><strong>Gym timezone</strong><small>Shift start and end times use your gym’s local time.</small></div>
+          <span className="shift-timezone-value">{timeZone}</span>
+        </div>
+        <form className="editor-form shift-dialog-form" onSubmit={(event) => void saveMemberShift(event)}>
+          <div className="shift-form-intro field-span">
+            <span className="card-kicker">SHIFT DETAILS</span>
+            <p>Give the schedule a recognizable name and choose when it takes place.</p>
+          </div>
+          {memberShiftFormFields}
+          <div className="resource-create-actions">
+            <button className="button button-outline" type="button" onClick={closeShiftDialog} disabled={busy}>Cancel</button>
+            <button className="button button-primary" disabled={busy}>
+              {busy ? "Saving..." : editing ? "Save changes" : "Create member shift"}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       <section className="shift-list">
         {loading ? (
@@ -4597,60 +4583,120 @@ function MemberShiftManagementPanel({
           const availableMembers = activeMembers.filter((member) => !assignedIds.has(member.id));
           return (
             <section className="section-card shift-card" key={shift.id}>
-              <div className="panel-title-row">
-                <div>
-                  <span className="card-kicker">{shiftScheduleText(shift)}</span>
-                  <h2>{shift.name}</h2>
-                  {admin && <p className="field-hint">Created by: {shift.createdBy.name} · {humanize(shift.createdBy.role)}</p>}
+              <header className="shift-card-header">
+                <div className="shift-card-title">
+                  <span className="shift-card-icon" aria-hidden="true">◷</span>
+                  <div className="shift-card-title-copy">
+                    <span className="card-kicker">MEMBER SHIFT</span>
+                    <h2>{shift.name}</h2>
+                    <p>Created by <strong>{shift.createdBy.name}</strong><span> · {humanize(shift.createdBy.role)}</span></p>
+                  </div>
                 </div>
                 <div className="shift-management-actions">
                   <span className={`status-pill ${shift.active ? "status-good" : "status-muted"}`}><i />{shift.active ? "Active" : "Inactive"}</span>
                   <button className="action-button" type="button" onClick={() => editMemberShift(shift)}>Edit</button>
                   <button className="action-button" type="button" disabled={busy} onClick={() => void setMemberShiftActive(shift)}>{shift.active ? "Deactivate" : "Activate"}</button>
                 </div>
-              </div>
-              {shift.notes && <p className="shift-notes">{shift.notes}</p>}
-              <div className="shift-assignment-heading">
-                <div><span className="card-kicker">ASSIGNED MEMBERS</span><strong>{shift.assignments.length} {shift.assignments.length === 1 ? "member" : "members"}</strong></div>
-              </div>
-              <form className="shift-assignment-controls" onSubmit={(event) => { event.preventDefault(); void assignMember(shift); }}>
-                <label className="field">
-                  <span>Assign an active Member</span>
-                  <select
-                    required
-                    disabled={busy || !shift.active || availableMembers.length === 0}
-                    value={assignmentDrafts[shift.id] ?? ""}
-                    onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [shift.id]: event.target.value }))}
-                  >
-                    <option value="">{availableMembers.length ? "Select a member" : "No unassigned active members"}</option>
-                    {availableMembers.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button className="button button-outline" disabled={busy || !shift.active || availableMembers.length === 0}>
-                  {busy ? "Saving..." : "Assign member"}
-                </button>
-              </form>
-              <p className="field-hint">Each Member can have only one active member shift. Remove their current assignment before assigning another.</p>
-              {shift.assignments.length === 0 ? (
-                <p className="field-hint">No members are assigned to this shift.</p>
-              ) : (
-                <ul className="shift-assignment-list">
-                  {shift.assignments.map((assignment) => (
-                    <li key={assignment.id}>
-                      <span>
-                        <strong>{assignment.member.name}</strong>
-                        {assignment.member.memberCode && <small>{assignment.member.memberCode}</small>}
-                        {assignment.member.status !== "ACTIVE" && <small className="status-muted-text">Inactive member</small>}
-                      </span>
-                      <button className="action-button action-warn" type="button" disabled={busy} onClick={() => void removeMember(shift, assignment.member)}>Remove</button>
-                    </li>
-                  ))}
-                </ul>
+              </header>
+              <dl className="shift-schedule-grid" aria-label="Shift schedule details">
+                <div className="shift-schedule-item">
+                  <dt>TIME</dt>
+                  <dd>
+                    <span>{shift.startTime}–{shift.endTime}</span>
+                    <small>Gym time · {timeZone}</small>
+                    {shift.endTime < shift.startTime && <small className="shift-overnight-note">Ends next day</small>}
+                  </dd>
+                </div>
+                <div className="shift-schedule-item shift-days-item">
+                  <dt>WEEKLY DAYS</dt>
+                  <dd>
+                    <div className="shift-day-list">
+                      {shift.weekdays.length > 0
+                        ? shiftWeekdays
+                          .filter((day) => shift.weekdays.includes(day.value))
+                          .map((day) => <span className="shift-day-chip" key={day.value}>{day.label}</span>)
+                        : <span className="shift-day-empty">No weekly repeat</span>}
+                    </div>
+                    <small>{shift.weekdays.length === 7 ? "Every day" : shift.weekdays.length > 0 ? "Repeats weekly" : "No fixed days selected"}</small>
+                  </dd>
+                </div>
+                <div className="shift-schedule-item">
+                  <dt>SPECIFIC DATE</dt>
+                  <dd>
+                    <span>{shift.scheduledDate ? formatAttendanceDate(shift.scheduledDate) : "No date set"}</span>
+                    <small>{shift.scheduledDate ? "Gym calendar date" : "No date-specific schedule"}</small>
+                  </dd>
+                </div>
+              </dl>
+              {shift.notes && (
+                <div className="shift-notes-panel">
+                  <span className="card-kicker">SHIFT NOTES</span>
+                  <p>{shift.notes}</p>
+                </div>
               )}
+              <section className="shift-members-section" aria-label={`Members assigned to ${shift.name}`}>
+                <div className="shift-members-heading">
+                  <div>
+                    <span className="card-kicker">MEMBERS</span>
+                    <h3>Assigned members</h3>
+                  </div>
+                  <span className="shift-member-count">{shift.assignments.length} assigned</span>
+                </div>
+                <form className="shift-assignment-controls" onSubmit={(event) => { event.preventDefault(); void assignMember(shift); }}>
+                  <label className="field">
+                    <span>Add an active member</span>
+                    <select
+                      required
+                      disabled={busy || !shift.active || availableMembers.length === 0}
+                      value={assignmentDrafts[shift.id] ?? ""}
+                      onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [shift.id]: event.target.value }))}
+                    >
+                      <option value="">{!shift.active
+                        ? "Activate this shift to assign members"
+                        : availableMembers.length
+                          ? "Choose a member"
+                          : "No unassigned active members"}</option>
+                      {availableMembers.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="button button-outline" disabled={busy || !shift.active || availableMembers.length === 0}>
+                    {busy ? "Saving..." : "Assign member"}
+                  </button>
+                </form>
+                <p className="shift-assignment-hint">Members can only belong to one active shift. Remove their current assignment before assigning them here.</p>
+                {shift.assignments.length === 0 ? (
+                  <div className="shift-empty-members">
+                    <span aria-hidden="true">◎</span>
+                    <div><strong>No members assigned yet</strong><p>Choose an active member above to add them to this shift.</p></div>
+                  </div>
+                ) : (
+                  <ul className="shift-assignment-list">
+                    {shift.assignments.map((assignment) => (
+                      <li key={assignment.id}>
+                        <span className="shift-member-avatar" aria-hidden="true">{initials(assignment.member.name)}</span>
+                        <span className="shift-member-copy">
+                          <strong>{assignment.member.name}</strong>
+                          <small>{assignment.member.memberCode ? `Member ID · ${assignment.member.memberCode}` : "Member"}</small>
+                          {assignment.member.status !== "ACTIVE" && <small className="shift-member-inactive">Inactive member</small>}
+                        </span>
+                        <button
+                          className="action-button action-warn"
+                          type="button"
+                          disabled={busy}
+                          aria-label={`Remove ${assignment.member.name} from this shift`}
+                          onClick={() => void removeMember(shift, assignment.member)}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </section>
           );
         })}
