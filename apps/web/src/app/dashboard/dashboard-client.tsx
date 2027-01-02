@@ -3992,12 +3992,16 @@ function ResourcePanel({
             <div className="record-export-actions">
               <span className="record-count">{filteredRecords.length} shown</span>
               <button
-                className="button button-outline"
+                className="button record-export-excel-button"
                 type="button"
                 disabled={exporting || filteredRecords.length === 0}
+                aria-label={exporting ? "Preparing Excel export" : "Export to Excel"}
+                aria-busy={exporting}
+                title={exporting ? "Preparing Excel export" : "Export to Excel"}
                 onClick={() => void exportRecords()}
               >
-                {exporting ? "Preparing..." : "Download Excel"}
+                <Image src="/icons/excel.svg" alt="" width={36} height={36} unoptimized />
+                <span>Export</span>
               </button>
             </div>
           </div>
