@@ -28,7 +28,7 @@ function detectImage(bytes: Buffer): { extension: string; contentType: string } 
 function contentTypeFor(key: string | null): string | null {
   if (!key) return null;
   const fileName = isSafeGymAdminMediaStorageKey(key) ? key.slice(key.lastIndexOf("/") + 1) : key;
-  if (!/^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(fileName)) return null;
+  if (!/^(?:[0-9a-f-]{36}|profile_pic)\.(png|jpg|webp)$/.test(fileName)) return null;
   if (fileName.endsWith(".png")) return "image/png";
   if (fileName.endsWith(".jpg")) return "image/jpeg";
   return "image/webp";
@@ -145,9 +145,11 @@ async function uploadProfilePhoto(request: Request) {
 
     const fileName = `${randomUUID()}.${image.extension}`;
     const isGymAdmin = principal.role === "ADMIN";
-    const key = isGymAdmin
-      ? createGymAdminMediaStorageKey(principal.name, fileName)
-      : fileName;
+    let key = fileName;
+    if (isGymAdmin) {
+      if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
+      key = createGymAdminMediaStorageKey(principal.gymId, fileName);
+    }
     const area = isGymAdmin ? "profile-picture" : "member-photos";
     await storeMedia(area, key, bytes, image.contentType);
     const { profile } = await ensureMemberProfile(principal.id);
@@ -157,10 +159,12 @@ async function uploadProfilePhoto(request: Request) {
         data: { profilePhotoKey: key },
       });
     } catch (error) {
-      try {
-        await removePhoto(key);
-      } catch {
-        console.error(JSON.stringify({ event: "member_photo_upload_cleanup_failed" }));
+      if (profile.profilePhotoKey !== key) {
+        try {
+          await removePhoto(key);
+        } catch {
+          console.error(JSON.stringify({ event: "member_photo_upload_cleanup_failed" }));
+        }
       }
       throw error;
     }

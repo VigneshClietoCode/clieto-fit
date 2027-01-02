@@ -95,7 +95,7 @@ async function uploadBranding(request: Request) {
       select: { logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
-    const storageKey = createGymLogoStorageKey(principal.name, fileName);
+    const storageKey = createGymLogoStorageKey(principal.gymId, fileName);
     await storeMedia("logos", storageKey, bytes, image.contentType);
     try {
       await db.gym.update({
@@ -103,10 +103,12 @@ async function uploadBranding(request: Request) {
         data: { logoUrl: storageKey },
       });
     } catch (error) {
-      try {
-        await removeFile(storageKey);
-      } catch {
-        console.error(JSON.stringify({ event: "branding_upload_cleanup_failed" }));
+      if (gym.logoUrl !== storageKey) {
+        try {
+          await removeFile(storageKey);
+        } catch {
+          console.error(JSON.stringify({ event: "branding_upload_cleanup_failed" }));
+        }
       }
       throw error;
     }

@@ -1803,7 +1803,7 @@ export default function DashboardClient({ platformAdminRoute = false }: { platfo
       } catch (requestError) {
         if (!active) return;
         if (requestError instanceof ApiRequestError && requestError.status === 401) {
-          router.replace("/login");
+          window.location.replace("/login");
           return;
         }
         setError(
@@ -6013,7 +6013,8 @@ function GymSettings({
     finally { setWorking(false); }
   }
   async function upload(event: FormEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     setWorking(true);
     setMessage("");
@@ -6025,7 +6026,7 @@ function GymSettings({
       onLogoPreviewChange(null);
       URL.revokeObjectURL(previewUrl);
       setWorking(false);
-      event.currentTarget.value = "";
+      input.value = "";
     }
   }
   return (

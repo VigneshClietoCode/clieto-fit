@@ -1,7 +1,11 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isSafeGymAdminMediaStorageKey, logoDirectory } from "@/lib/branding-storage";
+import {
+  isGymScopedMediaStorageKey,
+  isSafeGymAdminMediaStorageKey,
+  logoDirectory,
+} from "@/lib/branding-storage";
 import { memberPhotoDirectory } from "@/lib/member-photo-storage";
 
 type MediaArea = "logos" | "member-photos" | "profile-picture";
@@ -56,6 +60,12 @@ function getBucket(): MediaBucket {
 
 export function getR2MediaStorageKeys(area: MediaArea, key: string): string[] {
   const legacyKey = `${area}/${key}`;
+  if (
+    (area === "logos" || area === "profile-picture") &&
+    isGymScopedMediaStorageKey(area, key)
+  ) {
+    return [key];
+  }
   if ((area === "logos" || area === "profile-picture") && isSafeGymAdminMediaStorageKey(key)) {
     const separator = key.indexOf("/");
     const adminFolder = key.slice(0, separator);
@@ -82,7 +92,11 @@ export async function storeMedia(
   const directory = getAreaDirectory(area);
   const filePath = path.join(directory, key);
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, bytes, { flag: "wx", mode: 0o600 });
+  const flag =
+    (area === "logos" || area === "profile-picture") && isGymScopedMediaStorageKey(area, key)
+      ? "w"
+      : "wx";
+  await writeFile(filePath, bytes, { flag, mode: 0o600 });
 }
 
 export async function readStoredMedia(
