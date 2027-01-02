@@ -2,6 +2,7 @@ import { handleApiError, requirePrincipal } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { billingMonthForTimeZone, isPaymentFullyPaid, localDateForTimeZone } from "@/lib/policies";
 import { latestSubscriptionPerMember, subscriptionExpiryDate } from "@/lib/subscriptions";
+import { gymLogoDeliveryUrl } from "@/lib/branding-storage";
 import { NextResponse } from "next/server";
 import {
   DISABLED_ROLE_MENUS_SETTING,
@@ -102,7 +103,7 @@ async function getPortal() {
         : null;
       return NextResponse.json({
         user: principal,
-        gym,
+        gym: { ...gym, logoUrl: gymLogoDeliveryUrl(gym.id, gym.logoUrl) },
         subscription: subscription
           ? { status: subscription.status, planName: subscription.plan.name, expiresAt }
           : null,

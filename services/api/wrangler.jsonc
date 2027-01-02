@@ -38,6 +38,5 @@
     "APP_URL": "https://clietofit.clietocode.com",
     "RESEND_FROM_EMAIL":"vignesh@clietocode.com",
     "R2_BUCKET_NAME": "clietofit-media",
-    "RESEND_API_KEY": "re_5jwNqj7H_NVoNW5g4jJA4s9RLVpz8kAvN"
   },
 }

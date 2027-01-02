@@ -7,6 +7,7 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { gymLogoDeliveryUrl } from "@/lib/branding-storage";
 import { NextResponse } from "next/server";
 
 async function getGym() {
@@ -19,7 +20,9 @@ async function getGym() {
       select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
     if (!gym) throw new ApiError("Gym not found.", 404);
-    return NextResponse.json({ gym });
+    return NextResponse.json({
+      gym: { ...gym, logoUrl: gymLogoDeliveryUrl(gym.id, gym.logoUrl) },
+    });
   } catch (error) {
     return handleApiError(error);
   }
@@ -48,7 +51,9 @@ async function updateGym(request: Request) {
       data: input,
       select: { id: true, name: true, code: true, slug: true, timezone: true, logoUrl: true },
     });
-    return NextResponse.json({ gym });
+    return NextResponse.json({
+      gym: { ...gym, logoUrl: gymLogoDeliveryUrl(gym.id, gym.logoUrl) },
+    });
   } catch (error) {
     return handleApiError(error);
   }

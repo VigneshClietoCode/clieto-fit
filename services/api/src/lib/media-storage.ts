@@ -3,20 +3,39 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   isGymScopedMediaStorageKey,
+  isSafeGymProfileImageStorageKey,
   isSafeGymAdminMediaStorageKey,
   logoDirectory,
 } from "@/lib/branding-storage";
 import { memberPhotoDirectory } from "@/lib/member-photo-storage";
 
-type MediaArea = "logos" | "member-photos" | "profile-picture";
+export type MediaArea = "logos" | "member-photos" | "profile-picture" | "gym-profile-images";
+
+export class MediaStorageConflictError extends Error {
+  constructor() {
+    super("An image with that filename already exists. Choose a different filename.");
+    this.name = "MediaStorageConflictError";
+  }
+}
 
 type StoredObject = {
+  etag: string;
   arrayBuffer(): Promise<ArrayBuffer>;
 };
 
-type MediaBucket = {
+type StoredObjectMetadata = Pick<StoredObject, "etag">;
+
+export type MediaBucket = {
   get(key: string): Promise<StoredObject | null>;
-  put(key: string, value: Uint8Array, options: { httpMetadata: { contentType: string } }): Promise<unknown>;
+  head(key: string): Promise<StoredObjectMetadata | null>;
+  put(
+    key: string,
+    value: Uint8Array,
+    options: {
+      httpMetadata: { contentType: string };
+      onlyIf: { etagMatches?: string; etagDoesNotMatch?: string };
+    },
+  ): Promise<StoredObjectMetadata | null>;
   delete(key: string): Promise<void>;
 };
 
@@ -58,14 +77,33 @@ function getBucket(): MediaBucket {
   return bucket;
 }
 
+export async function putR2MediaObject(
+  bucket: MediaBucket,
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+  replaceExisting = false,
+): Promise<void> {
+  const existing = await bucket.head(key);
+  if (existing && !replaceExisting) throw new MediaStorageConflictError();
+  const result = await bucket.put(key, bytes, {
+    httpMetadata: { contentType },
+    onlyIf: existing
+      ? { etagMatches: existing.etag }
+      : { etagDoesNotMatch: "*" },
+  });
+  if (!result) throw new MediaStorageConflictError();
+}
+
 export function getR2MediaStorageKeys(area: MediaArea, key: string): string[] {
-  const legacyKey = `${area}/${key}`;
-  if (
-    (area === "logos" || area === "profile-picture") &&
-    isGymScopedMediaStorageKey(area, key)
-  ) {
+  if (area === "gym-profile-images") {
+    return isSafeGymProfileImageStorageKey(key) ? [key] : [];
+  }
+  if (area === "logos" && isGymScopedMediaStorageKey("logos", key)) return [key];
+  if (area === "profile-picture" && isGymScopedMediaStorageKey("profile-picture", key)) {
     return [key];
   }
+  const legacyKey = `${area}/${key}`;
   if ((area === "logos" || area === "profile-picture") && isSafeGymAdminMediaStorageKey(key)) {
     const separator = key.indexOf("/");
     const adminFolder = key.slice(0, separator);
@@ -82,21 +120,34 @@ export async function storeMedia(
   key: string,
   bytes: Uint8Array,
   contentType: string,
+  options: { replaceExisting?: boolean } = {},
 ): Promise<void> {
   if (isCloudflareWorker()) {
     const [storageKey] = getR2MediaStorageKeys(area, key);
-    await getBucket().put(storageKey, bytes, { httpMetadata: { contentType } });
+    if (!storageKey) throw new Error("Invalid image storage key.");
+    await putR2MediaObject(getBucket(), storageKey, bytes, contentType, options.replaceExisting);
     return;
   }
 
   const directory = getAreaDirectory(area);
   const filePath = path.join(directory, key);
   await mkdir(path.dirname(filePath), { recursive: true });
-  const flag =
-    (area === "logos" || area === "profile-picture") && isGymScopedMediaStorageKey(area, key)
-      ? "w"
-      : "wx";
-  await writeFile(filePath, bytes, { flag, mode: 0o600 });
+  try {
+    await writeFile(filePath, bytes, {
+      flag: options.replaceExisting ? "w" : "wx",
+      mode: 0o600,
+    });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "EEXIST"
+    ) {
+      throw new MediaStorageConflictError();
+    }
+    throw error;
+  }
 }
 
 export async function readStoredMedia(
