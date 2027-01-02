@@ -68,9 +68,11 @@ async function recordOfflinePayment(request: Request) {
         subscription.plan.promotionalAmountMinor ?? subscription.plan.amountMinor,
         subscription.plan.joiningFeeMinor,
         subscription.plan.taxPercentMinor,
+        0,
+        subscription.plan.personalTrainingIncluded ? subscription.plan.personalTrainingFeeMinor : 0,
       );
       if (input.amountMinor !== charge.subtotalMinor || input.taxMinor !== charge.taxMinor) {
-        throw new ApiError("Payment must match the assigned plan price, joining fee, and tax.", 400);
+        throw new ApiError("Payment must match the assigned plan price, joining fee, Personal Training charges, and tax.", 400);
       }
     }
     const now = new Date();

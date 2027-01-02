@@ -4,6 +4,7 @@ import {
   FITNESS_GOALS,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
   PROFILE_SCREENING_STATUSES,
+  isAdultDateOfBirth,
   type DoctorClearanceStatus,
   type FitnessGoal,
   type MemberProfileResponse,
@@ -28,15 +29,16 @@ function isValidDateOfBirth(value: string): boolean {
     value <= localDateForTimeZone(new Date(), DEFAULT_TIME_ZONE);
 }
 
-const dateOfBirthSchema = z.string()
+const adultDateOfBirthSchema = z.string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
   .refine(isValidDateOfBirth, "Date of birth cannot be in the future.")
-  .nullable()
-  .optional();
+  .refine(
+    (value) => isAdultDateOfBirth(value, new Date(), DEFAULT_TIME_ZONE),
+    "Date of birth must indicate an age of at least 18 years.",
+  );
 
-const requiredDateOfBirthSchema = z.string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date of birth.")
-  .refine(isValidDateOfBirth, "Date of birth cannot be in the future.");
+const dateOfBirthSchema = adultDateOfBirthSchema.nullable().optional();
+const requiredDateOfBirthSchema = adultDateOfBirthSchema;
 
 const optionalMeasurement = (max: number) =>
   z.number().finite().positive().max(max).nullable().optional();

@@ -9,6 +9,8 @@ import { ROLE_MENUS, roleMenuKey, type ManagedRole } from "@clieto-fit/shared/ro
 import {
   DOCTOR_CLEARANCE_STATUSES,
   FITNESS_GOALS,
+  isAdultDateOfBirth,
+  latestAdultDateOfBirth,
   type GymAdminProfileResponse,
   MEMBER_PROFILE_DECLARATION_STEP_INDEX,
   MEMBER_PROFILE_ONBOARDING_SECTIONS,
@@ -263,6 +265,8 @@ type Row = {
       amountMinor: number;
       promotionalAmountMinor: number | null;
       joiningFeeMinor: number;
+      personalTrainingIncluded: boolean;
+      personalTrainingFeeMinor: number;
       taxPercentMinor: number;
       currency: string;
     };
@@ -811,6 +815,7 @@ function SubscriptionPanel({
     durationDays: "30",
     amount: "",
     joiningFee: "0",
+    personalTrainingFee: "",
     services: "",
     accessType: "FULL_ACCESS",
     gymAccessTiming: "ALL_DAY",
@@ -1001,6 +1006,10 @@ function SubscriptionPanel({
       onError("Select at least one day for weekly access.");
       return;
     }
+    if (membershipPlanDraft.personalTrainingIncluded && !membershipPlanDraft.personalTrainingFee.trim()) {
+      onError("Enter the Personal Training (PT) charges.");
+      return;
+    }
     setBusy(true);
     onError("");
     const updating = editingMembershipPlanId !== null;
@@ -1015,6 +1024,10 @@ function SubscriptionPanel({
           durationDays: Number(membershipPlanDraft.durationDays),
           amountMinor: Math.round(Number(membershipPlanDraft.amount) * 100),
           joiningFeeMinor: Math.round(Number(membershipPlanDraft.joiningFee) * 100),
+          personalTrainingIncluded: membershipPlanDraft.personalTrainingIncluded,
+          personalTrainingFeeMinor: membershipPlanDraft.personalTrainingIncluded
+            ? Math.round(Number(membershipPlanDraft.personalTrainingFee) * 100)
+            : 0,
           currency: "INR",
           includedServices: membershipPlanDraft.services
             .split(/\r?\n|,/)
@@ -1024,7 +1037,6 @@ function SubscriptionPanel({
           gymAccessTiming: membershipPlanDraft.gymAccessTiming,
           weeklyAccess: membershipPlanDraft.weeklyAccess,
           accessDays: membershipPlanDraft.weeklyAccess === "SELECTED_DAYS" ? membershipPlanDraft.accessDays : [],
-          personalTrainingIncluded: membershipPlanDraft.personalTrainingIncluded,
           groupClassesIncluded: membershipPlanDraft.groupClassesIncluded,
           lockerAccessIncluded: membershipPlanDraft.lockerAccessIncluded,
           renewalPolicy: membershipPlanDraft.renewalPolicy,
@@ -1038,6 +1050,7 @@ function SubscriptionPanel({
         durationDays: "30",
         amount: "",
         joiningFee: "0",
+        personalTrainingFee: "",
         services: "",
         accessType: "FULL_ACCESS",
         gymAccessTiming: "ALL_DAY",
@@ -1075,6 +1088,7 @@ function SubscriptionPanel({
       durationDays: "30",
       amount: "",
       joiningFee: "0",
+      personalTrainingFee: "",
       services: "",
       accessType: "FULL_ACCESS",
       gymAccessTiming: "ALL_DAY",
@@ -1099,6 +1113,7 @@ function SubscriptionPanel({
       durationDays: String(plan.durationDays ?? 30),
       amount: (Number(plan.amountMinor ?? 0) / 100).toFixed(2),
       joiningFee: (Number(plan.joiningFeeMinor ?? 0) / 100).toFixed(2),
+      personalTrainingFee: (Number(plan.personalTrainingFeeMinor ?? 0) / 100).toFixed(2),
       services: Array.isArray(plan.includedServices)
         ? plan.includedServices.filter((service): service is string => typeof service === "string").join("\n")
         : "",
@@ -1163,7 +1178,9 @@ function SubscriptionPanel({
         ...(clientAssignment.recordOfflinePayment
           ? {
               offlinePayment: {
-                amountMinor: Number(plan.promotionalAmountMinor ?? plan.amountMinor) + Number(plan.joiningFeeMinor ?? 0),
+                amountMinor: Number(plan.promotionalAmountMinor ?? plan.amountMinor)
+                  + Number(plan.joiningFeeMinor ?? 0)
+                  + (plan.personalTrainingIncluded === true ? Number(plan.personalTrainingFeeMinor ?? 0) : 0),
                 paymentMethod: clientAssignment.paymentMethod,
                 reference: clientAssignment.reference.trim(),
               },
@@ -1205,6 +1222,15 @@ function SubscriptionPanel({
     : module === "my-subscription" && data?.currentSubscription && typeof data.currentSubscription === "object"
       ? [data.currentSubscription as Record<string, unknown>]
       : [];
+  const amountToMinor = (value: string) => {
+    const amount = Number(value);
+    return Number.isFinite(amount) ? Math.max(0, Math.round(amount * 100)) : 0;
+  };
+  const membershipPlanTotalMinor = amountToMinor(membershipPlanDraft.amount)
+    + amountToMinor(membershipPlanDraft.joiningFee)
+    + (membershipPlanDraft.personalTrainingIncluded
+      ? amountToMinor(membershipPlanDraft.personalTrainingFee)
+      : 0);
   const gymSubscription = data?.subscription && typeof data.subscription === "object"
     ? data.subscription as Record<string, unknown>
     : null;
@@ -1380,6 +1406,29 @@ function SubscriptionPanel({
               <label className="field membership-plan-compact-field"><span>Duration (days)</span><input type="number" min="1" max="3650" value={membershipPlanDraft.durationDays} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, durationDays: event.target.value })} required /></label>
               <label className="field membership-plan-compact-field"><span>Membership price (₹) *</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.amount} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, amount: event.target.value })} required /></label>
               <label className="field membership-plan-compact-field"><span>Joining fee (₹)</span><input type="number" min="0" step="0.01" value={membershipPlanDraft.joiningFee} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, joiningFee: event.target.value })} /></label>
+              <div className="membership-plan-pt-row field-span">
+                <label className="check-field membership-plan-pt-checkbox">
+                  <input type="checkbox" checked={membershipPlanDraft.personalTrainingIncluded} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, personalTrainingIncluded: event.target.checked })} />
+                  <span>Personal Training (PT)</span>
+                </label>
+                {membershipPlanDraft.personalTrainingIncluded && (
+                  <label className="field membership-plan-pt-fee">
+                    <span>PT charges (₹)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={membershipPlanDraft.personalTrainingFee}
+                      onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, personalTrainingFee: event.target.value })}
+                      required
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="membership-plan-total-preview field-span" aria-live="polite">
+                <span>Total membership amount</span>
+                <strong>{moneyInr(membershipPlanTotalMinor)}</strong>
+              </div>
               <label className="field membership-plan-compact-field"><span>Renewal policy</span><select value={membershipPlanDraft.renewalPolicy} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, renewalPolicy: event.target.value })}><option value="MANUAL">Manual renewal</option><option value="AUTO">Automatic renewal</option></select></label>
               <label className="field field-span"><span>Description</span><textarea value={membershipPlanDraft.description} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, description: event.target.value })} maxLength={4000} /></label>
               <label className="field field-span"><span>Other included services (comma or newline separated)</span><textarea value={membershipPlanDraft.services} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, services: event.target.value })} maxLength={4000} placeholder="Sauna access, nutrition consultation" /></label>
@@ -1435,10 +1484,6 @@ function SubscriptionPanel({
                     <legend>Included benefits</legend>
                     <div className="membership-plan-benefits-grid">
                       <label className="check-field">
-                        <input type="checkbox" checked={membershipPlanDraft.personalTrainingIncluded} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, personalTrainingIncluded: event.target.checked })} />
-                        <span>Personal training</span>
-                      </label>
-                      <label className="check-field">
                         <input type="checkbox" checked={membershipPlanDraft.groupClassesIncluded} onChange={(event) => setMembershipPlanDraft({ ...membershipPlanDraft, groupClassesIncluded: event.target.checked })} />
                         <span>Group classes</span>
                       </label>
@@ -1474,7 +1519,7 @@ function SubscriptionPanel({
             </select></label>
             <label className="field"><span>Membership plan</span><select value={clientAssignment.planId} onChange={(event) => setClientAssignment({ ...clientAssignment, planId: event.target.value })} required>
               <option value="">Select an active plan</option>
-              {(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))} membership + {moneyInr(Number(plan.joiningFeeMinor ?? 0))} joining</option>)}
+              {(Array.isArray(data?.plans) ? data.plans as Array<Record<string, unknown>> : []).filter((plan) => plan.active).map((plan) => <option key={String(plan.id)} value={String(plan.id)}>{String(plan.name)} · {moneyInr(Number(plan.promotionalAmountMinor ?? plan.amountMinor))} membership + {moneyInr(Number(plan.joiningFeeMinor ?? 0))} joining{plan.personalTrainingIncluded === true ? ` + ${moneyInr(Number(plan.personalTrainingFeeMinor ?? 0))} PT` : ""}</option>)}
             </select></label>
             <label className="check-field field-span"><input type="checkbox" checked={clientAssignment.recordOfflinePayment} onChange={(event) => setClientAssignment({ ...clientAssignment, recordOfflinePayment: event.target.checked })} /><span>Record an offline payment now (activates this membership)</span></label>
             {clientAssignment.recordOfflinePayment && (
@@ -1555,6 +1600,7 @@ function SubscriptionPanel({
                   <dl className="member-membership-total">
                     <div><dt>Membership price</dt><dd>{moneyInr(pricing.membershipPriceMinor)}</dd></div>
                     {pricing.joiningFeeMinor > 0 && <div><dt>Joining fee (one-time)</dt><dd>{moneyInr(pricing.joiningFeeMinor)}</dd></div>}
+                    {pricing.personalTrainingIncluded && <div><dt>Personal Training (PT)</dt><dd>{moneyInr(pricing.personalTrainingFeeMinor)}</dd></div>}
                     {pricing.taxMinor > 0 && <div><dt>Tax</dt><dd>{moneyInr(pricing.taxMinor)}</dd></div>}
                     <div className="member-membership-total-due"><dt>Total payable</dt><dd>{moneyInr(pricing.totalMinor)}</dd></div>
                   </dl>
@@ -1598,6 +1644,8 @@ function SubscriptionPanel({
                           <strong className="cell-title">{moneyInr(amountMinor)}</strong>
                           <small>Membership price</small>
                           <small>Joining fee (one-time): {moneyInr(membershipPricing?.joiningFeeMinor ?? Number(row.joiningFeeMinor ?? 0))}</small>
+                          {membershipPricing?.personalTrainingIncluded && <small>Personal Training (PT): {moneyInr(membershipPricing.personalTrainingFeeMinor)}</small>}
+                          <small>Total before tax: {moneyInr(membershipPricing?.subtotalMinor ?? amountMinor)}</small>
                         </td>
                       ) : (
                         <td className="amount-cell">{amountMinor > 0 ? moneyInr(amountMinor) : "—"}</td>
@@ -2187,6 +2235,13 @@ function DashboardWorkspace({
     event.preventDefault();
     const resource = moduleForResource(active);
     if (!resource || saveRecordInProgress.current) return false;
+    if (
+      ((active === "members" && (!editing || principal.role === "ADMIN")) || active === "trainer-management") &&
+      !draft.phone?.trim()
+    ) {
+      setError("Contact number is required.");
+      return false;
+    }
     saveRecordInProgress.current = true;
     setBusy(true);
     setError("");
@@ -2219,7 +2274,7 @@ function DashboardWorkspace({
       setEditing(null);
       setDraft({});
       await Promise.all([loadRecords(active), loadPortal()]);
-      if (["members", "trainer-management"].includes(active) && response.record?.id) {
+      if (!editing && ["members", "trainer-management"].includes(active) && response.record?.id) {
         if (response.emailSent === false) {
           setNotice("");
           const accountType = active === "members" ? "member" : "Trainer";
@@ -2530,6 +2585,12 @@ function DashboardWorkspace({
                 Trainer attendance
               </button>
             </div>
+          )}
+          {principal.role === "ADMIN" && active === "attendance" && adminAttendanceView === "members" && (
+            <AdminMemberAttendancePanel
+              members={memberOptions}
+              onRefresh={refreshMemberAttendance}
+            />
           )}
           {principal.role === "ADMIN" && active === "attendance-qr" && (
             <AttendanceQrManagement gymName={portal?.gym?.name ?? principal.gymName ?? "Your gym"} logoUrl={portal?.gym?.logoUrl ?? null} />
@@ -2910,8 +2971,8 @@ function GymAdminProfilePage({
             <label className="field"><span>Email address</span><input type="email" value={profile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.profile.firstName} onChange={(event) => updateField("firstName", event.target.value)} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.profile.lastName ?? ""} onChange={(event) => updateField("lastName", event.target.value || null)} /></label>
-            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
-            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.profile.gender ?? ""} onChange={(event) => updateField("gender", event.target.value || null)}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Date of birth (must be 18 or older) <b aria-label="Required">*</b></span><input required type="date" max={latestAdultDateOfBirth(new Date(), DEFAULT_TIME_ZONE)} value={profile.profile.dateOfBirth ?? ""} onChange={(event) => updateField("dateOfBirth", event.target.value || null)} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.profile.gender ?? ""} onChange={(event) => updateField("gender", event.target.value || null)}><option value="">Select gender</option><option value="MALE">Male</option><option value="FEMALE">Female</option></select></label>
             <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
             <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.profile.bloodGroup ?? ""} onChange={(event) => updateField("bloodGroup", event.target.value || null)} /></label>
             <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.profile.occupation ?? ""} onChange={(event) => updateField("occupation", event.target.value || null)} /></label>
@@ -2989,11 +3050,17 @@ function StaffOnboardingDialog({
   onPhotoUpdated: (profile: GymAdminProfileResponse) => void;
   onComplete: (profile: GymAdminProfileResponse) => void;
 }) {
+  const dateOfBirthError = "Date of birth must be valid and at least 18 years old.";
   const [profile, setProfile] = useState(initialProfile.profile);
   const [mobileNumber, setMobileNumber] = useState(initialProfile.mobileNumber ?? "");
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
-  const [formError, setFormError] = useState("");
+  const [formError, setFormError] = useState(() =>
+    initialProfile.profile.dateOfBirth &&
+      !isAdultDateOfBirth(initialProfile.profile.dateOfBirth, new Date(), DEFAULT_TIME_ZONE)
+      ? dateOfBirthError
+      : "",
+  );
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -3037,6 +3104,10 @@ function StaffOnboardingDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!isAdultDateOfBirth(profile.dateOfBirth ?? "", new Date(), DEFAULT_TIME_ZONE)) {
+      setFormError(dateOfBirthError);
+      return;
+    }
     setBusy(true);
     setFormError("");
     try {
@@ -3088,8 +3159,14 @@ function StaffOnboardingDialog({
             <label className="field"><span>Email address <b aria-label="Required">*</b></span><input type="email" value={initialProfile.email} readOnly /></label>
             <label className="field"><span>First name <b aria-label="Required">*</b></span><input required maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
             <label className="field"><span>Last name (optional)</span><input maxLength={100} value={profile.lastName ?? ""} onChange={(event) => setProfile({ ...profile, lastName: event.target.value || null })} /></label>
-            <label className="field"><span>Date of birth <b aria-label="Required">*</b></span><input required type="date" max={calendarDateForTimeZone(new Date(), DEFAULT_TIME_ZONE)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
-            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value || null })}><option value="">Select gender</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+            <label className="field"><span>Date of birth (must be 18 or older) <b aria-label="Required">*</b></span><input required type="date" max={latestAdultDateOfBirth(new Date(), DEFAULT_TIME_ZONE)} value={profile.dateOfBirth ?? ""} onChange={(event) => {
+              const dateOfBirth = event.target.value || null;
+              setProfile({ ...profile, dateOfBirth });
+              setFormError((currentError) => dateOfBirth && !isAdultDateOfBirth(dateOfBirth, new Date(), DEFAULT_TIME_ZONE)
+                ? dateOfBirthError
+                : currentError === dateOfBirthError ? "" : currentError);
+            }} onInvalid={() => setFormError(dateOfBirthError)} /></label>
+            <label className="field"><span>Gender <b aria-label="Required">*</b></span><select required value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: event.target.value || null })}><option value="">Select gender</option><option value="MALE">Male</option><option value="FEMALE">Female</option></select></label>
             <label className="field"><span>Mobile number <b aria-label="Required">*</b></span><input required type="tel" autoComplete="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} /></label>
             <label className="field"><span>Blood group <b aria-label="Required">*</b></span><input required maxLength={8} value={profile.bloodGroup ?? ""} onChange={(event) => setProfile({ ...profile, bloodGroup: event.target.value || null })} /></label>
             <label className="field"><span>Occupation (optional)</span><input maxLength={100} value={profile.occupation ?? ""} onChange={(event) => setProfile({ ...profile, occupation: event.target.value || null })} /></label>
@@ -3742,8 +3819,6 @@ function ResourcePanel({
               row.name,
               row.memberCode,
               row.email,
-              row.fee?.name,
-              row.fee ? money(row.fee.amountCents) : undefined,
               row.status,
             )
           : matchesSearch(search, row.name, row.trainerCode, row.email, row.phone, row.status),
@@ -3752,14 +3827,17 @@ function ResourcePanel({
     const headers = tableHeaders(module, role);
     const rows = filteredRecords.map((row) => {
       if (module === "members") {
-        const fee = fees.find((option) => option.id === row.feeId);
-        return [
+        const memberValues = [
           row.name ?? "Member",
           row.memberCode ?? "—",
           row.email ?? "",
-          fee ? `${fee.name} · ${money(fee.amountCents)}` : "No fee",
-          humanize(row.status ?? "—"),
         ];
+        if (role !== "ADMIN") {
+          const fee = fees.find((option) => option.id === row.feeId);
+          memberValues.push(fee ? `${fee.name} · ${money(fee.amountCents)}` : "No fee");
+        }
+        memberValues.push(humanize(row.status ?? "—"));
+        return memberValues;
       }
       return [
         row.name ?? "Trainer",
@@ -3797,21 +3875,6 @@ function ResourcePanel({
   const canManage = admin || (role === "TRAINER" && ["training", "diets"].includes(module));
   const canDownloadReceipt = module === "payments" && (admin || role === "USER");
   const canCreate = canManage || (role === "TRAINER" && module === "members");
-  const attendanceTotals = module === "attendance" && admin
-    ? {
-        visits: records.length,
-        members: new Set(records.map((row) => row.user?.id).filter(Boolean)).size,
-        present: records.filter((row) => !row.checkedOutAt).length,
-        averageMinutes: Math.round(
-          records
-            .filter((row) => typeof row.durationMinutes === "number")
-            .reduce((total, row) => total + (row.durationMinutes ?? 0), 0) /
-            Math.max(1, records.filter((row) => typeof row.durationMinutes === "number").length),
-        ),
-        qrVisits: records.filter((row) => row.attendanceMethod === "STATIC_QR").length,
-        manualVisits: records.filter((row) => row.attendanceMethod === "MANUAL").length,
-      }
-    : null;
   const emptyText: Record<string, string> = {
     members: "Your member list is ready for its first name.",
     "trainer-management": "Add a trainer to manage training at your gym.",
@@ -3873,16 +3936,6 @@ function ResourcePanel({
             </div>
           </form>
           <small className="field-hint">Attendance dates follow your gym’s local timezone.</small>
-        </section>
-      )}
-      {attendanceTotals && (
-        <section className="attendance-summary-grid" aria-label="Attendance summary for the selected dates">
-          <div className="section-card attendance-summary-card"><span>Visits</span><strong>{attendanceTotals.visits}</strong></div>
-          <div className="section-card attendance-summary-card"><span>Unique members</span><strong>{attendanceTotals.members}</strong></div>
-          <div className="section-card attendance-summary-card"><span>Currently checked in</span><strong>{attendanceTotals.present}</strong></div>
-          <div className="section-card attendance-summary-card"><span>Average completed visit</span><strong>{attendanceTotals.averageMinutes} min</strong></div>
-          <div className="section-card attendance-summary-card"><span>Static QR visits</span><strong>{attendanceTotals.qrVisits}</strong></div>
-          <div className="section-card attendance-summary-card"><span>Manual visits</span><strong>{attendanceTotals.manualVisits}</strong></div>
         </section>
       )}
       {module === "payments" && role === "ADMIN" && (
@@ -3975,7 +4028,7 @@ function ResourcePanel({
               <tbody>
                 {filteredRecords.map((row) => (
                   <tr key={row.id}>
-                    {tableCells(module, row, role, fees, onUpdate, timeZone)}
+                    {tableCells(module, row, role, onUpdate, timeZone)}
                     {(canManage || canDownloadReceipt) && <td className="row-actions">
                       {module !== "attendance" && module !== "payments" && <button className="action-button" onClick={() => onEdit(row)}>Edit</button>}
                       {module === "members" && <button className={`action-button ${row.status === "ACTIVE" ? "action-warn" : ""}`} onClick={() => onUpdate(resource, row.id, { status: row.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" })}>{row.status === "ACTIVE" ? "Suspend" : "Reactivate"}</button>}
@@ -4738,6 +4791,93 @@ function formatAttendanceDuration(totalMinutes: number): string {
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 }
 
+function AdminMemberAttendancePanel({
+  members,
+  onRefresh,
+}: {
+  members: Row[];
+  onRefresh: () => Promise<void>;
+}) {
+  const activeMembers = useMemo(
+    () => members.filter((member) => member.status === "ACTIVE"),
+    [members],
+  );
+  const [manualAttendanceEnabled, setManualAttendanceEnabled] = useState<boolean | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ settings: { manualAttendanceEnabled: boolean } }>("/api/attendance/settings")
+      .then(({ settings }) => {
+        if (active) setManualAttendanceEnabled(settings.manualAttendanceEnabled);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : "Unable to load attendance settings.");
+        }
+      });
+    return () => { active = false; };
+  }, []);
+
+  async function recordMemberCheckIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedMemberId) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      await apiRequest("/api/attendance/manual", "POST", {
+        action: "check-in",
+        memberId: selectedMemberId,
+      }, { "Idempotency-Key": crypto.randomUUID() });
+      const memberName = activeMembers.find((member) => member.id === selectedMemberId)?.name ?? "Member";
+      setSelectedMemberId("");
+      setNotice(`${memberName} checked in.`);
+      await onRefresh();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to record member check-in.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="resource-layout">
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+      <section className="section-card editor-card">
+        <div className="panel-title-row">
+          <div><span className="card-kicker">ADD TO YOUR GYM</span><h2>Record a member check-in</h2></div>
+        </div>
+        {manualAttendanceEnabled === false && <p className="muted">Manual check-in is disabled. Members can use QR check-in if it is enabled in Attendance settings.</p>}
+        {activeMembers.length === 0 ? (
+          <div className="empty-state"><strong>No active members available</strong><p>Create or reactivate a member account before recording attendance.</p></div>
+        ) : (
+          <form className="editor-form" onSubmit={(event) => void recordMemberCheckIn(event)}>
+            <label className="field field-span">
+              <span>Member <b aria-label="Required">*</b></span>
+              <select required value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)}>
+                <option value="">Choose a member</option>
+                {activeMembers.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name ?? member.email ?? "Member"}{member.memberCode ? ` · ${member.memberCode}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-primary" disabled={busy || !selectedMemberId || manualAttendanceEnabled !== true}>
+              {busy ? "Recording check-in..." : "Record check-in"}
+            </button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function AdminTrainerAttendancePanel({ principal, trainers }: { principal: Principal; trainers: Row[] }) {
   const timeZone = principal.gymTimezone ?? DEFAULT_TIME_ZONE;
   const today = attendanceDateForTimeZone(timeZone);
@@ -5409,7 +5549,11 @@ function editorFields(
     ? Math.max(
         0,
         selectedSubscription.plan.promotionalAmountMinor ?? selectedSubscription.plan.amountMinor,
-      ) + selectedSubscription.plan.joiningFeeMinor
+      )
+      + selectedSubscription.plan.joiningFeeMinor
+      + (selectedSubscription.plan.personalTrainingIncluded
+        ? selectedSubscription.plan.personalTrainingFeeMinor
+        : 0)
     : 0;
   const planExpectedAmount = selectedSubscription
     ? planSubtotal + Math.round(planSubtotal * selectedSubscription.plan.taxPercentMinor / 100000)
@@ -5472,16 +5616,33 @@ function editorFields(
     if (!editing) {
       fields.push(input("name", "Full name", { placeholder: "e.g. Maya Chen" }));
       fields.push(input("email", "Email address", { type: "email", placeholder: "maya@example.com" }));
-      fields.push(input("phone", "Contact number (optional)", { type: "tel", placeholder: "+1 555 123 4567", required: false, autoComplete: "tel" }));
-      fields.push(input("password", "Temporary password", { type: "password", minLength: 12, placeholder: "At least 12 characters", autoComplete: "new-password" }));
+    } else if (role === "ADMIN") {
+      fields.push(input("name", "Full name", { placeholder: "e.g. Maya Chen" }));
+      fields.push(input("email", "Email address", { type: "email", placeholder: "maya@example.com" }));
     }
-    fields.push(
-      <label className="field" key="feeId"><span>Membership fee</span><select value={draft.feeId ?? ""} onChange={(event) => onField("feeId", event.target.value)}><option value="">Not assigned</option>{fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name} · {money(fee.amountCents)}</option>)}</select></label>,
-    );
+    if (!editing || role === "ADMIN") {
+      fields.push(input("phone", "Contact number", {
+        type: "tel",
+        placeholder: "+1 555 123 4567",
+        autoComplete: "tel",
+      }));
+      fields.push(input("password", editing ? "New password (optional)" : "Temporary password", {
+        type: "password",
+        minLength: 12,
+        required: !editing,
+        placeholder: editing ? "Leave blank to keep current password" : "At least 12 characters",
+        autoComplete: "new-password",
+      }));
+    }
+    if (role !== "ADMIN" && editing) {
+      fields.push(
+        <label className="field" key="feeId"><span>Membership fee</span><select value={draft.feeId ?? ""} onChange={(event) => onField("feeId", event.target.value)}><option value="">Not assigned</option>{fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name} · {money(fee.amountCents)}</option>)}</select></label>,
+      );
+    }
   } else if (module === "trainer-management") {
     fields.push(input("name", "Full name", { placeholder: "e.g. Maya Chen" }));
     fields.push(input("email", "Email address", { type: "email", placeholder: "maya@example.com" }));
-    fields.push(input("phone", "Contact number (optional)", { type: "tel", placeholder: "+1 555 123 4567", required: false, autoComplete: "tel" }));
+    fields.push(input("phone", "Contact number", { type: "tel", placeholder: "+1 555 123 4567", autoComplete: "tel" }));
     fields.push(input("password", editing ? "New password (optional)" : "Temporary password", {
       type: "password",
       minLength: 12,
@@ -5515,9 +5676,6 @@ function editorFields(
       fields.push(input("title", "Title", { placeholder: module === "training" ? "e.g. Strength foundations" : "e.g. Everyday fuel" }));
     }
     fields.push(textarea("details", module === "training" ? "Workout plan details" : "Guidance", "Add clear, supportive details."));
-    if (module === "training") {
-      fields.push(textarea("schedule", "Training schedule", "Add preferred workout days and times."));
-    }
   } else if (module === "attendance") {
     fields.push(select("memberId", "Member", members.map((member) => ({ id: member.id, name: member.name ?? member.email ?? "Member" })), "Choose a member"));
   } else if (module === "fees") {
@@ -5573,7 +5731,6 @@ function editorFields(
     fields.push(textarea("description", "Description", "Share the details and eligibility."));
     fields.push(input("startsAt", "Starts (optional)", { type: "datetime-local", required: false }));
     fields.push(input("endsAt", "Ends (optional)", { type: "datetime-local", required: false }));
-    fields.push(<label className="check-field" key="enabled"><input type="checkbox" checked={editing ? draft.enabled === "true" : draft.enabled !== "false"} onChange={(event) => onField("enabled", String(event.target.checked))} /><span>Make this offer visible to eligible members</span></label>);
   } else if (module === "equipment") {
     fields.push(input("name", "Equipment name", { placeholder: "e.g. Adjustable bench" }));
     fields.push(textarea("description", "Details", "Add useful notes for members."));
@@ -5590,11 +5747,12 @@ function buildRecordPayload(
 ) {
   if (module === "members") {
     const payload: Record<string, unknown> = { feeId: draft.feeId || null };
-    if (!editing) Object.assign(payload, {
+    if (editing && role !== "ADMIN") return payload;
+    Object.assign(payload, {
       name: draft.name,
       email: draft.email,
-      password: draft.password,
-      phone: draft.phone?.trim() || null,
+      phone: draft.phone?.trim(),
+      ...(!editing || draft.password ? { password: draft.password } : {}),
     });
     return payload;
   }
@@ -5610,7 +5768,6 @@ function buildRecordPayload(
     return {
       title: draft.title,
       details: draft.details,
-      schedule: draft.schedule,
       memberId: draft.memberId,
       ...(role === "ADMIN" ? { trainerId: draft.trainerId } : {}),
     };
@@ -5651,7 +5808,15 @@ function buildRecordPayload(
 }
 
 function editDraft(module: Module, row: Row, timeZone: string): Record<string, string> {
-  if (module === "members") return { feeId: row.feeId ?? "" };
+  if (module === "members") {
+    return {
+      name: row.name ?? "",
+      email: row.email ?? "",
+      phone: row.phone ?? "",
+      password: "",
+      feeId: row.feeId ?? "",
+    };
+  }
   if (module === "trainer-management") {
     return { name: row.name ?? "", email: row.email ?? "", phone: row.phone ?? "", password: "" };
   }
@@ -5663,7 +5828,6 @@ function editDraft(module: Module, row: Row, timeZone: string): Record<string, s
       details: row.details ?? "",
       memberId: row.memberId ?? row.member?.id ?? "",
       trainerId: row.trainerId ?? row.trainer?.id ?? "",
-      schedule: row.schedule ?? "",
     };
   }
   if (module === "diets") {
@@ -5700,11 +5864,15 @@ function tableHeaders(module: Module, role: Role): string[] {
   const values: Record<string, string[]> = {
     members: role === "TRAINER"
       ? ["Member", "Member ID"]
-      : ["Member", "Member ID", "Email", "Membership fee", "Status"],
+      : role === "ADMIN"
+        ? ["Member", "Member ID", "Email", "Status"]
+        : ["Member", "Member ID", "Email", "Membership fee", "Status"],
     "trainer-management": ["Trainer", "Trainer ID", "Email", "Contact", "Status"],
     training: role === "USER"
       ? ["Training plan", "Trainer", "Schedule", "Workout details"]
-      : ["Plan", "Member", "Trainer", "Schedule", "Workout details"],
+      : role === "TRAINER"
+        ? ["Plan", "Member", "Trainer", "Workout details"]
+        : ["Plan", "Member", "Trainer", "Schedule", "Workout details"],
     diets: [
       admin ? "Guidance" : "Diet guidance",
       ...(role !== "USER" ? ["Member"] : []),
@@ -5726,7 +5894,6 @@ function tableCells(
   module: Module,
   row: Row,
   role: Role,
-  fees: Row[],
   onUpdate: (resource: string, id: string, payload: unknown) => void,
   timeZone: string,
 ) {
@@ -5741,7 +5908,7 @@ function tableCells(
       {nameCell(row.name ?? "Member")}
       <td>{row.memberCode ?? "—"}</td>
       <td>{row.email}</td>
-      <td>{admin ? <select aria-label={`Fee for ${row.name}`} className="inline-select" value={row.feeId ?? ""} onChange={(event) => onUpdate("members", row.id, { feeId: event.target.value || null })}><option value="">No fee</option>{fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name} · {money(fee.amountCents)}</option>)}</select> : row.fee?.name ?? "Not assigned"}</td>
+      {!admin && <td>{row.fee?.name ?? "Not assigned"}</td>}
       <td>{status(row.status)}</td>
     </>;
   }
@@ -5753,7 +5920,7 @@ function tableCells(
       {nameCell(row.title ?? "Plan")}
       {role !== "USER" && <td>{row.member?.name ?? "Member"}</td>}
       <td>{row.trainer?.name ?? "Unassigned"}</td>
-      <td className="details-cell">{row.schedule || "Not set"}</td>
+      {role !== "TRAINER" && <td className="details-cell">{row.schedule || "Not set"}</td>}
       <td className="details-cell">{row.details}</td>
     </>;
   }
@@ -6582,11 +6749,8 @@ const fitnessGoalLabels: Record<FitnessGoal, string> = {
 };
 
 const memberGenderOptions = [
-  "FEMALE",
   "MALE",
-  "NON_BINARY",
-  "OTHER",
-  "PREFER_NOT_TO_SAY",
+  "FEMALE",
 ] as const;
 
 function onboardingFieldsForStep(
@@ -6887,8 +7051,8 @@ function ProfilePanel({
         <label className="field"><span>Email address</span><input type="email" value={initialProfile.email} readOnly /></label>
         <label className="field"><span>First name <b>Required</b></span><input required minLength={1} maxLength={100} value={profile.firstName} onChange={(event) => setProfile({ ...profile, firstName: event.target.value })} /></label>
         {renderTextFields(memberProfileTextFields.personal.slice(0, 1))}
-        <label className="field"><span>Date of birth <b>Required</b></span><input required type="date" value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
-        <label className="field"><span>Gender</span><select value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: memberGenderOptions.find((gender) => gender === event.target.value) ?? null })}><option value="">Select if you wish</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="NON_BINARY">Non-binary</option><option value="OTHER">Other</option><option value="PREFER_NOT_TO_SAY">Prefer not to say</option></select></label>
+        <label className="field"><span>Date of birth (must be 18 or older) <b>Required</b></span><input required type="date" max={latestAdultDateOfBirth(new Date(), DEFAULT_TIME_ZONE)} value={profile.dateOfBirth ?? ""} onChange={(event) => setProfile({ ...profile, dateOfBirth: event.target.value || null })} /></label>
+        <label className="field"><span>Gender</span><select value={profile.gender ?? ""} onChange={(event) => setProfile({ ...profile, gender: memberGenderOptions.find((gender) => gender === event.target.value) ?? null })}><option value="">Select if you wish</option><option value="MALE">Male</option><option value="FEMALE">Female</option></select></label>
         <label className="field"><span>Mobile number <b>Required</b></span><input required type="tel" autoComplete="tel" inputMode="tel" maxLength={25} value={mobileNumber} onChange={(event) => setMobileNumber(event.target.value)} placeholder="+1 555 123 4567" /></label>
         {renderTextFields(memberProfileTextFields.personal.slice(1))}
         <div className="profile-photo-field">
@@ -7138,12 +7302,17 @@ function membershipPlanAccessSummary(plan: Record<string, unknown>) {
 function membershipPlanPricing(plan: Record<string, unknown>) {
   const membershipPriceMinor = Number(plan.promotionalAmountMinor ?? plan.amountMinor ?? 0);
   const joiningFeeMinor = Number(plan.joiningFeeMinor ?? 0);
-  const subtotalMinor = membershipPriceMinor + joiningFeeMinor;
+  const personalTrainingIncluded = plan.personalTrainingIncluded === true;
+  const personalTrainingFeeMinor = personalTrainingIncluded ? Number(plan.personalTrainingFeeMinor ?? 0) : 0;
+  const subtotalMinor = membershipPriceMinor + joiningFeeMinor + personalTrainingFeeMinor;
   const taxMinor = Math.round(subtotalMinor * Number(plan.taxPercentMinor ?? 0) / 100000);
 
   return {
     membershipPriceMinor,
     joiningFeeMinor,
+    personalTrainingIncluded,
+    personalTrainingFeeMinor,
+    subtotalMinor,
     taxMinor,
     totalMinor: subtotalMinor + taxMinor,
   };

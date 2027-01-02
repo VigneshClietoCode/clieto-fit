@@ -69,6 +69,14 @@ test("gym membership discounts apply to membership price, not the joining fee", 
   });
 });
 
+test("gym membership charges include Personal Training fees in the subtotal and tax", () => {
+  assert.deepEqual(calculateGymMembershipCharge(10000, 2500, 5000, 2000, 3000), {
+    subtotalMinor: 13500,
+    taxMinor: 675,
+    amountMinor: 14175,
+  });
+});
+
 test("client assignment is pending without payment unless the plan includes a trial", () => {
   assert.equal(clientSubscriptionStatusForAssignment(false, 0), "PENDING");
   assert.equal(clientSubscriptionStatusForAssignment(false, 14), "TRIAL");

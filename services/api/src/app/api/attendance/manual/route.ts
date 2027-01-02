@@ -11,11 +11,19 @@ import { db, withDatabaseRoute } from "@/lib/db";
 import { localDateForTimeZone } from "@/lib/policies";
 import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 
-const manualSchema = z.object({
-  action: z.enum(["check-in", "check-out"]),
-  memberId: z.string().cuid(),
-  reason: z.string().trim().min(3).max(500),
-});
+const manualReasonSchema = z.string().trim().min(3).max(500);
+const manualSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("check-in"),
+    memberId: z.string().cuid(),
+    reason: manualReasonSchema.optional(),
+  }),
+  z.object({
+    action: z.literal("check-out"),
+    memberId: z.string().cuid(),
+    reason: manualReasonSchema,
+  }),
+]);
 
 async function recordManualAttendance(request: Request) {
   try {
@@ -87,7 +95,7 @@ async function recordManualAttendance(request: Request) {
             attendanceMethod: "MANUAL",
             checkInIdempotencyKey: idempotencyKey,
             recordedById: principal.id,
-            remarks: input.reason,
+            remarks: input.reason ?? null,
           },
           select: { id: true, localDate: true, checkedAt: true, checkedOutAt: true, durationMinutes: true },
         });

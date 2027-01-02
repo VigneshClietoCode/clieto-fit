@@ -85,6 +85,7 @@ async function initiateCheckout(request: Request) {
       plan.joiningFeeMinor,
       plan.taxPercentMinor,
       discountMinor,
+      plan.personalTrainingIncluded ? plan.personalTrainingFeeMinor : 0,
     );
     const now = new Date();
     const result = await db.$transaction(async (transaction) => {

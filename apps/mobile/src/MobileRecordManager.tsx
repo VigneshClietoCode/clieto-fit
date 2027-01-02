@@ -29,19 +29,18 @@ const fieldSets: Partial<Record<Resource, Field[]>> = {
     { key: "name", label: "Full name" },
     { key: "email", label: "Email address" },
     { key: "password", label: "Temporary password (12+ characters)", secret: true },
-    { key: "phone", label: "Phone number", optional: true },
+    { key: "phone", label: "Phone number" },
     { key: "feeId", label: "Membership fee", optional: true },
   ],
   "trainer-management": [
     { key: "name", label: "Full name" },
     { key: "email", label: "Email address" },
     { key: "password", label: "Temporary password (12+ characters)", secret: true },
-    { key: "phone", label: "Phone number", optional: true },
+    { key: "phone", label: "Phone number" },
   ],
   training: [
     { key: "title", label: "Plan name" },
     { key: "details", label: "Plan details", multiline: true },
-    { key: "schedule", label: "Schedule", multiline: true, optional: true },
     { key: "memberId", label: "Member" },
     { key: "trainerId", label: "Trainer", optional: true },
   ],
@@ -260,6 +259,13 @@ export default function MobileRecordManager({
   async function save() {
     if (saveInProgress.current) return;
     const body: Record<string, unknown> = {};
+    if (
+      ((section === "members" && role === "ADMIN") || section === "trainer-management") &&
+      !draft.phone?.trim()
+    ) {
+      onError("Contact number is required.");
+      return;
+    }
     for (const field of fields) {
       if (field.key === "active" && !editing) continue;
       const value = draft[field.key]?.trim() ?? "";
