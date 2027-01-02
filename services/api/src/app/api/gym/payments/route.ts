@@ -2,7 +2,14 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { generateInvoiceNumber } from "@/lib/subscriptions";
+import { hasDuplicatePaymentReference } from "@/lib/payment-history";
+import { localDateForTimeZone } from "@/lib/policies";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
+import {
+  addDays,
+  calculateGymMembershipCharge,
+  generateInvoiceNumber,
+} from "@/lib/subscriptions";
 
 const offlinePaymentSchema = z.object({
   memberId: z.string().cuid(),
@@ -22,6 +29,7 @@ async function getPayments() {
       where: { billingLevel: "GYM_CLIENT", gymId: principal.gymId },
       include: {
         member: { select: { id: true, name: true, email: true } },
+        clientSubscription: { include: { plan: { select: { id: true, name: true } } } },
         invoices: true,
       },
       orderBy: { createdAt: "desc" },
@@ -43,26 +51,119 @@ async function recordOfflinePayment(request: Request) {
       where: { id: input.memberId, gymId: principal.gymId, role: "USER", status: "ACTIVE" },
     });
     if (!member) throw new ApiError("Member not found in this gym.", 404);
-    if (input.clientSubscriptionId) {
-      const subscription = await db.clientSubscription.findFirst({
+    const subscription = input.clientSubscriptionId
+      ? await db.clientSubscription.findFirst({
         where: { id: input.clientSubscriptionId, gymId: principal.gymId, memberId: member.id },
-      });
-      if (!subscription) throw new ApiError("Client subscription not found.", 404);
+        include: { plan: true },
+      })
+      : null;
+    if (input.clientSubscriptionId && !subscription) {
+      throw new ApiError("Client subscription not found.", 404);
     }
+    if (subscription) {
+      if (["CANCELLED", "SUSPENDED"].includes(subscription.status)) {
+        throw new ApiError("Payments cannot be recorded for a cancelled or suspended membership.", 400);
+      }
+      const charge = calculateGymMembershipCharge(
+        subscription.plan.promotionalAmountMinor ?? subscription.plan.amountMinor,
+        subscription.plan.joiningFeeMinor,
+        subscription.plan.taxPercentMinor,
+        0,
+        subscription.plan.personalTrainingIncluded ? subscription.plan.personalTrainingFeeMinor : 0,
+      );
+      if (input.amountMinor !== charge.subtotalMinor || input.taxMinor !== charge.taxMinor) {
+        throw new ApiError("Payment must match the assigned plan price, joining fee, Personal Training charges, and tax.", 400);
+      }
+    }
+    const now = new Date();
+    const billingMonth = localDateForTimeZone(
+      now,
+      principal.gymTimezone ?? DEFAULT_TIME_ZONE,
+    ).slice(0, 7);
     const result = await db.$transaction(async (transaction) => {
+      const lockedMembers = await transaction.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "User"
+        WHERE "id" = ${member.id}
+          AND "gymId" = ${principal.gymId}
+          AND "role" = 'USER'
+          AND "status" = 'ACTIVE'
+        FOR UPDATE
+      `;
+      if (!lockedMembers.length) throw new ApiError("Member not found in this gym.", 404);
+
+      const priorReferences = await transaction.paymentTransaction.findMany({
+        where: {
+          billingLevel: "GYM_CLIENT",
+          gymId: principal.gymId!,
+          memberId: member.id,
+          billingMonth,
+          status: "PAID",
+        },
+        select: { offlineReference: true },
+      });
+      if (hasDuplicatePaymentReference(
+        input.reference,
+        priorReferences.map((payment) => payment.offlineReference),
+      )) {
+        throw new ApiError(
+          "This transaction/reference ID has already been recorded for this member and billing month.",
+          409,
+        );
+      }
+
+      if (subscription) {
+        const samePlanSubscriptions = await transaction.clientSubscription.findMany({
+          where: {
+            gymId: principal.gymId!,
+            memberId: member.id,
+            planId: subscription.planId,
+          },
+          select: { id: true },
+        });
+        const priorPayments = await transaction.paymentTransaction.findMany({
+          where: {
+            billingLevel: "GYM_CLIENT",
+            gymId: principal.gymId!,
+            memberId: member.id,
+            clientSubscriptionId: { in: samePlanSubscriptions.map((item) => item.id) },
+            billingMonth,
+            status: { in: ["PAID", "REFUNDED"] },
+          },
+          select: { amountMinor: true, taxMinor: true, refundedAmountMinor: true, status: true },
+        });
+        const previouslyPaid = priorPayments.reduce(
+          (total, payment) => total + (
+            payment.status === "PAID"
+              ? Math.max(0, payment.amountMinor + payment.taxMinor - payment.refundedAmountMinor)
+              : 0
+          ),
+          0,
+        );
+        if (previouslyPaid > 0) {
+          throw new ApiError(
+            "A payment is already recorded for this membership and billing month. Use the Payments page to record any remaining balance.",
+            409,
+          );
+        }
+      }
+
       const payment = await transaction.paymentTransaction.create({
         data: {
           billingLevel: "GYM_CLIENT",
           gymId: principal.gymId!,
           memberId: member.id,
-          clientSubscriptionId: input.clientSubscriptionId,
+          clientSubscriptionId: subscription?.id,
+          billingMonth,
           amountMinor: input.amountMinor,
           taxMinor: input.taxMinor,
-          currency: "INR",
+          expectedAmountMinor: subscription?.expectedAmountMinor ?? null,
+          paymentType: "FULL",
+          currency: subscription?.plan.currency ?? "INR",
           status: "PAID",
           paymentMethod: input.paymentMethod,
           offlineReference: input.reference,
-          confirmedAt: new Date(),
+          confirmedAt: now,
         },
       });
       await transaction.invoice.create({
@@ -72,9 +173,41 @@ async function recordOfflinePayment(request: Request) {
           billingLevel: "GYM_CLIENT",
           amountMinor: input.amountMinor,
           taxMinor: input.taxMinor,
-          currency: "INR",
+          currency: subscription?.plan.currency ?? "INR",
         },
       });
+      if (subscription && subscription.status !== "ACTIVE") {
+        const startAt = subscription.status === "PENDING" || subscription.status === "TRIAL"
+          ? now
+          : subscription.endAt && subscription.endAt > now
+            ? subscription.endAt
+            : now;
+        const endAt = addDays(startAt, subscription.plan.durationDays);
+        await transaction.clientSubscription.update({
+          where: { id: subscription.id },
+          data: {
+            status: "ACTIVE",
+            startAt,
+            endAt,
+            graceEndsAt: subscription.plan.gracePeriodDays > 0
+              ? addDays(endAt, subscription.plan.gracePeriodDays)
+              : null,
+            suspendedAt: null,
+            cancelledAt: null,
+            cancelAt: null,
+          },
+        });
+        await transaction.subscriptionHistory.create({
+          data: {
+            billingLevel: "GYM_CLIENT",
+            clientSubscriptionId: subscription.id,
+            actorId: principal.id,
+            eventType: "PAYMENT_CONFIRMED",
+            fromStatus: subscription.status,
+            toStatus: "ACTIVE",
+          },
+        });
+      }
       await transaction.auditLog.create({
         data: { actorId: principal.id, action: "gym_offline_payment.recorded", entityType: "PaymentTransaction", entityId: payment.id },
       });

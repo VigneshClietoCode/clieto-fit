@@ -20,13 +20,62 @@ export function addDays(date: Date, days: number): Date {
   return result;
 }
 
+export function subscriptionExpiryDate(
+  status: string,
+  dates: {
+    periodEnd: Date | null;
+    trialEndsAt: Date | null;
+    graceEndsAt: Date | null;
+    cancelAt: Date | null;
+  },
+): Date | null {
+  if (status === "TRIAL" || (status === "PENDING" && dates.trialEndsAt)) {
+    return dates.trialEndsAt ?? dates.periodEnd;
+  }
+  if (status === "GRACE_PERIOD") return dates.graceEndsAt ?? dates.periodEnd;
+  if (status === "EXPIRED") {
+    return dates.graceEndsAt ?? dates.periodEnd ?? dates.trialEndsAt;
+  }
+  if (status === "CANCELLED") {
+    return dates.cancelAt ?? dates.periodEnd ?? dates.graceEndsAt ?? dates.trialEndsAt;
+  }
+  return dates.periodEnd ?? dates.trialEndsAt ?? dates.graceEndsAt ?? dates.cancelAt;
+}
+
+type SubscriptionAccessDates = {
+  status?: string;
+  endAt?: Date | null;
+  trialEndsAt?: Date | null;
+  graceEndsAt?: Date | null;
+  cancelAt?: Date | null;
+};
+
+export function hasCurrentSubscriptionAccess(
+  subscription: SubscriptionAccessDates & { status: string },
+  now = new Date(),
+): boolean {
+  if (!["ACTIVE", "TRIAL", "GRACE_PERIOD"].includes(subscription.status)) {
+    return false;
+  }
+  const expiresAt = subscriptionExpiryDate(subscription.status, {
+    periodEnd: subscription.endAt ?? null,
+    trialEndsAt: subscription.trialEndsAt ?? null,
+    graceEndsAt: subscription.graceEndsAt ?? null,
+    cancelAt: subscription.cancelAt ?? null,
+  });
+  return !expiresAt || expiresAt > now;
+}
+
 export function calculateGymMembershipCharge(
   membershipPriceMinor: number,
   joiningFeeMinor: number,
   taxPercentMinor: number,
   discountMinor = 0,
+  personalTrainingFeeMinor = 0,
 ): { subtotalMinor: number; taxMinor: number; amountMinor: number } {
-  const subtotalMinor = Math.max(0, membershipPriceMinor - discountMinor) + joiningFeeMinor;
+  const subtotalMinor = Math.max(0, membershipPriceMinor - discountMinor)
+    + joiningFeeMinor
+    + personalTrainingFeeMinor;
   const taxMinor = Math.round(subtotalMinor * taxPercentMinor / 100000);
   return { subtotalMinor, taxMinor, amountMinor: subtotalMinor + taxMinor };
 }
@@ -37,6 +86,62 @@ export function clientSubscriptionStatusForAssignment(
 ): "ACTIVE" | "TRIAL" | "PENDING" {
   if (hasOfflinePayment) return "ACTIVE";
   return trialDays > 0 ? "TRIAL" : "PENDING";
+}
+
+export function latestSubscriptionPerMember<
+  T extends { memberId: string } & SubscriptionAccessDates,
+>(
+  newestFirst: readonly T[],
+  now = new Date(),
+): T[] {
+  const selectedByMember = new Map<string, T>();
+  for (const subscription of newestFirst) {
+    const selected = selectedByMember.get(subscription.memberId);
+    if (
+      !selected ||
+      (selected.status === "PENDING" &&
+        subscription.status !== undefined &&
+        hasCurrentSubscriptionAccess({ ...subscription, status: subscription.status }, now))
+    ) {
+      selectedByMember.set(subscription.memberId, subscription);
+    }
+  }
+  return Array.from(selectedByMember.values());
+}
+
+export type PaymentType = "FULL" | "PARTIAL";
+
+export type PaymentInstallmentResult =
+  | { valid: true; paidAmountMinor: number; pendingBalanceMinor: number }
+  | { valid: false; reason: string };
+
+export function calculatePaymentInstallment(
+  totalAmountMinor: number,
+  previouslyPaidMinor: number,
+  receivedMinor: number,
+  paymentType: PaymentType,
+): PaymentInstallmentResult {
+  const pendingBeforeMinor = Math.max(0, totalAmountMinor - previouslyPaidMinor);
+  if (pendingBeforeMinor === 0) {
+    return { valid: false, reason: "No balance is due for this member." };
+  }
+  if (receivedMinor <= 0) {
+    return { valid: false, reason: "Enter an amount greater than zero." };
+  }
+  if (receivedMinor > pendingBeforeMinor) {
+    return { valid: false, reason: "Payment cannot exceed the pending balance." };
+  }
+  if (paymentType === "FULL" && receivedMinor !== pendingBeforeMinor) {
+    return { valid: false, reason: "A full payment must cover the pending balance." };
+  }
+  if (paymentType === "PARTIAL" && receivedMinor === pendingBeforeMinor) {
+    return { valid: false, reason: "Choose Full Payment when paying the remaining balance." };
+  }
+  return {
+    valid: true,
+    paidAmountMinor: previouslyPaidMinor + receivedMinor,
+    pendingBalanceMinor: pendingBeforeMinor - receivedMinor,
+  };
 }
 
 export async function requireGymActivePlatformSubscription(gymId: string): Promise<void> {

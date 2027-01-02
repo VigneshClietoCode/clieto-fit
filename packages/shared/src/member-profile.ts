@@ -1,3 +1,5 @@
+import { DEFAULT_TIME_ZONE } from "./timezone";
+
 export const FITNESS_GOALS = [
   "WEIGHT_LOSS",
   "WEIGHT_GAIN",
@@ -28,6 +30,38 @@ export const DOCTOR_CLEARANCE_STATUSES = [
 ] as const;
 
 export type DoctorClearanceStatus = (typeof DOCTOR_CLEARANCE_STATUSES)[number];
+
+export function latestAdultDateOfBirth(
+  now: Date,
+  timeZone = DEFAULT_TIME_ZONE,
+): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const year = Number(values.year) - 18;
+  const month = Number(values.month);
+  const day = Math.min(
+    Number(values.day),
+    new Date(Date.UTC(year, month, 0)).getUTCDate(),
+  );
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function isAdultDateOfBirth(
+  value: string,
+  now: Date,
+  timeZone = DEFAULT_TIME_ZONE,
+): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value &&
+    value <= latestAdultDateOfBirth(now, timeZone);
+}
 
 export const MEMBER_PROFILE_ONBOARDING_SECTIONS = [
   "PERSONAL INFORMATION",

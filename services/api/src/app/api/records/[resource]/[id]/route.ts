@@ -8,8 +8,8 @@ import {
   requireRoles,
 } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
-import { contactPhoneSchema } from "@/lib/validation";
 import { assertUniqueMemberPlanTitle } from "@/lib/plan-duplicates";
+import { memberUpdateSchema, trainerUpdateSchema } from "@/lib/record-validation";
 import { NextResponse } from "next/server";
 
 type RouteContext = { params: Promise<{ resource: string; id: string }> };
@@ -46,26 +46,6 @@ async function assertTrainerInGym(trainerId: string, gymId: string) {
   if (!trainer) throw new ApiError("Active trainer not found in this gym.", 404);
 }
 
-const memberUpdateSchema = z
-  .object({
-    name: z.string().trim().min(2).max(100).optional(),
-    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
-    password: z.string().min(12).max(128).optional(),
-    feeId: z.string().cuid().nullable().optional(),
-    status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0);
-
-const trainerUpdateSchema = z
-  .object({
-    name: z.string().trim().min(2).max(100).optional(),
-    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
-    password: z.string().min(12).max(128).optional(),
-    phone: contactPhoneSchema.nullable().optional(),
-    status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0);
-
 const planUpdateSchema = z
   .object({
     title: z.string().trim().min(2).max(120).optional(),
@@ -98,6 +78,8 @@ const paymentUpdateSchema = z
   .object({
     amountCents: z.number().int().nonnegative().max(100_000_000).optional(),
     status: z.enum(["PAID", "PARTIAL", "OVERDUE", "REFUNDED"]).optional(),
+    paymentMethod: z.string().trim().min(1).max(40).optional(),
+    transactionRef: z.string().trim().max(200).nullable().optional(),
     dueAt: z.coerce.date().nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0);
@@ -153,7 +135,7 @@ async function updateRecord(request: Request, context: RouteContext) {
           ...fields,
           ...(password ? { passwordHash: await bcrypt.hash(password, 12) } : {}),
         },
-        select: { id: true, name: true, email: true, status: true, feeId: true },
+        select: { id: true, name: true, email: true, phone: true, status: true, feeId: true },
       });
     } else if (resource === "trainers") {
       requireRoles(principal, ["ADMIN"]);

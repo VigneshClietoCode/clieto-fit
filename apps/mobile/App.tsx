@@ -83,7 +83,6 @@ const sectionsByRole: Record<Role, SectionConfig[]> = {
     { id: "member-shift-management", label: "Member shifts" },
     { id: "membership-plans", label: "Membership plans" },
     { id: "client-subscriptions", label: "Subscriptions" },
-    { id: "gym-payments", label: "Payments & receipts" },
     { id: "gym-platform-plan", label: "Platform plan" },
     { id: "monthly-revenue", label: "Monthly revenue" },
     { id: "expenditure-management", label: "Expenditure" },
@@ -1334,10 +1333,14 @@ function Dashboard({
                     />
                   ) : (
                     <MobileRecordManager
+                      key={activeSection}
                       role={principal.role}
                       section={selectedResource}
                       records={records}
                       token={token}
+                      gymId={principal.gymId}
+                      gymName={principal.gymName}
+                      gymTimezone={principal.gymTimezone}
                       onReload={loadRecords}
                       onNotice={setNotice}
                       onError={setError}

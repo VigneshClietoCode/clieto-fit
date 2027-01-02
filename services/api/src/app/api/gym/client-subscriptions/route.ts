@@ -2,11 +2,14 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { ApiError, handleApiError, readJson, requirePrincipal, requireRoles } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
+import { localDateForTimeZone } from "@/lib/policies";
+import { DEFAULT_TIME_ZONE } from "@clieto-fit/shared/timezone";
 import {
   addDays,
   calculateGymMembershipCharge,
   clientSubscriptionStatusForAssignment,
   generateInvoiceNumber,
+  latestSubscriptionPerMember,
 } from "@/lib/subscriptions";
 
 const createSchema = z.object({
@@ -26,15 +29,16 @@ async function listSubscriptions() {
     const principal = await requirePrincipal();
     requireRoles(principal, ["ADMIN"]);
     if (!principal.gymId) throw new ApiError("Gym access is required.", 403);
-    const subscriptions = await db.clientSubscription.findMany({
+    const now = new Date();
+    const subscriptions = latestSubscriptionPerMember(await db.clientSubscription.findMany({
       where: { gymId: principal.gymId },
       include: {
         member: { select: { id: true, name: true, email: true } },
         plan: true,
       },
-      orderBy: { updatedAt: "desc" },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
       take: 1000,
-    });
+    }), now);
     return NextResponse.json({ subscriptions });
   } catch (error) {
     return handleApiError(error);
@@ -66,14 +70,30 @@ async function createSubscription(request: Request) {
       membershipPriceMinor,
       plan.joiningFeeMinor,
       plan.taxPercentMinor,
+      0,
+      plan.personalTrainingIncluded ? plan.personalTrainingFeeMinor : 0,
     );
     if (input.offlinePayment && input.offlinePayment.amountMinor !== charge.subtotalMinor) {
       throw new ApiError(
-        "Offline payment must match the membership price plus joining fee, before tax.",
+        "Offline payment must match the membership price, joining fee, and Personal Training charges, before tax.",
         400,
       );
     }
-    const subscription = await db.$transaction(async (transaction) => {
+    const result = await db.$transaction(async (transaction) => {
+      const current = await transaction.clientSubscription.findFirst({
+        where: {
+          gymId: principal.gymId!,
+          memberId: member.id,
+          status: { in: ["TRIAL", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "PENDING"] },
+        },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      });
+      if (
+        current?.planId === plan.id &&
+        (!input.offlinePayment || current.status === "ACTIVE")
+      ) {
+        return { subscription: current, created: false };
+      }
       await transaction.clientSubscription.updateMany({
         where: { gymId: principal.gymId!, memberId: member.id, status: { in: ["TRIAL", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "PENDING"] } },
         data: { status: "CANCELLED", cancelledAt: now, cancelAt: now },
@@ -83,6 +103,7 @@ async function createSubscription(request: Request) {
           gymId: principal.gymId!,
           memberId: member.id,
           planId: plan.id,
+          expectedAmountMinor: charge.amountMinor,
           status: clientSubscriptionStatusForAssignment(
             Boolean(input.offlinePayment),
             plan.trialDays,
@@ -104,8 +125,14 @@ async function createSubscription(request: Request) {
             gymId: principal.gymId!,
             memberId: member.id,
             clientSubscriptionId: created.id,
+            billingMonth: localDateForTimeZone(
+              new Date(),
+              principal.gymTimezone ?? DEFAULT_TIME_ZONE,
+            ).slice(0, 7),
             amountMinor: charge.subtotalMinor,
             taxMinor: charge.taxMinor,
+            expectedAmountMinor: charge.amountMinor,
+            paymentType: "FULL",
             currency: plan.currency,
             status: "PAID",
             paymentMethod: input.offlinePayment.paymentMethod,
@@ -127,9 +154,12 @@ async function createSubscription(request: Request) {
       await transaction.auditLog.create({
         data: { actorId: principal.id, action: "client_subscription.created", entityType: "ClientSubscription", entityId: created.id },
       });
-      return created;
+      return { subscription: created, created: true };
     });
-    return NextResponse.json({ subscription }, { status: 201 });
+    return NextResponse.json(
+      { subscription: result.subscription, reused: !result.created },
+      { status: result.created ? 201 : 200 },
+    );
   } catch (error) {
     return handleApiError(error);
   }

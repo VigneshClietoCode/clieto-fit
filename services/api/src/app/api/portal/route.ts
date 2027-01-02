@@ -1,6 +1,7 @@
 import { handleApiError, requirePrincipal } from "@/lib/api";
 import { db, withDatabaseRoute } from "@/lib/db";
 import { billingMonthForTimeZone, isPaymentFullyPaid, localDateForTimeZone } from "@/lib/policies";
+import { latestSubscriptionPerMember, subscriptionExpiryDate } from "@/lib/subscriptions";
 import { NextResponse } from "next/server";
 import {
   DISABLED_ROLE_MENUS_SETTING,
@@ -42,7 +43,7 @@ async function getPortal() {
     const today = localDateForTimeZone(new Date(), gym.timezone);
     const billingMonth = billingMonthForTimeZone(new Date(), gym.timezone);
     if (principal.role === "ADMIN") {
-      const [members, trainers, attendanceToday, eligibleMembers, paidMembers, unassignedFees] = await Promise.all([
+      const [members, trainers, attendanceToday, eligibleMembers, paidMembers, unassignedFees, subscription] = await Promise.all([
         db.user.count({ where: { gymId, role: "USER", status: "ACTIVE" } }),
         db.user.count({ where: { gymId, role: "TRAINER", status: "ACTIVE" } }),
         db.attendance.count({ where: { gymId, localDate: today } }),
@@ -78,10 +79,33 @@ async function getPortal() {
             OR: [{ feeId: null }, { fee: { is: { active: false } } }],
           },
         }),
+        db.gymSubscription.findFirst({
+          where: { gymId },
+          select: {
+            status: true,
+            trialEndsAt: true,
+            currentPeriodEnd: true,
+            graceEndsAt: true,
+            cancelAt: true,
+            plan: { select: { name: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
       ]);
+      const expiresAt = subscription
+        ? subscriptionExpiryDate(subscription.status, {
+            periodEnd: subscription.currentPeriodEnd,
+            trialEndsAt: subscription.trialEndsAt,
+            graceEndsAt: subscription.graceEndsAt,
+            cancelAt: subscription.cancelAt,
+          })
+        : null;
       return NextResponse.json({
         user: principal,
         gym,
+        subscription: subscription
+          ? { status: subscription.status, planName: subscription.plan.name, expiresAt }
+          : null,
         disabledMenus,
         metrics: {
           members,
@@ -109,21 +133,47 @@ async function getPortal() {
       });
     }
 
-    const payment = await db.payment.findUnique({
-      where: { gymId_memberId_billingMonth: { gymId, memberId: principal.id, billingMonth } },
-      select: { status: true, amountCents: true, expectedCents: true, dueAt: true },
-    });
-    const [trainingPlans, dietPlans, attendanceCount] = await Promise.all([
+    const [payment, subscriptions, trainingPlans, dietPlans, attendanceCount] = await Promise.all([
+      db.payment.findUnique({
+        where: { gymId_memberId_billingMonth: { gymId, memberId: principal.id, billingMonth } },
+        select: { status: true, amountCents: true, expectedCents: true, dueAt: true },
+      }),
+      db.clientSubscription.findMany({
+        where: { gymId, memberId: principal.id },
+        select: {
+          memberId: true,
+          status: true,
+          trialEndsAt: true,
+          endAt: true,
+          graceEndsAt: true,
+          cancelAt: true,
+          plan: { select: { name: true } },
+        },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+        take: 1000,
+      }),
       db.trainingPlan.count({ where: { gymId, memberId: principal.id } }),
       db.dietPlan.count({ where: { gymId, memberId: principal.id } }),
       db.attendance.count({ where: { gymId, userId: principal.id } }),
     ]);
+    const subscription = latestSubscriptionPerMember(subscriptions)[0] ?? null;
+    const expiresAt = subscription
+      ? subscriptionExpiryDate(subscription.status, {
+          periodEnd: subscription.endAt,
+          trialEndsAt: subscription.trialEndsAt,
+          graceEndsAt: subscription.graceEndsAt,
+          cancelAt: subscription.cancelAt,
+        })
+      : null;
     const paid = payment
       ? isPaymentFullyPaid(payment.status, payment.amountCents, payment.expectedCents)
       : false;
     return NextResponse.json({
       user: principal,
       gym,
+      subscription: subscription
+        ? { status: subscription.status, planName: subscription.plan.name, expiresAt }
+        : null,
       disabledMenus,
       metrics: {
         billingMonth,

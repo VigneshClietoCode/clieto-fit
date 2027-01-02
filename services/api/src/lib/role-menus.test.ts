@@ -33,3 +33,8 @@ test("removed member fee menu remains valid in existing settings", () => {
   assert.equal(isManagedRoleMenu("USER", "fees"), false);
   assert.deepEqual(parseDisabledRoleMenus('["USER:fees"]'), ["USER:fees"]);
 });
+
+test("removed Gym Admin payments menu remains valid in existing settings", () => {
+  assert.equal(isManagedRoleMenu("ADMIN", "gym-payments"), false);
+  assert.deepEqual(parseDisabledRoleMenus('["ADMIN:gym-payments"]'), ["ADMIN:gym-payments"]);
+});

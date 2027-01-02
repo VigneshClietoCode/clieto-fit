@@ -34,6 +34,7 @@ const planSchema = z.object({
     "Access days must not contain duplicates.",
   ),
   personalTrainingIncluded: z.boolean().default(false),
+  personalTrainingFeeMinor: z.number().int().nonnegative().max(100_000_000).optional(),
   groupClassesIncluded: z.boolean().default(false),
   lockerAccessIncluded: z.boolean().default(false),
   renewalPolicy: z.enum(["MANUAL", "AUTO"]).default("MANUAL"),
@@ -57,7 +58,17 @@ const planSchema = z.object({
       message: "Access days can only be set for selected weekly access.",
     });
   }
-});
+  if (plan.personalTrainingIncluded && plan.personalTrainingFeeMinor === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["personalTrainingFeeMinor"],
+      message: "Enter the Personal Training (PT) charges.",
+    });
+  }
+}).transform((plan) => ({
+  ...plan,
+  personalTrainingFeeMinor: plan.personalTrainingFeeMinor ?? 0,
+}));
 
 async function listPlans() {
   try {
