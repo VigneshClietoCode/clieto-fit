@@ -28,6 +28,7 @@ model Gym {
   offers      Offer[]
   equipment   Equipment[]
   tickets     Ticket[]
+  platformSubscriptionRequests PlatformSubscriptionRequest[]
   platformSubscriptions GymSubscription[]
   membershipPlans GymMembershipPlan[]
   clientSubscriptions ClientSubscription[]
@@ -89,6 +90,7 @@ model User {
   audits       AuditLog[]
   reportedTickets Ticket[] @relation("TicketReporter")
   assignedTickets Ticket[] @relation("TicketAssignee")
+  platformSubscriptionRequests PlatformSubscriptionRequest[] @relation("PlatformSubscriptionRequestRequester")
   ticketComments TicketComment[]
   clientSubscriptions ClientSubscription[]
   paymentTransactions PaymentTransaction[]
@@ -545,6 +547,24 @@ model GymSubscription {
 
   @@index([gymId, status, currentPeriodEnd])
   @@index([status, currentPeriodEnd])
+}
+
+model PlatformSubscriptionRequest {
+  id            String   @id @default(cuid())
+  gymId         String
+  requestedById String
+  pendingGymId  String?  @unique
+  status        String   @default("PENDING")
+  viewedAt      DateTime?
+  handledAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  gym           Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  requestedBy   User     @relation("PlatformSubscriptionRequestRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+
+  @@index([gymId, status, createdAt])
+  @@index([status, viewedAt, createdAt])
+  @@index([requestedById, createdAt])
 }
 
 model GymMembershipPlan {

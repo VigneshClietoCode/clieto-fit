@@ -148,6 +148,13 @@ type Metrics = {
   attendanceCount?: number;
 };
 type SubscriptionSummary = { status: string; planName: string; expiresAt: string | null };
+type GymSubscriptionRequest = { id: string; status: string; createdAt: string } | null;
+type PlatformSubscriptionRequest = {
+  id: string;
+  createdAt: string;
+  gym: { id: string; name: string; code: string; timezone: string };
+  requestedBy: { id: string; name: string; email: string };
+};
 type PortalData = {
   user: Principal;
   gym?: GymInfo;
@@ -2123,8 +2130,19 @@ function DashboardWorkspace({
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
   const [trainerAssignmentRefreshKey, setTrainerAssignmentRefreshKey] = useState(0);
   const [ticketNotificationCount, setTicketNotificationCount] = useState(0);
+  const [gymSubscriptionRequest, setGymSubscriptionRequest] = useState<GymSubscriptionRequest>(null);
+  const [gymSubscriptionRequestLoading, setGymSubscriptionRequestLoading] = useState(principal.role === "ADMIN");
+  const [gymSubscriptionRequestSubmitting, setGymSubscriptionRequestSubmitting] = useState(false);
+  const [subscriptionRequestConfirmationOpen, setSubscriptionRequestConfirmationOpen] = useState(false);
+  const [platformSubscriptionRequests, setPlatformSubscriptionRequests] = useState<PlatformSubscriptionRequest[]>([]);
+  const [platformSubscriptionRequestPendingCount, setPlatformSubscriptionRequestPendingCount] = useState(0);
+  const [platformSubscriptionRequestsOpen, setPlatformSubscriptionRequestsOpen] = useState(false);
+  const [platformSubscriptionRequestsLoading, setPlatformSubscriptionRequestsLoading] = useState(false);
+  const [platformSubscriptionRequestError, setPlatformSubscriptionRequestError] = useState("");
+  const [handlingSubscriptionRequestId, setHandlingSubscriptionRequestId] = useState<string | null>(null);
   const [subscriptionNow, setSubscriptionNow] = useState(() => new Date());
   const ticketNotificationCursor = useRef<string | null>(null);
+  const platformSubscriptionRequestLoadVersion = useRef(0);
   const ticketNotificationStorageKey = `clieto-fit:ticket-notifications:${principal.id}`;
 
   const markTicketNotificationsSeen = useCallback(() => {
@@ -2156,6 +2174,24 @@ function DashboardWorkspace({
 
   const loadPlatform = useCallback(async () => {
     setPlatform(await apiRequest<PlatformData>("/api/platform"));
+  }, []);
+
+  const loadGymSubscriptionRequest = useCallback(async () => {
+    const result = await apiRequest<{ request: GymSubscriptionRequest }>("/api/gym/subscription-requests");
+    setGymSubscriptionRequest(result.request);
+  }, []);
+
+  const loadPlatformSubscriptionRequests = useCallback(async () => {
+    const loadVersion = ++platformSubscriptionRequestLoadVersion.current;
+    const result = await apiRequest<{
+      requests: PlatformSubscriptionRequest[];
+      pendingCount: number;
+    }>("/api/platform/subscription-requests");
+    if (loadVersion === platformSubscriptionRequestLoadVersion.current) {
+      setPlatformSubscriptionRequests(result.requests);
+      setPlatformSubscriptionRequestPendingCount(result.pendingCount);
+      setPlatformSubscriptionRequestError("");
+    }
   }, []);
 
   const loadAttendanceRecords = useCallback(async (range = memberAttendanceRange.current) => {
@@ -2303,6 +2339,7 @@ function DashboardWorkspace({
       const refreshTasks: Promise<void>[] = [loadPortal(), loadRecords(active)];
       if (active === "tickets") setTicketRefreshKey((current) => current + 1);
       if (active === "shift-management") setTrainerAssignmentRefreshKey((current) => current + 1);
+      if (principal.role === "PLATFORM_ADMIN") refreshTasks.push(loadPlatformSubscriptionRequests());
       if (principal.role === "PLATFORM_ADMIN" && ["platform", "menu-management", "system-settings", "activity"].includes(active)) {
         refreshTasks.push(loadPlatform());
       }
@@ -2312,7 +2349,7 @@ function DashboardWorkspace({
     } finally {
       setBusy(false);
     }
-  }, [active, loadPlatform, loadPortal, loadRecords, principal.role]);
+  }, [active, loadPlatform, loadPlatformSubscriptionRequests, loadPortal, loadRecords, principal.role]);
 
   useEffect(() => {
     let activeEffect = true;
@@ -2328,6 +2365,57 @@ function DashboardWorkspace({
     void initialLoad();
     return () => { activeEffect = false; };
   }, [loadPlatform, principal.role]);
+
+  useEffect(() => {
+    if (principal.role !== "ADMIN") return;
+    let activeEffect = true;
+    async function loadRequest() {
+      try {
+        await loadGymSubscriptionRequest();
+      } catch (requestError) {
+        if (activeEffect) {
+          setError(requestError instanceof Error ? requestError.message : "Unable to load subscription request status.");
+        }
+      } finally {
+        if (activeEffect) setGymSubscriptionRequestLoading(false);
+      }
+    }
+    void loadRequest();
+    return () => { activeEffect = false; };
+  }, [loadGymSubscriptionRequest, principal.role]);
+
+  useEffect(() => {
+    if (principal.role !== "PLATFORM_ADMIN") return;
+    let activeEffect = true;
+    let requestPending = false;
+    const refreshRequests = async () => {
+      if (requestPending || document.visibilityState === "hidden") return;
+      requestPending = true;
+      try {
+        await loadPlatformSubscriptionRequests();
+      } catch (requestError) {
+        if (activeEffect) {
+          setPlatformSubscriptionRequestError(
+            requestError instanceof Error ? requestError.message : "Unable to load subscription requests.",
+          );
+          setError(requestError instanceof Error ? requestError.message : "Unable to load subscription requests.");
+        }
+      } finally {
+        requestPending = false;
+      }
+    };
+    void refreshRequests();
+    const interval = window.setInterval(() => void refreshRequests(), 30_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refreshRequests();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      activeEffect = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [loadPlatformSubscriptionRequests, principal.role]);
 
   useEffect(() => {
     const storedCursor = window.localStorage.getItem(ticketNotificationStorageKey);
@@ -2538,6 +2626,77 @@ function DashboardWorkspace({
     }
   }
 
+  async function requestPlatformSubscription() {
+    if (
+      principal.role !== "ADMIN" ||
+      portal?.subscription ||
+      gymSubscriptionRequest ||
+      gymSubscriptionRequestLoading ||
+      gymSubscriptionRequestSubmitting
+    ) return;
+
+    setGymSubscriptionRequestSubmitting(true);
+    setError("");
+    try {
+      const result = await apiRequest<{ request: NonNullable<GymSubscriptionRequest> }>(
+        "/api/gym/subscription-requests",
+        "POST",
+      );
+      setGymSubscriptionRequest(result.request);
+      setSubscriptionRequestConfirmationOpen(true);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to submit the subscription request.");
+      if (requestError instanceof ApiRequestError && requestError.status === 409) {
+        try {
+          await loadGymSubscriptionRequest();
+        } catch (refreshError) {
+          setError(refreshError instanceof Error ? refreshError.message : "Unable to refresh subscription request status.");
+        }
+      }
+    } finally {
+      setGymSubscriptionRequestSubmitting(false);
+    }
+  }
+
+  async function openPlatformSubscriptionRequests() {
+    setPlatformSubscriptionRequestsOpen(true);
+    setPlatformSubscriptionRequestsLoading(true);
+    setPlatformSubscriptionRequestError("");
+    setError("");
+    try {
+      platformSubscriptionRequestLoadVersion.current += 1;
+      await apiRequest("/api/platform/subscription-requests", "PATCH", { action: "mark-viewed" });
+      await loadPlatformSubscriptionRequests();
+    } catch (requestError) {
+      setPlatformSubscriptionRequestError(
+        requestError instanceof Error ? requestError.message : "Unable to load subscription requests.",
+      );
+      setError(requestError instanceof Error ? requestError.message : "Unable to load subscription requests.");
+    } finally {
+      setPlatformSubscriptionRequestsLoading(false);
+    }
+  }
+
+  async function handlePlatformSubscriptionRequest(requestId: string) {
+    setHandlingSubscriptionRequestId(requestId);
+    setPlatformSubscriptionRequestError("");
+    setError("");
+    try {
+      platformSubscriptionRequestLoadVersion.current += 1;
+      await apiRequest("/api/platform/subscription-requests", "PATCH", { action: "handle", requestId });
+      await loadPlatformSubscriptionRequests();
+      setPlatformSubscriptionRequestError("");
+      setNotice("Subscription request marked as handled.");
+    } catch (requestError) {
+      setPlatformSubscriptionRequestError(
+        requestError instanceof Error ? requestError.message : "Unable to handle the subscription request.",
+      );
+      setError(requestError instanceof Error ? requestError.message : "Unable to handle the subscription request.");
+    } finally {
+      setHandlingSubscriptionRequestId(null);
+    }
+  }
+
   async function signOut() {
     try {
       await apiRequest("/api/auth/logout", "POST", {});
@@ -2698,6 +2857,28 @@ function DashboardWorkspace({
               </button>
             )}
             <ThemeToggle />
+            {principal.role === "PLATFORM_ADMIN" && (
+              <button
+                className="icon-button notification-bell-button"
+                type="button"
+                aria-label={
+                  platformSubscriptionRequestPendingCount > 0
+                    ? `${platformSubscriptionRequestPendingCount} pending subscription requests`
+                    : "Subscription requests"
+                }
+                title="Subscription requests"
+                onClick={() => void openPlatformSubscriptionRequests()}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+                </svg>
+                {platformSubscriptionRequestPendingCount > 0 && (
+                  <span className="notification-badge" aria-hidden="true">
+                    {platformSubscriptionRequestPendingCount > 99 ? "99+" : platformSubscriptionRequestPendingCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button className="icon-button" aria-label="Refresh data" onClick={() => void refresh()}>↻</button>
             <button className="button button-quiet button-signout" onClick={() => void signOut()}>Sign out</button>
           </div>
@@ -2774,7 +2955,16 @@ function DashboardWorkspace({
           {notice && <div className="alert alert-success" role="status"><span>✓</span>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
           {active === "overview" && (
-            <Overview principal={principal} portal={portal} now={subscriptionNow} onNavigate={navigate} />
+            <Overview
+              principal={principal}
+              portal={portal}
+              now={subscriptionNow}
+              onNavigate={navigate}
+              gymSubscriptionRequest={gymSubscriptionRequest}
+              gymSubscriptionRequestLoading={gymSubscriptionRequestLoading}
+              gymSubscriptionRequestSubmitting={gymSubscriptionRequestSubmitting}
+              onRequestSubscription={() => void requestPlatformSubscription()}
+            />
           )}
           {principal.role === "ADMIN" && active === "attendance" && (
             <div className="attendance-view-switch" role="group" aria-label="Attendance type">
@@ -3002,6 +3192,19 @@ function DashboardWorkspace({
           )}
         </section>
         <footer className="page-footer"><span>Clieto Fit</span><span>Move well. Feel good. Keep going.</span></footer>
+        {subscriptionRequestConfirmationOpen && (
+          <SubscriptionRequestConfirmationDialog onClose={() => setSubscriptionRequestConfirmationOpen(false)} />
+        )}
+        {principal.role === "PLATFORM_ADMIN" && platformSubscriptionRequestsOpen && (
+          <PlatformSubscriptionRequestsDialog
+            requests={platformSubscriptionRequests}
+            loading={platformSubscriptionRequestsLoading}
+            error={platformSubscriptionRequestError}
+            handlingRequestId={handlingSubscriptionRequestId}
+            onHandle={(requestId) => void handlePlatformSubscriptionRequest(requestId)}
+            onClose={() => setPlatformSubscriptionRequestsOpen(false)}
+          />
+        )}
         {memberProfileView && (
           <MemberProfileDialog
             profile={memberProfileView}
@@ -3764,6 +3967,7 @@ function SubscriptionSummaryCard({
   now,
   emptyMessage,
   actionLabel,
+  actionDisabled = false,
   onAction,
 }: {
   heading: string;
@@ -3771,7 +3975,8 @@ function SubscriptionSummaryCard({
   timeZone: string;
   now: Date;
   emptyMessage: string;
-  actionLabel: string;
+  actionLabel?: string;
+  actionDisabled?: boolean;
   onAction: () => void;
 }) {
   const statusClass = subscription && ["ACTIVE", "TRIAL", "GRACE_PERIOD"].includes(subscription.status)
@@ -3779,7 +3984,7 @@ function SubscriptionSummaryCard({
     : "status-muted";
 
   return (
-    <section className="subscription-summary-card section-card">
+    <section className={`subscription-summary-card section-card${actionLabel ? "" : " subscription-summary-card-no-action"}`}>
       <div className="subscription-summary-heading">
         <div>
           <span className="card-kicker">{heading}</span>
@@ -3797,7 +4002,11 @@ function SubscriptionSummaryCard({
       ) : (
         <p className="subscription-summary-empty">{emptyMessage}</p>
       )}
-      <button className="button button-outline" type="button" onClick={onAction}>{actionLabel} <span>→</span></button>
+      {actionLabel && (
+        <button className="button button-outline" type="button" disabled={actionDisabled} onClick={onAction}>
+          {actionLabel}{!actionDisabled && <span> →</span>}
+        </button>
+      )}
     </section>
   );
 }
@@ -3807,11 +4016,19 @@ function Overview({
   portal,
   now,
   onNavigate,
+  gymSubscriptionRequest,
+  gymSubscriptionRequestLoading,
+  gymSubscriptionRequestSubmitting,
+  onRequestSubscription,
 }: {
   principal: Principal;
   portal: PortalData | null;
   now: Date;
   onNavigate: (module: Module) => void;
+  gymSubscriptionRequest: GymSubscriptionRequest;
+  gymSubscriptionRequestLoading: boolean;
+  gymSubscriptionRequestSubmitting: boolean;
+  onRequestSubscription: () => void;
 }) {
   const metrics = portal?.metrics;
   if (!metrics) return <div className="empty-state">Dashboard information is unavailable.</div>;
@@ -3855,9 +4072,28 @@ function Overview({
           subscription={portal?.subscription ?? null}
           timeZone={portal?.gym?.timezone ?? DEFAULT_TIME_ZONE}
           now={now}
-          emptyMessage="Contact the Platform Administrator to assign a plan."
-          actionLabel="View subscription"
-          onAction={() => onNavigate("gym-platform-plan")}
+          emptyMessage={
+            gymSubscriptionRequest
+              ? "Your subscription request is pending review by the Platform Administrator."
+              : "Request a platform subscription from the Platform Administrator."
+          }
+          actionLabel={
+            portal?.subscription
+              ? undefined
+              : gymSubscriptionRequest
+                ? "Request pending"
+                : gymSubscriptionRequestLoading
+                  ? "Checking request..."
+                  : gymSubscriptionRequestSubmitting
+                    ? "Submitting request..."
+                    : "Request for Subscription"
+          }
+          actionDisabled={
+            Boolean(gymSubscriptionRequest) ||
+            gymSubscriptionRequestLoading ||
+            gymSubscriptionRequestSubmitting
+          }
+          onAction={onRequestSubscription}
         />
         <div className="stat-grid stat-grid-five">
           <StatCard label="Active members" value={metrics.members ?? 0} note="Ready to train" icon="◎" tone="green" onClick={() => onNavigate("members")} />
@@ -3936,6 +4172,115 @@ function Overview({
         <QuickCard icon="◎" title="Smart Muscle Explorer" text="Explore muscle groups and exercise ideas." onClick={() => onNavigate("smart-explorer")} />
       </div>
     </>
+  );
+}
+
+function SubscriptionRequestConfirmationDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="platform-modal-card subscription-request-confirmation"
+      aria-labelledby="subscription-request-confirmation-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onCancel={onClose}
+    >
+      <header className="platform-modal-heading">
+        <div>
+          <span className="card-kicker">SUBSCRIPTION REQUEST</span>
+          <h2 id="subscription-request-confirmation-title">Request submitted</h2>
+        </div>
+        <button className="platform-modal-close" type="button" onClick={onClose} aria-label="Close confirmation">×</button>
+      </header>
+      <p>Request for platform subscription submitted successfully.</p>
+      <div className="dialog-actions">
+        <button className="button button-primary" type="button" onClick={onClose}>Close</button>
+      </div>
+    </dialog>
+  );
+}
+
+function PlatformSubscriptionRequestsDialog({
+  requests,
+  loading,
+  error,
+  handlingRequestId,
+  onHandle,
+  onClose,
+}: {
+  requests: PlatformSubscriptionRequest[];
+  loading: boolean;
+  error: string;
+  handlingRequestId: string | null;
+  onHandle: (requestId: string) => void;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="platform-modal-card subscription-request-dialog"
+      aria-labelledby="subscription-requests-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onCancel={onClose}
+    >
+      <header className="platform-modal-heading">
+        <div>
+          <span className="card-kicker">PLATFORM NOTIFICATIONS</span>
+          <h2 id="subscription-requests-title">Subscription requests</h2>
+          <p className="muted">Review requests from gym administrators and mark them handled when complete.</p>
+        </div>
+        <button className="platform-modal-close" type="button" onClick={onClose} aria-label="Close subscription requests">×</button>
+      </header>
+      {error && <div className="alert alert-error" role="alert"><span>!</span>{error}</div>}
+      {loading ? (
+        <div className="empty-state">Loading subscription requests...</div>
+      ) : requests.length === 0 ? (
+        <div className="empty-state">There are no pending subscription requests.</div>
+      ) : (
+        <div className="subscription-request-list">
+          {requests.map((request) => (
+            <article className="subscription-request-item" key={request.id}>
+              <div className="subscription-request-item-heading">
+                <div>
+                  <h3>{request.gym.name}</h3>
+                  <span className="subscription-request-gym-code">{request.gym.code}</span>
+                </div>
+                <span className="status-pill status-muted"><i />Pending</span>
+              </div>
+              <dl>
+                <div><dt>Requested by</dt><dd>{request.requestedBy.name} · {request.requestedBy.email}</dd></div>
+                <div><dt>Requested on</dt><dd>{new Intl.DateTimeFormat(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                  timeZone: request.gym.timezone,
+                }).format(new Date(request.createdAt))}</dd></div>
+              </dl>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={handlingRequestId === request.id}
+                onClick={() => onHandle(request.id)}
+              >
+                {handlingRequestId === request.id ? "Updating..." : "Mark handled"}
+              </button>
+            </article>
+          ))}
+        </div>
+      )}
+    </dialog>
   );
 }
 
